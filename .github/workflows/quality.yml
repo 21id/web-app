@@ -1,0 +1,67 @@
+name: Quality
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+      - run: uv sync --locked --python 3.14
+      - run: uv run ruff check web21 tests && uv run ruff format --check web21 tests
+      - run: uv run ty check web21
+      - run: uv run pytest
+      - name: Exercise concurrent issuance on a replica set
+        run: |
+          docker run --detach --name rs -p 127.0.0.1:27017:27017 mongo:8 --replSet rs0
+          for _ in {1..30}; do
+            docker exec rs mongosh --quiet --eval 'rs.initiate({_id:"rs0", members:[{_id:0,host:"localhost:27017"}]})' && break
+            sleep 1
+          done
+          TEST_MONGO_URI='mongodb://localhost:27017/?replicaSet=rs0' uv run pytest tests/test_concurrency.py
+  browser:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run lint && npm test && npm run build
+  codeql:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    strategy:
+      matrix:
+        language: [python, javascript-typescript]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066
+        with:
+          languages: ${{ matrix.language }}
+          queries: security-extended
+      - uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066
+        with:
+          upload: never
+          output: reports
+      - name: Gate security findings
+        run: |
+          # Review notes in SECURITY.md. Match only the two Telegram protocol
+          # operations, and only while their exact implementation is unchanged.
+          digest=$(sha256sum web21/keys.py | cut -d ' ' -f 1)
+          jq -es --arg digest "$digest" '
+            [.[].runs[].results[] |
+              select((.ruleId == "py/weak-sensitive-data-hashing" and
+                $digest == "c0a1db03f82bf6afb8ae8f303932af09b73a3b7921fa29df8b5920a9df69211e" and
+                .locations[0].physicalLocation.artifactLocation.uri == "web21/keys.py" and
+                (.locations[0].physicalLocation.region.startLine == 11 or
+                 .locations[0].physicalLocation.region.startLine == 12)) | not)
+            ] | if length == 0 then true else error(map(.ruleId) | join(", ")) end
+          ' reports/*.sarif

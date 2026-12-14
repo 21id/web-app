@@ -1,0 +1,12 @@
+*
+!web21/
+!web21/*.py
+!pyproject.toml
+!uv.lock
+!frontend/
+!frontend/src/**
+!frontend/public/**
+!frontend/*.json
+!frontend/*.ts
+!frontend/index.html
+!nginx.conf

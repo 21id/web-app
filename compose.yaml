@@ -1,0 +1,18 @@
+services:
+  web-api:
+    build: .
+    env_file: [.env, .telegram.env]
+    networks: [identity]
+    restart: unless-stopped
+  web-ui:
+    build:
+      context: .
+      dockerfile: Dockerfile.ui
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on: [web-api]
+    networks: [identity]
+    restart: unless-stopped
+networks:
+  identity:
+    external: true
+    name: 21id
