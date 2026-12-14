@@ -171,3 +171,54 @@ def test_mini_app_launch(client):
     assert (
         client.get("/api/me", headers={"X-21ID-Launch": "different"}).status_code == 401
     )
+
+
+def test_stale_account_and_cross_origin_write(client):
+    client.post("/api/login", json=signed())
+    data = {"name": "Unintended", "surname": "", "phone_number": "", "isic": ""}
+    assert (
+        client.patch(
+            "/api/me", json=data, headers={"X-21ID-Account": str(ObjectId())}
+        ).status_code
+        == 409
+    )
+    client.headers.pop("X-21ID")
+    assert client.patch("/api/me", json=data).status_code == 403
+    assert not app.state.db.web_profiles.find_one()
+
+
+def test_approval_devices_are_scoped_to_student(client):
+    client.post("/api/login", json=signed())
+    db = app.state.db
+    key = str(db.user.find_one()["_id"])
+    for owner, hint in [(key, "Firefox on macOS"), ("other", "Safari on iOS")]:
+        db.audit.insert_one(
+            {
+                "event": "consent.granted",
+                "user_id": owner,
+                "client_id": "abc",
+                "scopes": ["offline_access"],
+                "device_hint": hint,
+            }
+        )
+
+    def respond(request):
+        assert request.url.params["subject"] == key
+        if request.method == "DELETE":
+            assert request.url.params["client"] == "abc"
+            return httpx.Response(204)
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "consent_request": {"client": {"client_id": "abc"}},
+                    "grant_scope": ["offline_access"],
+                }
+            ],
+        )
+
+    app.state.hydra = httpx.Client(
+        transport=httpx.MockTransport(respond), base_url="https://hydra"
+    )
+    assert client.get("/api/me").json()["grants"][0]["devices"] == ["Firefox on macOS"]
+    assert client.delete("/api/grants/abc").is_success

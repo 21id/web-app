@@ -118,6 +118,25 @@ def me(request: Request):
     ]
     try:
         permissions = grants(state.hydra, key)
+        for grant in permissions:
+            approvals = (
+                db.audit.find(
+                    {
+                        "event": "consent.granted",
+                        "user_id": key,
+                        "client_id": grant["client_id"],
+                        "scopes": "offline_access",
+                    },
+                    {"device_hint": 1, "at": 1},
+                )
+                .sort("at", -1)
+                .limit(5)
+            )
+            grant["devices"] = list(
+                dict.fromkeys(
+                    a["device_hint"] for a in approvals if a.get("device_hint")
+                )
+            )
         available = True
     except HTTPException:
         permissions = []

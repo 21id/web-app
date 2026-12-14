@@ -52,6 +52,9 @@ def current(request: Request):
     if not users:
         raise HTTPException(401, "Sign in again")
     main = device["main"] if device["main"] in users else next(iter(users))
+    expected = request.headers.get("X-21ID-Account")
+    if expected and expected != main:
+        raise HTTPException(409, "Active account changed. Reload before editing.")
     db.web_devices.update_one({"_id": device["_id"]}, {"$set": {"last_seen": now()}})
     return device, users, users[main]
 
