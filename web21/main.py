@@ -128,7 +128,13 @@ def me(request: Request):
         "campus": campus,
         "wave": user.get("wave_name") or "",
         "tribe_logo": tribe["logo"] if tribe else "",
-        "communities": user.get("communities", []),
+        "communities": [
+            chat["title"]
+            for chat in db.chat.find(
+                {"community_id": {"$in": user.get("communities", [])}}
+            )
+            if chat.get("title")
+        ],
         "photo_url": photo,
         **{k: profile.get(k, user.get(k)) or "" for k in Profile.model_fields},
         "card": db.web_cards.find_one({"_id": uid}, {"_id": 0}),

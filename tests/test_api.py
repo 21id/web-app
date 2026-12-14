@@ -12,6 +12,7 @@ from PIL import Image
 
 from web21.apps import approve, grants
 from web21.cards import configure, indexes, issue
+from web21.keys import derive
 from web21.main import app
 from web21.photos import clean_photo
 
@@ -22,7 +23,11 @@ from .test_login import TOKEN, signed
 def client():
     db = app.state.db = mongomock.MongoClient(tz_aware=True).test
     indexes(db)
-    app.state.settings = SimpleNamespace(botapi_token=TOKEN, bot_username="example")
+    app.state.settings = SimpleNamespace(
+        mini_key=derive(TOKEN.encode())[0].hex(),
+        widget_key=derive(TOKEN.encode())[1].hex(),
+        bot_username="example",
+    )
     app.state.hydra = httpx.Client(
         transport=httpx.MockTransport(lambda r: httpx.Response(200, json=[])),
         base_url="https://hydra",
@@ -154,3 +159,15 @@ def test_photos():
     assert Image.open(BytesIO(clean_photo(image.getvalue()))).size == (1600, 80)
     with pytest.raises(HTTPException):
         clean_photo(b"not a photo")
+
+
+def test_mini_app_launch(client):
+    from urllib.parse import parse_qs
+
+    data = signed(True)
+    assert client.post("/api/login", json=data).is_success
+    proof = parse_qs(data["init_data"])["hash"][0]
+    assert client.get("/api/me", headers={"X-21ID-Launch": proof}).is_success
+    assert (
+        client.get("/api/me", headers={"X-21ID-Launch": "different"}).status_code == 401
+    )

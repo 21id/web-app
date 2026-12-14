@@ -43,6 +43,16 @@ class Application(BaseModel):
                 or re.search(r'[\s\\<>"\x00-\x1f#]', value)
             ):
                 raise ValueError("Invalid HTTPS URL")
+        if set(parse_qs(urlsplit(self.redirect_uri).query, keep_blank_values=True)) & {
+            "code",
+            "state",
+            "iss",
+            "session_state",
+            "error",
+            "error_description",
+            "error_uri",
+        }:
+            raise ValueError("Reserved OAuth callback parameter")
         if not self.redirect_uri.startswith("https://" + self.domain + "/"):
             raise ValueError("Callback must match domain")
         if (

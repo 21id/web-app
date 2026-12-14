@@ -34,7 +34,10 @@ def session(request: Request):
 def current(request: Request):
     db = request.app.state.db
     device = session(request)
-    if not device:
+    launch = request.headers.get("X-21ID-Launch", "")
+    if not device or (
+        launch and device.get("launch") != hashlib.sha256(launch.encode()).hexdigest()
+    ):
         raise HTTPException(401, "Sign in with Telegram")
     users = {
         str(u["_id"]): u
@@ -55,12 +58,18 @@ def current(request: Request):
 
 def login(payload: Login, request: Request, response: Response):
     db = request.app.state.db
-    telegram, proof = verify(payload, request.app.state.settings.botapi_token)
+    settings = request.app.state.settings
+    telegram, proof = verify(
+        payload, bytes.fromhex(settings.mini_key), bytes.fromhex(settings.widget_key)
+    )
     user = db.user.find_one({"telegram_id": telegram, "is_verified": True})
     if not user:
         raise HTTPException(403, "Register with the 21ID bot first")
     old = session(request)
     key = str(user["_id"])
+    # A new Mini App launch is not permission to link an unrelated account.
+    if payload.init_data and old and old["members"].get(key) != telegram:
+        old = None
     if old and len(old["members"]) >= 8 and key not in old["members"]:
         raise HTTPException(409, "Remove an account first")
     try:
@@ -75,6 +84,10 @@ def login(payload: Login, request: Request, response: Response):
         "last_seen": now(),
         "main": key,
     }
+    if payload.init_data:
+        values["launch"] = proof
+        if old:
+            values["main"] = old["main"]
     if old:
         values["members." + key] = telegram
         if not db.web_devices.update_one(

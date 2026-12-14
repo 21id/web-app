@@ -14,7 +14,7 @@ class Login(BaseModel):
     telegram: dict[str, str | int] | None = None
 
 
-def verify(payload: Login, token: str) -> tuple[int, str]:
+def verify(payload: Login, mini: bytes, widget: bytes) -> tuple[int, str]:
     """Validate signed fields before trusting Telegram identity or timestamp."""
     try:
         if payload.init_data and payload.telegram is None:
@@ -22,7 +22,7 @@ def verify(payload: Login, token: str) -> tuple[int, str]:
             fields = dict(pairs)
             if len(fields) != len(pairs):
                 raise ValueError
-            secret = hmac.digest(b"WebAppData", token.encode(), "sha256")
+            secret = mini
         elif payload.telegram and not payload.init_data:
             fields = {k: str(v) for k, v in payload.telegram.items()}
             if any(
@@ -40,7 +40,7 @@ def verify(payload: Login, token: str) -> tuple[int, str]:
                 for k, v in fields.items()
             ):
                 raise ValueError
-            secret = hashlib.sha256(token.encode()).digest()
+            secret = widget
         else:
             raise ValueError
         digest = fields.pop("hash")
