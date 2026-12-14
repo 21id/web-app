@@ -1,0 +1,66 @@
+export interface Application {
+  id: string
+  name: string
+  description: string
+  url: string
+  domain: string
+  redirect_uri: string
+  scopes: string[]
+  hosting: boolean
+  subdomain: string
+  status: string
+  client_id: string
+}
+
+export interface Student {
+  id: string
+  nickname: string
+  name: string
+  surname: string
+  phone_number: string
+  isic: string
+  photo_url: string
+  campus: string
+  wave: string
+  tribe_logo: string
+  communities: string[]
+  card: null | { student_id: string; document: string; spic: string }
+  accounts: { id: string; nickname: string; main: boolean }[]
+  devices: { id: string; label: string; current: boolean; last_seen: string }[]
+  grants_available: boolean
+  grants: { client_id: string; name: string; scopes: string[]; devices?: string[] }[]
+  apps: Application[]
+}
+
+export class RequestError extends Error {
+  constructor(public status: number, message: string) {
+    super(message)
+  }
+}
+
+export type Method = 'POST' | 'PATCH' | 'DELETE' | 'PUT'
+export type Save = (path: string, method: Method, body?: unknown) => Promise<boolean>
+
+export async function api<T = unknown>(path: string, method: 'GET' | Method = 'GET', data?: unknown, account?: string): Promise<T> {
+  const headers = new Headers()
+  const multipart = data instanceof FormData
+  if (method !== 'GET') headers.set('X-21ID', '1')
+  if (method !== 'GET' && account && path !== '/login') headers.set('X-21ID-Account', account)
+  if (!multipart && data !== undefined) headers.set('Content-Type', 'application/json')
+  if (path !== '/login' && path !== '/config' && !path.startsWith('/p/')) {
+    const launch = globalThis.window?.Telegram?.WebApp?.initData
+    if (launch) headers.set('X-21ID-Launch', new URLSearchParams(launch).get('hash') || '')
+  }
+  const response = await fetch(`/api${path}`, {
+    method,
+    cache: 'no-store',
+    headers,
+    body: multipart ? data : JSON.stringify(data),
+  })
+  const result = await response.json().catch(() => null)
+  if (!response.ok) {
+    const detail = result?.detail
+    throw new RequestError(response.status, typeof detail === 'string' ? detail : 'Request failed. Please try again.')
+  }
+  return result
+}
