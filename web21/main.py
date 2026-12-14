@@ -1,0 +1,235 @@
+from contextlib import asynccontextmanager
+from uuid import UUID, uuid4
+
+import boto3
+import httpx
+from bson import ObjectId
+from fastapi import FastAPI, HTTPException, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+from pymongo import MongoClient
+
+from .apps import CONSENTS, Application, grants
+from .cards import indexes, issue
+from .config import Settings
+from .photos import upload
+from .sessions import current, login, now
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    state = app.state
+    config = state.settings = Settings()
+    with (
+        MongoClient(config.mongo_uri, tz_aware=True) as client,
+        httpx.Client(base_url=config.hydra_admin, timeout=4) as hydra,
+    ):
+        state.db = client[config.mongo_db]
+        indexes(state.db)
+        state.hydra = hydra
+        state.s3 = boto3.client(
+            "s3", endpoint_url=config.s3_endpoint, region_name=config.s3_region
+        )
+        yield
+        state.s3.close()
+
+
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.post("/api/login")(login)
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    if request.method != "GET" and request.headers.get("X-21ID") != "1":
+        return JSONResponse({"detail": "Missing request header"}, status_code=403)
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid(request, exc):
+    error = exc.errors()[0]
+    return JSONResponse(
+        {"detail": f"{error['loc'][-1]}: {error['msg']}"}, status_code=422
+    )
+
+
+@app.get("/api/config")
+def config():
+    return {"bot_username": app.state.settings.bot_username}
+
+
+@app.get("/api/p/{key}")
+def public(key: str):
+    db = app.state.db
+    if ObjectId.is_valid(key) and db.web_cards.find_one({"_id": ObjectId(key)}):
+        user = db.user.find_one({"_id": ObjectId(key), "is_verified": True})
+        if user:
+            return {
+                "nickname": user["nickname"],
+                "campus": user["campus"]["short_name"],
+            }
+    raise HTTPException(404, "Card not found")
+
+
+class Profile(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(max_length=80)
+    surname: str = Field(max_length=80)
+    phone_number: str = Field(pattern=r"^(?:\+?[0-9 ()-]{5,25})?$")
+    isic: str = Field(pattern=r"^[A-Za-z0-9 -]{0,32}$")
+
+
+@app.get("/api/me")
+def me(request: Request):
+    state = app.state
+    db = state.db
+    device, users, user = current(request)
+    uid = user["_id"]
+    key = str(uid)
+    profile = db.web_profiles.find_one({"_id": uid}) or {}
+    photo = (
+        state.s3.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": state.settings.s3_bucket, "Key": profile["photo"]},
+            ExpiresIn=600,
+        )
+        if profile.get("photo")
+        else ""
+    )
+    campus = user["campus"]["short_name"]
+    tribe = db.web_tribes.find_one({"campus": campus, "members": uid})
+    devices = [
+        {
+            "id": d["_id"],
+            "label": d["label"],
+            "last_seen": d["last_seen"],
+            "current": d["_id"] == device["_id"],
+        }
+        for d in db.web_devices.find(
+            {"members." + key: user["telegram_id"], "expires": {"$gt": now()}}
+        )
+    ]
+    apps = [
+        {"id": a.pop("_id"), **a}
+        for a in db.web_apps.find({"owner": uid}, {"owner": 0})
+    ]
+    try:
+        permissions = grants(state.hydra, key)
+        available = True
+    except HTTPException:
+        permissions = []
+        available = False
+    return {
+        "id": key,
+        "nickname": user["nickname"],
+        "campus": campus,
+        "wave": user.get("wave_name") or "",
+        "tribe_logo": tribe["logo"] if tribe else "",
+        "communities": user.get("communities", []),
+        "photo_url": photo,
+        **{k: profile.get(k, user.get(k)) or "" for k in Profile.model_fields},
+        "card": db.web_cards.find_one({"_id": uid}, {"_id": 0}),
+        "devices": devices,
+        "accounts": [
+            {"id": k, "nickname": u["nickname"], "main": k == key}
+            for k, u in users.items()
+        ],
+        "apps": apps,
+        "grants": permissions,
+        "grants_available": available,
+    }
+
+
+@app.patch("/api/me")
+def update(profile: Profile, request: Request):
+    uid = current(request)[2]["_id"]
+    app.state.db.web_profiles.update_one(
+        {"_id": uid}, {"$set": profile.model_dump()}, upsert=True
+    )
+
+
+@app.post("/api/photo")
+def photo(file: UploadFile, request: Request):
+    uid = current(request)[2]["_id"]
+    upload(app.state, uid, file.file.read(5 * 1024 * 1024 + 1))
+
+
+@app.post("/api/card")
+def card(request: Request):
+    user = current(request)[2]
+    db = app.state.db
+    with db.client.start_session() as session:
+        session.with_transaction(lambda s: issue(db, user, s))
+
+
+@app.post("/api/accounts/{key}/main")
+def switch(key: str, request: Request):
+    device, users, _ = current(request)
+    if key not in users:
+        raise HTTPException(404, "Account not linked")
+    app.state.db.web_devices.update_one(
+        {"_id": device["_id"], "members." + key: users[key]["telegram_id"]},
+        {"$set": {"main": key}},
+    )
+
+
+def unlink(device, key, user):
+    devices = app.state.db.web_devices
+    devices.update_one(
+        {"_id": device, "members." + key: user["telegram_id"]},
+        {"$unset": {"members." + key: ""}},
+    )
+    devices.delete_one({"_id": device, "members": {}})
+
+
+@app.delete("/api/accounts/{key}")
+def remove_account(key: str, request: Request):
+    device, users, _ = current(request)
+    if key in users:
+        unlink(device["_id"], key, users[key])
+
+
+@app.delete("/api/devices/{key}")
+def revoke_device(key: UUID, request: Request):
+    user = current(request)[2]
+    unlink(str(key), str(user["_id"]), user)
+
+
+@app.delete("/api/grants/{key}")
+def revoke_grant(key: str, request: Request):
+    uid = current(request)[2]["_id"]
+    response = app.state.hydra.delete(
+        CONSENTS, params={"subject": str(uid), "client": key}
+    )
+    if not response.is_success:
+        raise HTTPException(502, "Cannot revoke OAuth access")
+
+
+@app.post("/api/apps")
+def create(payload: Application, request: Request):
+    uid = current(request)[2]["_id"]
+    apps = app.state.db.web_apps
+    if apps.count_documents({"owner": uid, "status": "pending"}) >= 10:
+        raise HTTPException(429, "Too many pending requests")
+    apps.insert_one(
+        {
+            "_id": str(uuid4()),
+            "owner": uid,
+            "client_id": "",
+            "status": "pending",
+            **payload.model_dump(),
+        }
+    )
+
+
+@app.put("/api/apps/{key}")
+def edit(key: UUID, payload: Application, request: Request):
+    uid = current(request)[2]["_id"]
+    if not app.state.db.web_apps.update_one(
+        {"_id": str(key), "owner": uid, "status": "pending"},
+        {"$set": payload.model_dump()},
+    ).matched_count:
+        raise HTTPException(409, "Only pending requests can be edited")

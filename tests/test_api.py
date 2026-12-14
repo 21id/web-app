@@ -1,0 +1,156 @@
+from io import BytesIO
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import httpx
+import mongomock
+import pytest
+from bson import ObjectId
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from web21.apps import approve, grants
+from web21.cards import configure, indexes, issue
+from web21.main import app
+from web21.photos import clean_photo
+
+from .test_login import TOKEN, signed
+
+
+@pytest.fixture
+def client():
+    db = app.state.db = mongomock.MongoClient(tz_aware=True).test
+    indexes(db)
+    app.state.settings = SimpleNamespace(botapi_token=TOKEN, bot_username="example")
+    app.state.hydra = httpx.Client(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, json=[])),
+        base_url="https://hydra",
+    )
+    db.user.insert_one(
+        {
+            "_id": ObjectId(),
+            "is_verified": True,
+            "nickname": "student",
+            "telegram_id": 123,
+            "campus": {"short_name": "TAS"},
+            "wave_name": "Alpha",
+        }
+    )
+    return TestClient(app, base_url="https://test", headers={"X-21ID": "1"})
+
+
+def test_session(client):
+    db = app.state.db
+    assert client.get("/api/me").status_code == 401
+    data = signed()
+    assert client.post("/api/login", json=data).status_code == 200
+    assert client.post("/api/login", json=data).status_code == 401
+    fields = {
+        "name": "Alex",
+        "surname": "Test",
+        "phone_number": "+998123456789",
+        "isic": "123",
+    }
+    assert client.patch("/api/me", json=fields).is_success
+    me = client.get("/api/me").json()
+    assert me["name"] == "Alex" and "name" not in db.user.find_one()
+    assert client.get("/api/p/" + me["id"]).status_code == 404
+    configure(db, "TAS", "TSH", "Alpha", 2)
+    card = issue(db, db.user.find_one(), None)
+    assert card == issue(db, db.user.find_one(), None)
+    assert card["student_id"] == "01 002 001" and card["document"] == "STSH000001"
+    assert len(card["spic"]) == 5
+    assert client.get("/api/p/" + me["id"]).json() == {
+        "nickname": "student",
+        "campus": "TAS",
+    }
+    db.user.update_one({}, {"$set": {"telegram_id": 456}})
+    assert client.get("/api/me").status_code == 401
+
+
+def test_devices(client):
+    client.post("/api/login", json=signed())
+    db = app.state.db
+    first = client.get("/api/me").json()
+    second = ObjectId()
+    db.user.insert_one(
+        {
+            "_id": second,
+            "is_verified": True,
+            "nickname": "other",
+            "telegram_id": 222,
+            "campus": {"short_name": "TAS"},
+        }
+    )
+    assert client.post(f"/api/accounts/{second}/main").status_code == 404
+    db.web_devices.update_one({}, {"$set": {"members." + str(second): 222}})
+    assert client.post(f"/api/accounts/{second}/main").is_success
+    assert client.get("/api/me").json()["nickname"] == "other"
+    client.delete("/api/devices/" + first["devices"][0]["id"])
+    assert client.get("/api/me").json()["nickname"] == "student"
+    client.delete("/api/accounts/" + first["id"])
+    assert client.get("/api/me").status_code == 401
+
+
+def test_requests(client):
+    data = {
+        "name": "Example",
+        "url": "https://example.org",
+        "domain": "example.org",
+        "redirect_uri": "https://example.org/callback",
+        "scopes": ["openid"],
+        "description": "Login",
+    }
+    assert client.post("/api/apps", json=data).status_code == 401
+    client.post("/api/login", json=signed())
+    for bad in (
+        "http://example.org/cb",
+        "https://example.org.evil/cb",
+        "https://example.org/@x#bad",
+    ):
+        assert (
+            client.post("/api/apps", json={**data, "redirect_uri": bad}).status_code
+            == 422
+        )
+    assert client.post("/api/apps", json=data).is_success
+    key = client.get("/api/me").json()["apps"][0]["id"]
+    hydra = Mock()
+    approve(app.state.db, hydra, key)
+    assert hydra.post.call_args.kwargs["json"]["allowed_cors_origins"] == [
+        "https://example.org"
+    ]
+    assert client.put("/api/apps/" + key, json=data).status_code == 409
+
+
+def test_grants():
+    def respond(request):
+        assert request.url.host == "hydra"
+        if "page_token" not in request.url.params:
+            return httpx.Response(
+                200,
+                json=[{"grant_scope": ["openid"]}],
+                headers={"Link": '<https://other/?page_token=2>; rel="next"'},
+            )
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "consent_request": {"client": {"client_id": "a"}},
+                    "grant_scope": ["offline_access"],
+                }
+            ],
+        )
+
+    assert grants(
+        httpx.Client(transport=httpx.MockTransport(respond), base_url="https://hydra"),
+        "123",
+    ) == [{"name": "a", "client_id": "a", "scopes": ["offline_access"]}]
+
+
+def test_photos():
+    image = BytesIO()
+    Image.new("RGB", (2000, 100)).save(image, "PNG")
+    assert Image.open(BytesIO(clean_photo(image.getvalue()))).size == (1600, 80)
+    with pytest.raises(HTTPException):
+        clean_photo(b"not a photo")

@@ -1,0 +1,70 @@
+import secrets
+
+from fastapi import HTTPException
+from pymongo import ReturnDocument
+
+
+def indexes(db):
+    for col in (db.web_devices, db.web_proofs):
+        col.create_index("expires", expireAfterSeconds=0)
+    db.web_devices.create_index("secret", unique=True)
+    for key in ("number", "code"):
+        db.web_campuses.create_index(key, unique=True)
+    db.web_waves.create_index([("campus", 1), ("number", 1)], unique=True)
+    db.web_waves.create_index([("campus", 1), ("wave", 1)], unique=True)
+    for key in ("student_id", "document"):
+        db.web_cards.create_index(key, unique=True)
+    db.web_apps.create_index("owner")
+
+
+def configure(db, campus, code, wave, number):
+    # Never renumber existing campuses or waves.
+    existing = db.web_campuses.find_one({"_id": campus})
+    if not existing:
+        serial = next_number(db, "campuses", 99)
+        db.web_campuses.insert_one({"_id": campus, "number": serial, "code": code})
+    elif existing["code"] != code:
+        raise ValueError("Campus already has a different code")
+    db.web_waves.update_one(
+        {"campus": campus, "wave": wave, "number": number},
+        {"$setOnInsert": {"number": number}},
+        upsert=True,
+    )
+
+
+def next_number(db, key, limit, session=None):
+    counter = db.web_counters.find_one_and_update(
+        {"_id": key},
+        {"$inc": {"value": 1}},
+        upsert=True,
+        return_document=ReturnDocument.AFTER,
+        session=session,
+    )
+    if counter["value"] > limit:
+        raise HTTPException(409, "Number range exhausted")
+    return counter["value"]
+
+
+def issue(db, user, session):
+    uid = user["_id"]
+    card = db.web_cards.find_one({"_id": uid}, session=session)
+    if card:
+        return card
+    campus = user["campus"]["short_name"]
+    site = db.web_campuses.find_one({"_id": campus}, session=session)
+    wave = db.web_waves.find_one(
+        {"campus": campus, "wave": user.get("wave_name")}, session=session
+    )
+    if not site or not wave:
+        raise HTTPException(409, "Campus or wave not configured")
+    serial = next_number(db, f"wave:{wave['_id']}", 999, session)
+    document = next_number(db, f"document:{campus}", 999999, session)
+    kind = "A" if db.web_adm.find_one({"_id": uid}, session=session) else "S"
+    card = {
+        "_id": uid,
+        "student_id": f"{site['number']:02} {wave['number']:03} {serial:03}",
+        "document": f"{kind}{site['code']}{document:06}",
+        "spic": f"{secrets.randbelow(100000):05}",
+    }
+    db.web_cards.insert_one(card, session=session)
+    return card
