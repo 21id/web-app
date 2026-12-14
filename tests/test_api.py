@@ -222,3 +222,43 @@ def test_approval_devices_are_scoped_to_student(client):
     )
     assert client.get("/api/me").json()["grants"][0]["devices"] == ["Firefox on macOS"]
     assert client.delete("/api/grants/abc").is_success
+
+
+def test_private_photo_replacement(client):
+    client.post("/api/login", json=signed())
+    state = app.state
+    state.settings.s3_bucket = "private"
+    state.s3 = Mock()
+    state.s3.generate_presigned_url.return_value = "https://photos.example/temporary"
+    image = BytesIO()
+    Image.new("RGB", (50, 50)).save(image, "PNG")
+    for _ in range(2):
+        assert client.post(
+            "/api/photo", files={"file": ("photo.png", image.getvalue(), "image/png")}
+        ).is_success
+    first, second = [call.kwargs for call in state.s3.put_object.call_args_list]
+    assert first["Key"] != second["Key"]
+    assert first["Bucket"] == "private" and "ACL" not in first
+    assert Image.open(BytesIO(first["Body"])).format == "JPEG"
+    state.s3.delete_object.assert_called_once_with(Bucket="private", Key=first["Key"])
+    assert (
+        client.get("/api/me").json()["photo_url"] == "https://photos.example/temporary"
+    )
+    state.s3.generate_presigned_url.assert_called_once_with(
+        "get_object", Params={"Bucket": "private", "Key": second["Key"]}, ExpiresIn=600
+    )
+    assert "photo" not in state.db.user.find_one()
+
+
+def test_wave_limits_and_adm(client):
+    db = app.state.db
+    user = db.user.find_one()
+    configure(db, "TAS", "TAS", "Alpha", 12)
+    db.web_adm.insert_one({"_id": user["_id"]})
+    assert issue(db, user, None)["document"] == "ATAS000001"
+    wave = db.web_waves.find_one()
+    db.web_counters.update_one({"_id": f"wave:{wave['_id']}"}, {"$set": {"value": 999}})
+    with pytest.raises(HTTPException) as exc:
+        issue(db, {**user, "_id": ObjectId()}, None)
+    assert exc.value.status_code == 409
+    assert db.web_cards.count_documents({}) == 1
