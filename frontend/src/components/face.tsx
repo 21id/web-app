@@ -42,8 +42,8 @@ export function FaceIntro({ available, practice, nickname, photo, close, start, 
     <div className="face-illustration" aria-hidden><div className="face-orbit" /><div className="face-emblem"><Avatar url={photo} nickname={nickname ?? ''} /><ScanFace size={113} strokeWidth={1.1} /></div><span><ShieldCheck size={23} /></span></div>
     {available ? <>
       <ul className="face-benefits">
-        <li><span className="tile-icon"><ScanFace size={21} aria-hidden /></span><div><strong>Sign in with your face</strong><p>Your camera check uses the trusted photo on your School 21 account.</p></div></li>
-        <li><span className="tile-icon"><ShieldCheck size={21} aria-hidden /></span><div><strong>Confirm you’re present</strong><p>Follow a short series of head movements so 21ID can check that you’re there.</p></div></li>
+        <li><span className="tile-icon"><ScanFace size={21} aria-hidden /></span><div><strong>Sign in with your face</strong><p>Enrollment captures an encrypted face reference. Sign in again with school email or Telegram before setup or replacement.</p></div></li>
+        <li><span className="tile-icon"><ShieldCheck size={21} aria-hidden /></span><div><strong>Confirm you’re present</strong><p>Follow a short series of head movements. This check may not stop sophisticated impersonation.</p></div></li>
         <li><span className="tile-icon"><LockKeyhole size={21} aria-hidden /></span><div><strong>Manage Face ID anytime</strong><p>You can remove your enrollment from your profile.</p></div></li>
       </ul>
       <p className="muted face-consent-note" id="face-consent-note">By sliding to agree, you consent to 21ID using your biometric face data for sign-in.</p>

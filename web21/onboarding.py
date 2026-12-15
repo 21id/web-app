@@ -213,13 +213,19 @@ def status(payload: Attempt, request: Request, response: Response):
     if not db.web_logins.find_one_and_delete(query):
         raise HTTPException(410, "Sign-in already completed")
     if row["method"] == "face":
-        db.web_profiles.update_one(
-            {"_id": user["_id"]},
-            {"$set": {"face_consent_at": row["consented_at"]}},
-            upsert=True,
-        )
+        if not db.web_profiles.find_one(
+            {
+                "_id": user["_id"],
+                "face_generation": row["generation"],
+                "face_reference": {"$exists": True},
+            }
+        ):
+            raise HTTPException(410, "Face ID enrollment changed")
     record_event(db, user["nickname"], row["method"] + ".verify", "verified")
-    attach(request, response, user, row["method"], session(request))
+    credential = (
+        f"face:{row['generation']}" if row["method"] == "face" else row["method"]
+    )
+    attach(request, response, user, credential, session(request))
     return {"status": "ready"}
 
 
@@ -264,7 +270,11 @@ def handoff(payload: Challenge, request: Request):
     browser = request.cookies.get("__Host-21id_portal") or request.cookies.get(
         "21id_portal"
     )
-    if isinstance(method, str) and ":" in method and not browser:
+    if (
+        isinstance(method, str)
+        and method.startswith(("passkey:", "id_card:"))
+        and not browser
+    ):
         raise HTTPException(403, "Start sign-in again from your application")
     request.app.state.db.web_handoffs.insert_one(
         {
@@ -277,7 +287,8 @@ def handoff(payload: Challenge, request: Request):
                     "credential_id": method.partition(":")[2],
                     "browser": digest((browser or "") + payload.challenge),
                 }
-                if isinstance(method, str) and ":" in method
+                if isinstance(method, str)
+                and method.startswith(("passkey:", "id_card:"))
                 else {}
             ),
             "expires_at": now() + timedelta(seconds=45),

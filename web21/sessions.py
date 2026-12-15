@@ -32,8 +32,18 @@ def session(request: Request):
 
 
 def active_member(db, user, value):
-    if value in ("email", "face"):
+    if value == "email":
         return True
+    if isinstance(value, str) and value.startswith("face:"):
+        return bool(
+            db.web_profiles.find_one(
+                {
+                    "_id": user["_id"],
+                    "face_generation": int(value[5:]),
+                    "face_reference": {"$exists": True},
+                }
+            )
+        )
     if not isinstance(value, str):
         return bool(user.get("telegram_id") and user["telegram_id"] == value)
     method, _, key = value.partition(":")
@@ -127,6 +137,8 @@ def attach(request, response, user, credential, old, launch=None):
         "last_seen": now(),
         "main": key,
     }
+    if credential == "email" or isinstance(credential, int):
+        values["face_reauth"] = {"subject": user["_id"], "at": now()}
     if launch:
         values["launch"] = launch
         if old:

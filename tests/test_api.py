@@ -357,55 +357,58 @@ def test_email_limit(demo):
     assert demo.post("/api/email/verify", json=body).status_code == 400
 
 
-def test_face_consent_and_match(demo, monkeypatch):
+def test_face_requires_local_verifier_and_fresh_proof(demo, monkeypatch):
+    from web21 import face_engine
+
     demo.post("/api/login", json=signed())
     body = {"nickname": "student", "consent": True, "enroll": True}
     assert demo.post("/api/face/start", json=body).status_code == 503
-    cfg = app.state.settings
-    cfg.face_endpoint = "https://provider.invalid"
-    cfg.face_key = "key"
-    cfg.face_threshold = 0.9
-    assert (
-        demo.post("/api/face/start", json={**body, "consent": False}).status_code == 400
-    )
-
-    def capture(**changes):
-        start = demo.post("/api/face/start", json=body).json()
-        evidence = dict(
-            challenge=start["id"],
-            directions=start["directions"],
-            nickname="student",
-            live=True,
-            single_face=True,
-            reference=[1.0] * 128,
-            capture=[1.0] * 128,
-        )
-        evidence.update(changes)
-        result = Mock()
-        result.raise_for_status.return_value.json.return_value = evidence
-        monkeypatch.setattr(httpx, "post", lambda *a, **kw: result)
-
-        def finish():
-            return demo.post(
-                "/api/face/finish",
-                data={"id": start["id"]},
-                files={"video": ("a.webm", b"sample", "video/webm")},
-            )
-
-        status = finish().status_code
-        assert finish().status_code == 410
-        return status
-
-    assert capture(live=False) == 403
-    assert capture(directions=[]) == 403
-    assert capture(capture=[-1.0] * 128) == 403
-    assert capture() == 200
+    monkeypatch.setattr(face_engine, "available", lambda cfg: True)
+    monkeypatch.setattr(face_engine, "inspect", lambda *args: [1.0, 0.0])
+    monkeypatch.setattr(face_engine, "encrypt", lambda cfg, value: "encrypted")
+    monkeypatch.setattr(face_engine, "decrypt", lambda cfg, value: [1.0, 0.0])
+    app.state.settings.face_threshold = 0.9
+    start = demo.post("/api/face/start", json=body)
+    assert start.status_code == 200
+    capture = {
+        "data": {"id": start.json()["id"]},
+        "files": {"video": ("a.webm", b"capture", "video/webm")},
+    }
+    assert demo.post("/api/face/finish", **capture).status_code == 200
+    assert demo.post("/api/face/finish", **capture).status_code == 410
     assert demo.get("/api/me").json()["face_enrolled"]
+    assert demo.post("/api/face/start", json=body).status_code == 403
     body["enroll"] = False
-    assert capture() == 200
+    login = demo.post("/api/face/start", json=body)
+    assert login.status_code == 200
+    capture["data"] = {"id": login.json()["id"]}
+    assert demo.post("/api/face/finish", **capture).status_code == 200
     assert demo.delete("/api/face").is_success
-    assert demo.get("/api/me").status_code == 401
-    assert capture() == 403
+    assert demo.post("/api/face/start", json=body).status_code == 403
+
+
+def test_face_revocation_invalidates_inflight_enrollment(demo, monkeypatch):
+    from web21 import face_engine
+
+    demo.post("/api/login", json=signed())
+    monkeypatch.setattr(face_engine, "available", lambda cfg: True)
+    monkeypatch.setattr(face_engine, "encrypt", lambda cfg, value: "encrypted")
+    start = demo.post(
+        "/api/face/start", json={"nickname": "student", "enroll": True, "consent": True}
+    ).json()
+
+    def inspect(*args):
+        app.state.db.web_profiles.update_one({}, {"$inc": {"face_generation": 1}})
+        return [1.0, 0.0]
+
+    monkeypatch.setattr(face_engine, "inspect", inspect)
+    response = demo.post(
+        "/api/face/finish",
+        data={"id": start["id"]},
+        files={"video": ("face.webm", b"video", "video/webm")},
+    )
+    assert response.status_code == 410
+    assert not app.state.db.web_profiles.find_one().get("face_reference")
 
 
 def test_single_use_verification(client):

@@ -1,13 +1,12 @@
-"""One-to-one comparison against a trusted reference, never a profile upload."""
+"""Local face capture and comparison against an enrolled reference."""
 
-import math
 import secrets
 from datetime import timedelta
 
-import httpx
 from fastapi import APIRouter, Form, HTTPException, Request, Response, UploadFile
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictBool
+from pydantic import StrictBool
 
+from . import face_engine
 from .onboarding import Nickname, begin, complete, limited, match
 from .sessions import current, now
 
@@ -19,49 +18,15 @@ class Start(Nickname):
     consent: StrictBool
 
 
-class Evidence(BaseModel):
-    model_config = ConfigDict(strict=True)
-    challenge: str
-    nickname: str
-    live: bool
-    single_face: bool
-    directions: list[str]
-    reference: list[FiniteFloat] = Field(min_length=128, max_length=1024)
-    capture: list[FiniteFloat] = Field(min_length=128, max_length=1024)
-
-
 def available(settings):
-    return bool(
-        getattr(settings, "face_endpoint", "").startswith("https://")
-        and settings.face_key
-        and settings.face_threshold
-    )
-
-
-def matches(proof: Evidence, row, threshold: float):
-    if (
-        not proof.live
-        or not proof.single_face
-        or proof.challenge != row["_id"]
-        or proof.nickname != row["nickname"]
-        or proof.directions != row["directions"]
-    ):
-        return False
-    a, b = proof.reference, proof.capture
-    if len(a) != len(b):
-        return False
-    norm = math.hypot(*a) * math.hypot(*b)
-    if not norm or not math.isfinite(norm):
-        return False
-    score = sum(x * y for x, y in zip(a, b, strict=True)) / norm
-    return math.isfinite(score) and score >= threshold
+    return face_engine.available(settings)
 
 
 @router.post("/start")
 def start(payload: Start, request: Request, response: Response):
-    state = request.app.state
     if not payload.consent:
         raise HTTPException(400, "Consent is required to start the camera check")
+    state = request.app.state
     if not available(state.settings):
         raise HTTPException(
             503, "Face ID is unavailable. Use school email or Telegram."
@@ -69,10 +34,34 @@ def start(payload: Start, request: Request, response: Response):
     nick = payload.nickname.lower()
     subject = None
     if payload.enroll:
-        user = current(request)[2]
+        device, _, user = current(request)
         if user["nickname"] != nick:
             raise HTTPException(403, "Choose your own account")
         subject = user["_id"]
+        grant = state.db.web_devices.update_one(
+            {
+                "_id": device["_id"],
+                "face_reauth.subject": subject,
+                "face_reauth.at": {"$gt": now() - timedelta(minutes=5)},
+            },
+            {"$unset": {"face_reauth": ""}},
+        )
+        if not grant.modified_count:
+            raise HTTPException(
+                403, "Sign in again with school email or Telegram before enrolling"
+            )
+    else:
+        user = state.db.user.find_one({"nickname": nick, "is_verified": True})
+        if not user or not state.db.web_profiles.find_one(
+            {"_id": user["_id"], "face_reference": {"$exists": True}}
+        ):
+            raise HTTPException(403, "Face ID is not enrolled")
+        subject = user["_id"]
+    state.db.web_profiles.update_one(
+        {"_id": subject}, {"$setOnInsert": {"face_generation": 0}}, upsert=True
+    )
+    profile = state.db.web_profiles.find_one({"_id": subject})
+    generation = profile.get("face_generation", 0)
     limited(state, "face:" + nick, 30)
     directions = secrets.SystemRandom().sample(["left", "right", "up", "down"], 4)
     row = begin(
@@ -84,6 +73,7 @@ def start(payload: Start, request: Request, response: Response):
         enroll=payload.enroll,
         subject=subject,
         consented_at=now(),
+        generation=generation,
         expires_at=now() + timedelta(seconds=90),
     )
     return {"id": row["_id"], "directions": directions, "expires_at": row["expires_at"]}
@@ -97,12 +87,10 @@ def finish(
     id: str = Form(max_length=36),
 ):
     state = request.app.state
-    cfg = state.settings
-    if not available(cfg):
+    if not available(state.settings):
         raise HTTPException(503, "Face ID is unavailable")
-    query = {**match(request, id), "method": "face"}
     row = state.db.web_logins.find_one_and_update(
-        query, {"$set": {"state": "checking"}}
+        {**match(request, id), "method": "face"}, {"$set": {"state": "checking"}}
     )
     if not row:
         raise HTTPException(410, "Capture expired. Start again.")
@@ -116,43 +104,44 @@ def finish(
     ):
         raise HTTPException(422, "Capture a WebM or MP4 video up to 12 MiB")
     try:
-        # The provider must independently extract motion, detect replay and
-        # presentation attacks and load the reference from School 21.
-        result = httpx.post(
-            cfg.face_endpoint,
-            headers={"Authorization": "Bearer " + cfg.face_key},
-            data={
-                "challenge": id,
-                "nickname": row["nickname"],
-                "directions": ",".join(row["directions"]),
-            },
-            files={"video": ("capture", raw, video.content_type)},
-            timeout=20,
-            follow_redirects=False,
-        )
-        evidence = Evidence.model_validate(result.raise_for_status().json())
-    except httpx.HTTPError, ValueError:
+        embedding = face_engine.inspect(state.settings, raw, row["directions"])
+        if embedding is None or row["expires_at"] <= now():
+            raise HTTPException(403, "Could not verify this capture")
+        if row["enroll"]:
+            updated = state.db.web_profiles.update_one(
+                {
+                    "_id": row["subject"],
+                    "$or": [
+                        {"face_generation": row["generation"]},
+                        {"face_generation": {"$exists": False}},
+                    ],
+                },
+                {
+                    "$set": {
+                        "face_consent_at": row["consented_at"],
+                        "face_reference": face_engine.encrypt(
+                            state.settings, embedding
+                        ),
+                    },
+                    "$inc": {"face_generation": 1},
+                },
+            )
+            if not updated.matched_count:
+                raise HTTPException(410, "Enrollment was cancelled")
+            return {"status": "ready"}
+        profile = state.db.web_profiles.find_one({"_id": row["subject"]})
+        if not profile or not face_engine.matches(
+            face_engine.decrypt(state.settings, profile["face_reference"]),
+            embedding,
+            state.settings.face_threshold,
+        ):
+            raise HTTPException(403, "Could not verify this capture")
+    except HTTPException:
+        raise
+    except Exception:
         raise HTTPException(
             503, "Face verification unavailable. Use school email."
         ) from None
-    if not matches(evidence, row, cfg.face_threshold) or row["expires_at"] <= now():
-        raise HTTPException(403, "Could not verify this capture")
-    if row["enroll"]:
-        state.db.web_profiles.update_one(
-            {"_id": row["subject"]},
-            {"$set": {"face_consent_at": row["consented_at"]}},
-            upsert=True,
-        )
-        return {"status": "ready"}
-    existing = state.db.user.find_one(
-        {"nickname": row["nickname"], "is_verified": True}
-    )
-    if existing and not state.db.web_profiles.find_one(
-        {"_id": existing["_id"], "face_consent_at": {"$exists": True}}
-    ):
-        raise HTTPException(
-            403, "Enable Face ID in your profile after signing in with email."
-        )
     return complete(request, response, row)
 
 
@@ -161,7 +150,12 @@ def disable(request: Request):
     db = request.app.state.db
     user = current(request)[2]
     db.web_profiles.update_one(
-        {"_id": user["_id"]}, {"$unset": {"face_consent_at": ""}}
+        {"_id": user["_id"]},
+        {
+            "$unset": {"face_consent_at": "", "face_reference": ""},
+            "$inc": {"face_generation": 1},
+        },
+        upsert=True,
     )
     db.web_logins.delete_many({"nickname": user["nickname"], "method": "face"})
     member = "members." + str(user["_id"])

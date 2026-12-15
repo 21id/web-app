@@ -41,7 +41,7 @@ describe('Face ID consent controls', () => {
     const practice = renderToStaticMarkup(<FaceIntro {...callbacks} practice />)
 
     expect(consent).toContain('aria-label="Agree to use Face ID" aria-describedby="face-consent-note"')
-    expect(consent).toContain('trusted photo on your School 21 account')
+    expect(consent).toContain('Enrollment captures an encrypted face reference')
     expect(consent).not.toContain('passkey')
     expect(practice).toContain('aria-label="Start camera practice" aria-describedby="face-consent-note"')
     expect(practice).not.toContain('Agree to use Face ID')
