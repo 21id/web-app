@@ -41,3 +41,16 @@ cd frontend && npm run lint && npm test && npm run build
 ```
 
 Set TEST_MONGO_URI to a disposable replica set to run the concurrency test. It creates and drops a uniquely named test database. CI also analyzes Python and JavaScript/TypeScript with CodeQL.
+
+## OAuth sign-in codes and application review
+
+Give the portal read and update permission on auth_qr in the same database as auth-api. Use the scanner in the top bar or Devices to open a code issued by the hosted sign-in page. The scanner accepts a camera frame, uploaded QR image or the complete sign-in link. A 120-second code authorizes login on the originating device only. Review requested permissions there. The QR on a student card is a public verification link and cannot approve login.
+
+App registration and security review are separate operator decisions. After reviewing the application code, use the management command with the Hydra client UUID. The green badge requires the boolean metadata.security_reviewed value true. Removing it takes effect on newly loaded consent pages and newly issued QR codes.
+
+```sh
+python -m web21.manage security-review CLIENT_UUID passed
+python -m web21.manage security-review CLIENT_UUID revoke
+```
+
+The card uses the original bilingual SVG artwork with live profile fields. Unknown dates appear as dashes. Older cards without issued_at keep their identifiers and have no inferred issue date.

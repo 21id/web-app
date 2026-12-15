@@ -1,0 +1,22 @@
+.id-card-stage { width: min(100%, 760px); }
+.id-card-viewport { width: 100%; aspect-ratio: 8560 / 5398; perspective: 1800px; }
+.id-card-rotor { position: relative; height: 100%; transform-style: preserve-3d; transition: transform 620ms cubic-bezier(.22, .72, .22, 1); }
+.id-card-rotor.is-flipped { transform: rotateY(180deg); }
+.id-card-face { position: absolute; inset: 0; overflow: hidden; border-radius: 3.7383% / 5.9281%; box-shadow: 0 14px 34px #0005; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.id-card-front { transform: rotateY(0); }
+.id-card-back { transform: rotateY(180deg); }
+.id-card-artwork { display: block; width: 100%; height: 100%; isolation: isolate; }
+.id-card-value, .id-card-machine-text { font-family: ui-monospace, monospace; font-weight: 500; }
+.id-card-value { fill: #000; }
+.id-card-campus-label { fill: #2f6f50; font-size: 164px; font-weight: 750; }
+.id-card-machine-text { fill: #0e472b; font-size: 350px; font-weight: 700; }
+.id-card-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 21px; }
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .id-card-face::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(115deg, transparent 25%, #fff3 44%, #d0fbff55 50%, #fff2 56%, transparent 74%); transform: translateX(-120%); }
+  .id-card-viewport:hover .id-card-face::after { transform: translateX(120%); transition: transform 950ms ease-out; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .id-card-rotor { transition: none; }
+}

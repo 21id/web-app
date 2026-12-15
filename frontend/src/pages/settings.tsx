@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { KeyRound, Laptop, Link2, Plus, Shield, Trash2, UserRound } from 'lucide-react'
+import { KeyRound, Laptop, Link2, Plus, ScanLine, Shield, Trash2, UserRound } from 'lucide-react'
 import type { Save, Student } from '../api'
 import { TelegramLogin } from '../auth'
 import { Button, Dialog, Empty, ErrorMessage, Heading, Panel, Row } from '../components/ui'
@@ -30,7 +30,8 @@ export function Settings({ page, student, save, signIn, busy, error }: {
   }
 
   return <>
-    <Heading {...sections[page]} action={page === 'accounts' && <Button icon={Plus} onClick={() => setAdding(true)}>Add account</Button>} />
+    <Heading {...sections[page]} action={page === 'accounts' ? <Button icon={Plus} onClick={() => setAdding(true)}>Add account</Button>
+      : page === 'devices' ? <a className="button primary" href="/scan"><ScanLine size={17} aria-hidden />Scan sign-in QR</a> : undefined} />
     <Panel className="list-panel">
       {page === 'accounts' && <ul className="item-list">
         {student.accounts.map(account => <Row key={account.id} icon={UserRound} title={account.nickname}>

@@ -50,9 +50,9 @@ export function TelegramLogin({ signIn }: { signIn: (user: TelegramUser) => Prom
   return <><div ref={widget} className="telegram-widget" />{failed && <ErrorMessage>Telegram login is unavailable. Please reload and try again.</ErrorMessage>}</>
 }
 
-export function SignIn({ signIn, error, waiting, retry }: { signIn: (user: TelegramUser) => Promise<void>; error: string; waiting: boolean; retry: () => void }) {
+export function SignIn({ signIn, error, waiting, retry, scan = false }: { signIn: (user: TelegramUser) => Promise<void>; error: string; waiting: boolean; retry: () => void; scan?: boolean }) {
   const miniApp = Boolean(window.Telegram?.WebApp?.initData)
-  return <main className="standalone"><div className="standalone-card"><Brand /><div className="tile-icon"><Send size={23} aria-hidden /></div><h1>Your School 21 identity</h1><p>Sign in to view your student card and manage your 21ID account.</p>
+  return <main className="standalone"><div className="standalone-card"><Brand /><div className="tile-icon"><Send size={23} aria-hidden /></div><h1>{scan ? 'Review a sign-in request' : 'Your School 21 identity'}</h1><p>{scan ? 'Sign in to your 21ID account to continue.' : 'Sign in to view your student card and manage your 21ID account.'}</p>
     <ErrorMessage>{error}</ErrorMessage>
     {waiting ? <p role="status">Signing in…</p> : miniApp ? <Button icon={LogIn} variant="primary" onClick={retry}>Try again</Button> : <TelegramLogin signIn={signIn} />}
   </div></main>

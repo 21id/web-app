@@ -4,7 +4,7 @@ import { AppWindow, ArrowLeft, Code2, Copy, ExternalLink, Pencil, Plus } from 'l
 import type { Application, Save } from '../api'
 import { integrationSnippet, scopes, validateApplication } from '../applications'
 import type { ApplicationInput } from '../applications'
-import { Button, Empty, ErrorMessage, Heading, Panel } from '../components/ui'
+import { Button, Checkbox, Empty, ErrorMessage, Heading, Panel } from '../components/ui'
 
 const statusNames: Record<string, string> = { pending: 'Pending review', approving: 'Approving', approved: 'Approved', rejected: 'Rejected' }
 
@@ -38,9 +38,9 @@ function ApplicationForm({ app, save, busy, error }: { app?: Application; save: 
       <label>Callback URL<input name="redirect_uri" type="url" required maxLength={1024} placeholder="https://example.org/callback" defaultValue={app?.redirect_uri} /></label>
     </div>
     <fieldset><legend>Requested permissions</legend><div className="scope-list">{scopes.map(([scope, title]) =>
-      <label key={scope} className="check-row"><input type="checkbox" name="scopes" value={scope} disabled={scope === 'openid'} defaultChecked={scope === 'openid' || (app ? app.scopes.includes(scope) : scope === 'profile')} /><span>{title}<small>{scope}</small></span></label>
+      <Checkbox key={scope} name="scopes" value={scope} disabled={scope === 'openid'} defaultChecked={scope === 'openid' || (app ? app.scopes.includes(scope) : scope === 'profile')}>{title}<small>{scope}</small></Checkbox>
     )}</div></fieldset>
-    <label className="check-row"><input type="checkbox" name="hosting" checked={hosting} onChange={event => setHosting(event.target.checked)} />Request hosting</label>
+    <Checkbox name="hosting" checked={hosting} onChange={event => setHosting(event.target.checked)}>Request hosting</Checkbox>
     <label>Requested subdomain <small>Optional</small><input name="subdomain" maxLength={63} placeholder="project-name" defaultValue={app?.subdomain} /></label>
     <ErrorMessage>{formError || error}</ErrorMessage><Button type="submit" variant="primary" disabled={busy}>{busy ? 'Submitting…' : app ? 'Save changes' : 'Submit for review'}</Button>
   </form></Panel>

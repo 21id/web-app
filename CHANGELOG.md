@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Restored the front and back SVG artwork with dynamic student fields, portraits, barcode and QR.
+- Added mobile glass navigation, custom controls and reduced-motion support.
+- Added timed sign-in scanning, image upload and manual link review. Students approve or deny each sign-in.
+- Added a separate operator command to mark or revoke a security review.
+
 - Added Telegram sign-in, linked accounts, device revocation and OAuth access controls.
 - Added profile editing, private photo storage, campus and tribe management, digital cards and public QR pages.
 - Added student OAuth application requests, operator review and Hydra client registration.

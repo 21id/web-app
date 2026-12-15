@@ -23,13 +23,22 @@ export interface Student {
   campus: string
   wave: string
   tribe_logo: string
+  tribe_name?: string
   communities: string[]
-  card: null | { student_id: string; document: string; spic: string }
+  card: null | { student_id: string; document: string; spic: string; issued_at?: string }
   accounts: { id: string; nickname: string; main: boolean }[]
   devices: { id: string; label: string; current: boolean; last_seen: string }[]
   grants_available: boolean
   grants: { client_id: string; name: string; scopes: string[]; devices?: string[] }[]
   apps: Application[]
+}
+
+export interface QrPreview {
+  name: string
+  domain: string
+  scopes: string[]
+  expires_at: string
+  secure: boolean
 }
 
 export class RequestError extends Error {

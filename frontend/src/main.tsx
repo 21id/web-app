@@ -1,27 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AppWindow, CreditCard, KeyRound, Laptop, Link2, UserRound } from 'lucide-react'
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/manrope'
 import { api, RequestError } from './api'
 import type { Save, Student } from './api'
 import { SignIn } from './auth'
-import { Avatar, Brand, ErrorMessage } from './components/ui'
+import { AccountNavigation } from './components/navigation'
+import { Brand, ErrorMessage } from './components/ui'
 import { Applications } from './pages/apps'
 import { CardPage, PublicProfile } from './pages/card'
 import { Profile } from './pages/profile'
+import { ScanPage } from './pages/scan'
 import { Settings } from './pages/settings'
 import type { SettingsPage } from './pages/settings'
 import './style.css'
 
 const route = location.pathname.replace(/\/$/, '') || '/'
-const nav = [
-  { href: '/', text: 'Profile', icon: UserRound },
-  { href: '/card', text: 'Student card', icon: CreditCard },
-  { href: '/accounts', text: 'Accounts', icon: Link2 },
-  { href: '/devices', text: 'Devices', icon: Laptop },
-  { href: '/access', text: 'Connected apps', icon: KeyRound },
-  { href: '/apps', text: 'Student apps', icon: AppWindow },
-]
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.'
@@ -90,20 +83,18 @@ function AccountApp() {
   }
 
   if (starting) return <main className="standalone"><div className="standalone-card"><Brand /><p role="status">Loading your account…</p></div></main>
-  if (!student) return <SignIn signIn={widgetLogin} error={error} waiting={busy} retry={() => { void miniAppLogin() }} />
+  if (!student) return <SignIn signIn={widgetLogin} error={error} waiting={busy} retry={() => { void miniAppLogin() }} scan={route === '/scan'} />
 
   const active = route.startsWith('/apps/') ? '/apps' : route
   const settingsPage = route === '/accounts' || route === '/devices' || route === '/access' ? route as `/${SettingsPage}` : ''
   return <div className="shell">
     <a className="skip-link" href="#main">Skip to content</a>
-    <aside className="sidebar"><a href="/" className="home-link"><Brand /><span>Student account</span></a>
-      <nav aria-label="Student account">{nav.map(({ href, text, icon: Icon }) => <a key={href} href={href} aria-current={href === active ? 'page' : undefined}><Icon size={19} aria-hidden />{text}</a>)}</nav>
-      <div className="sidebar-account"><Avatar url={student.photo_url} nickname={student.nickname} /><div><strong>{student.nickname}</strong><span>{student.campus}</span></div></div>
-    </aside>
+    <AccountNavigation path={route} student={student} />
     <main id="main" className="main-content">
       <ErrorMessage>{error}</ErrorMessage>
       {route === '/card' ? <CardPage student={student} save={save} busy={busy} />
-        : settingsPage ? <Settings key={`${settingsPage}-${student.id}`} page={settingsPage.slice(1) as SettingsPage} student={student} save={save} signIn={widgetLogin} busy={busy} error={error} />
+        : route === '/scan' ? <ScanPage key={student.id} account={student.id} />
+          : settingsPage ? <Settings key={`${settingsPage}-${student.id}`} page={settingsPage.slice(1) as SettingsPage} student={student} save={save} signIn={widgetLogin} busy={busy} error={error} />
           : active === '/apps' ? <Applications apps={student.apps} path={route} save={save} busy={busy} error={error} />
             : <Profile key={student.id} student={student} save={save} busy={busy} error={error} />}
     </main>

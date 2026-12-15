@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef } from 'react'
-import type { ButtonHTMLAttributes, ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef } from 'react'
+import type { ButtonHTMLAttributes, ComponentProps, ReactNode } from 'react'
 import type { LucideIcon } from 'lucide-react'
-import { ArrowUpRight, UserRound, X } from 'lucide-react'
+import { ArrowUpRight, Check, UserRound, X } from 'lucide-react'
 
 export function Brand() {
   return <span className="brand"><img src="/21.svg" alt="21ID" /></span>
@@ -36,18 +36,30 @@ export function Row({ icon: Icon, title, detail, children }: { icon: LucideIcon;
   return <li className="list-row"><div className="tile-icon"><Icon size={19} aria-hidden /></div><div className="row-copy"><strong>{title}</strong>{detail && <span>{detail}</span>}</div>{children && <div className="row-actions">{children}</div>}</li>
 }
 
-export function Dialog({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
+export function Dialog({ title, children, close, className = '', id }: { title: string; children: ReactNode; close: () => void; className?: string; id?: string }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current
-    if (dialog) dialog.showModal()
-    return () => { dialog?.close() }
+    const trigger = document.activeElement
+    dialog?.showModal()
+    return () => {
+      dialog?.close()
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true })
+    }
   }, [])
-  return <dialog className="dialog" ref={ref} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); close() }}>
+  return <dialog id={id} className={`dialog ${className}`} ref={ref} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); close() }}>
     <header><h2 id={titleId}>{title}</h2><button className="icon-button" aria-label="Close" onClick={close}><X size={21} /></button></header>
     {children}
   </dialog>
+}
+
+export function Checkbox({ children, ...props }: Omit<ComponentProps<'input'>, 'type' | 'children'> & { children: ReactNode }) {
+  return <label className="check-row">
+    <input type="checkbox" {...props} />
+    <span className="check-control" aria-hidden><Check size={13} strokeWidth={2.8} /></span>
+    <span className="check-label">{children}</span>
+  </label>
 }
 
 export function ErrorMessage({ children }: { children: string }) {

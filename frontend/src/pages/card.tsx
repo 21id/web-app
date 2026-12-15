@@ -1,36 +1,153 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { BadgeCheck, CreditCard, Globe2, MapPin, RotateCw } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { api } from '../api'
 import type { Save, Student } from '../api'
 import { Avatar, Brand, Button, Empty, ErrorMessage, Heading, Panel } from '../components/ui'
+import './card.css'
 
-function CardFace({ student, back }: { student: Student; back: boolean }) {
-  if (!student.card) return null
-  const { card } = student
+const missing = '—'
+const CardArtwork = lazy(async () => {
+  const [front, back] = await Promise.all([
+    import('../assets/isic-front.svg?raw'),
+    import('../assets/isic-back.svg?raw'),
+  ])
+  const layers = [front.default, back.default].map(svg => svg.slice(svg.indexOf('>') + 1, svg.lastIndexOf('</svg>')))
+  // These are local vector layers. React renders all student data separately.
+  return { default: ({ side }: { side: 'front' | 'back' }) => <g dangerouslySetInnerHTML={{ __html: layers[side === 'front' ? 0 : 1] }} /> }
+})
+
+type IssuedCard = NonNullable<Student['card']>
+
+function CardValue({ x, y, width, value }: { x: number; y: number; width: number; value?: string }) {
+  const text = value || missing
+  const fontSize = Math.min(290, width / (Array.from(text).length * 0.62))
+  return <text className="id-card-value" x={x} y={y} fontSize={fontSize}>{text}</text>
+}
+
+function CardPortrait({ id, student }: { id: string; student: Student }) {
+  return <svg id={id} width="600" height="900" viewBox="0 0 600 900" overflow="hidden">
+    <rect width="600" height="900" fill="#e8f3ed" />
+    <text x="300" y="495" textAnchor="middle" fontSize="180" fontWeight="750" fill="#2f6f50">{student.nickname.slice(0, 2).toUpperCase()}</text>
+    {student.photo_url && <image href={student.photo_url} width="600" height="900" preserveAspectRatio="xMidYMid slice" />}
+  </svg>
+}
+
+// Code 128 symbol widths for pairs of digits, the checksum, Start C and Stop.
+const barcodePatterns = `
+  212222 222122 222221 121223 121322 131222 122213 122312 132212 221213
+  221312 231212 112232 122132 122231 113222 123122 123221 223211 221132
+  221231 213212 223112 312131 311222 321122 321221 312212 322112 322211
+  212123 212321 232121 111323 131123 131321 112313 132113 132311 211313
+  231113 231311 112133 112331 132131 113123 113321 133121 313121 211331
+  231131 213113 213311 213131 311123 311321 331121 312113 312311 332111
+  314111 221411 431111 111224 111422 121124 121421 141122 141221 112214
+  112412 122114 122411 142112 142211 241211 221114 413111 241112 134111
+  111242 121142 121241 114212 124112 124211 411212 421112 421211 212141
+  214121 412121 111143 111341 131141 114113 114311 411113 411311 113141
+  114131 311141 411131 211412 211214 211232 2331112
+`.trim().split(/\s+/)
+
+function PersonalNumberBarcode({ number }: { number: string }) {
+  const digits = number.replaceAll(' ', '')
+  if (!/^\d{8}$/.test(digits)) return null
+
+  const pairs = Array.from({ length: 4 }, (_, index) => Number(digits.slice(index * 2, index * 2 + 2)))
+  const checksum = pairs.reduce((sum, pair, index) => sum + pair * (index + 1), 105) % 103
+  const widths = [105, ...pairs, checksum, 106].map(code => barcodePatterns[code]).join('')
+  let x = 10
+  let bars = ''
+  Array.from(widths, digit => Number(digit)).forEach((width, index) => {
+    if (index % 2 === 0) bars += `M${x} 0h${width}v36h-${width}z`
+    x += width
+  })
+
+  return <svg x="4651" y="312" width="1321" height="409" viewBox={`0 0 ${x + 10} 50`} preserveAspectRatio="none">
+    <rect width={x + 10} height="50" fill="white" />
+    <path d={bars} fill="black" shapeRendering="crispEdges" />
+    <text x={(x + 10) / 2} y="48" textAnchor="middle" fontFamily="Arial, sans-serif" fontSize="12" fill="black">{digits}</text>
+  </svg>
+}
+
+function machineReadableLines(student: Student, card: IssuedCard) {
+  const encode = (value: string) => value.normalize('NFD').replace(/\p{Mark}/gu, '').toUpperCase().replace(/[^A-Z0-9]+/g, '<')
+  const document = encode(card.document)
+  const number = encode(card.student_id.replaceAll(' ', ''))
+  return [
+    `I<S21<${document}<${number}`,
+    `${document.slice(1, 4)}<${encode(student.nickname)}`,
+    `${encode(student.surname)}<${encode(student.name)}`,
+  ].map(line => line.slice(0, 30).padEnd(30, '<'))
+}
+
+function CardFront({ student, card, active }: { student: Student; card: IssuedCard; active: boolean }) {
+  return <div className="id-card-face id-card-front" aria-hidden={!active}>
+    <svg className="id-card-artwork" viewBox="0 0 8560 5398" fill="none" role="img" aria-label="Front of School 21 student card">
+      <desc>{`Given name ${student.name || missing}. Surname ${student.surname || missing}. Personal number ${card.student_id}. Document number ${card.document}. Nickname ${student.nickname}. Wave ${student.wave || missing}. Tribe ${student.tribe_name || missing}.`}</desc>
+      <defs>
+        <CardPortrait id="image1_368_2645" student={student} />
+        {student.tribe_logo && <image id="image0_368_2645" href={student.tribe_logo} width="640" height="640" />}
+      </defs>
+      <CardArtwork side="front" />
+      <CardValue x={3490} y={1600} width={4200} value={student.name} />
+      <CardValue x={3490} y={2290} width={4200} value={student.surname} />
+      <CardValue x={3490} y={3626} width={2460} value={card.student_id} />
+      <CardValue x={6065} y={3626} width={2295} value={student.wave} />
+      <CardValue x={3490} y={4317} width={2460} value={card.document} />
+      <CardValue x={6065} y={4317} width={2295} />
+      <CardValue x={3490} y={5008} width={2460} value={student.nickname} />
+      <CardValue x={6065} y={5008} width={1680} value={student.tribe_name} />
+    </svg>
+  </div>
+}
+
+function CardBack({ student, card, active }: { student: Student; card: IssuedCard; active: boolean }) {
   const publicUrl = `${location.origin}/p/${encodeURIComponent(student.id)}`
-  return back ? <div className="student-card card-back">
-    <div className="card-back-top"><div><strong>Verify student identity</strong><QRCodeSVG value={publicUrl} size={164} marginSize={3} title="Link to public student profile" /></div>
-      <dl className="card-data"><div><dt>Campus</dt><dd>{student.campus || '—'}</dd></div><div><dt>ISIC number</dt><dd>{student.isic || '—'}</dd></div><div><dt>SPIC</dt><dd>{card.spic}</dd></div></dl></div>
-    <footer><span>School 21</span><strong>{card.document}</strong></footer>
-  </div> : <div className="student-card card-front">
-    <header><Brand /><div><strong>School 21 · Intercampus Student Identity Card</strong><span>Межкампусная карта студента</span></div></header>
-    <div className="card-front-content"><Avatar url={student.photo_url} nickname={student.nickname} />
-      <dl className="card-data">
-        <div><dt>Given name</dt><dd>{student.name || '—'}</dd></div><div><dt>Surname</dt><dd>{student.surname || '—'}</dd></div>
-        <div><dt>Personal number</dt><dd>{card.student_id}</dd></div><div><dt>Document number</dt><dd>{card.document}</dd></div>
-        <div><dt>Nickname</dt><dd>{student.nickname}</dd></div><div><dt>Wave</dt><dd>{student.wave || '—'}</dd></div>
-      </dl>
-    </div>
-    <footer><span>{student.campus}</span>{student.tribe_logo && <img src={student.tribe_logo} alt="Tribe" />}</footer>
+  const issuedDate = card.issued_at?.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  const issueDate = issuedDate ? `${issuedDate[3]} ${issuedDate[2]} ${issuedDate[1]}` : undefined
+
+  return <div className="id-card-face id-card-back" aria-hidden={!active}>
+    <svg className="id-card-artwork" viewBox="0 0 8560 5398" fill="none" role="img" aria-label="Back of School 21 student card">
+      <desc>{`Personal number ${card.student_id}. Nickname ${student.nickname}. Campus ${student.campus || missing}. SPIC ${card.spic}. Issue date ${issueDate || missing}. ISIC number ${student.isic || missing}. QR code links to the public student profile.`}</desc>
+      <defs>
+        <CardPortrait id="image0_368_2648" student={student} />
+        {student.tribe_logo && <image id="image1_368_2648" href={student.tribe_logo} width="640" height="640" style={{ filter: 'brightness(0) saturate(100%) invert(26%) sepia(23%) saturate(1055%) hue-rotate(56deg)' }} />}
+      </defs>
+      <CardArtwork side="back" />
+      <QRCodeSVG value={publicUrl} x={200} y={1276} size={1772} marginSize={4} level="M" title="Link to public student profile" />
+      <PersonalNumberBarcode number={card.student_id} />
+      <CardValue x={2615} y={623} width={1980} value={card.student_id} />
+      <CardValue x={2375} y={1690} width={2210} value={student.nickname} />
+      <text className="id-card-campus-label" x="2375" y="1915">Campus / Кампус</text>
+      <CardValue x={2375} y={2195} width={2210} value={student.campus} />
+      <CardValue x={2375} y={2761} width={2210} value={card.spic} />
+      <CardValue x={4657} y={1688} width={3150} value={issueDate} />
+      <CardValue x={4657} y={2391} width={3100} value={student.isic} />
+      <CardValue x={4657} y={2762} width={3100} />
+      {machineReadableLines(student, card).map((line, index) =>
+        <text className="id-card-machine-text" key={index} x="350" y={3825 + 580 * index} textLength="7890" lengthAdjust="spacing">{line}</text>,
+      )}
+    </svg>
   </div>
 }
 
 export function CardPage({ student, save, busy }: { student: Student; save: Save; busy: boolean }) {
   const [back, setBack] = useState(false)
   return <><Heading title="Student card" subtitle="Your digital Intercampus Student Identity Card." />
-    {student.card ? <div className="card-stage"><CardFace student={student} back={back} /><div className="card-actions"><Button icon={RotateCw} onClick={() => setBack(!back)}>{back ? 'Show front' : 'Show back & QR'}</Button><a className="button secondary" href={`/p/${encodeURIComponent(student.id)}`} target="_blank" rel="noreferrer"><Globe2 size={17} aria-hidden />Public profile</a></div></div>
-      : <Panel className="center-panel"><Empty icon={CreditCard} title="Your digital card is ready to issue">Use your card to verify your School 21 student identity.</Empty><Button icon={CreditCard} variant="primary" disabled={busy} onClick={() => { void save('/card', 'POST', {}) }}>{busy ? 'Issuing…' : 'Issue my student card'}</Button></Panel>}
+    {student.card ? <div className="id-card-stage">
+      <div className="id-card-viewport" id="student-card">
+        <Suspense fallback={<p role="status">Loading card artwork…</p>}>
+          <div className={back ? 'id-card-rotor is-flipped' : 'id-card-rotor'}>
+            <CardFront student={student} card={student.card} active={!back} />
+            <CardBack student={student} card={student.card} active={back} />
+          </div>
+        </Suspense>
+      </div>
+      <div className="id-card-actions">
+        <Button icon={RotateCw} variant="primary" aria-controls="student-card" onClick={() => setBack(previous => !previous)}>{back ? 'Show front' : 'Show back & QR'}</Button>
+        <a className="button secondary" href={`/p/${encodeURIComponent(student.id)}`} target="_blank" rel="noreferrer"><Globe2 size={17} aria-hidden />Public profile</a>
+      </div>
+    </div> : <Panel className="center-panel"><Empty icon={CreditCard} title="Your digital card is ready to issue">Use your card to verify your School 21 student identity.</Empty><Button icon={CreditCard} variant="primary" disabled={busy} onClick={() => { void save('/card', 'POST', {}) }}>{busy ? 'Issuing…' : 'Issue my student card'}</Button></Panel>}
   </>
 }
 
