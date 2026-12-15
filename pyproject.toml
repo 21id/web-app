@@ -2,7 +2,17 @@
 name="web21"
 version="0.1.0"
 requires-python=">=3.14"
-dependencies=["fastapi","uvicorn","pymongo","pillow","python-multipart","boto3","httpx","pydantic-settings"]
+dependencies=[
+    "fastapi",
+    "uvicorn",
+    "pymongo",
+    "pillow",
+    "python-multipart",
+    "boto3",
+    "httpx",
+    "pydantic-settings",
+    "redis>=8.1,<9",
+]
 
 [dependency-groups]
 dev=["pytest","ruff","ty","mongomock"]

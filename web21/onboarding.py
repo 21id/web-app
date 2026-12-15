@@ -1,0 +1,257 @@
+"""School email, account creation and one-use handoffs."""
+
+import hashlib
+import hmac
+import secrets
+import smtplib
+import ssl
+from datetime import timedelta
+from email.message import EmailMessage
+from uuid import uuid4
+
+import httpx
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+from redis.exceptions import RedisError
+
+from .sessions import attach, current, now, session
+
+router = APIRouter(prefix="/api")
+FLOW_COOKIE = "__Host-21flow"
+
+
+def digest(value: str):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+class Nickname(BaseModel):
+    nickname: str = Field(pattern=r"^[a-zA-Z]{1,8}$")
+
+
+class Attempt(BaseModel):
+    id: str = Field(pattern=r"^[a-f0-9-]{36}$")
+
+
+class Code(Attempt):
+    code: str = Field(pattern=r"^[0-9]{6}$")
+
+
+class Challenge(BaseModel):
+    challenge: str = Field(min_length=1, max_length=8192)
+
+
+def limited(state, key, seconds):
+    if getattr(state, "synthetic_demo", False):
+        return
+    try:
+        ok = state.redis.set("rl:web:" + key, "1", nx=True, ex=seconds)
+    except RedisError:
+        raise HTTPException(503, "Sign-in temporarily unavailable") from None
+    if not ok:
+        raise HTTPException(429, "Please wait before trying again.")
+
+
+def begin(request, response, nickname, method, **extra):
+    binding = secrets.token_urlsafe(32)
+    response.set_cookie(
+        FLOW_COOKIE, binding, secure=True, httponly=True, samesite="lax", max_age=600
+    )
+    row = {
+        "_id": str(uuid4()),
+        "nickname": nickname,
+        "binding": digest(binding),
+        "method": method,
+        "state": "new",
+        "expires_at": now() + timedelta(minutes=5),
+        **extra,
+    }
+    request.app.state.db.web_logins.insert_one(row)
+    return row
+
+
+def match(request, key, state="new"):
+    return {
+        "_id": key,
+        "binding": digest(request.cookies.get(FLOW_COOKIE, "")),
+        "state": state,
+        "expires_at": {"$gt": now()},
+    }
+
+
+def send_email(settings, nickname, code):
+    message = EmailMessage()
+    message["To"] = nickname + "@student.21-school.ru"
+    message["From"] = settings.smtp_sender
+    message["Subject"] = "21ID sign-in code"
+    message.set_content(
+        f"Your 21ID sign-in code is {code}. It expires in five minutes. Never share it with anyone. If you did not request it, ignore this email."
+    )
+    try:
+        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=8) as smtp:
+            smtp.starttls(context=ssl.create_default_context())
+            smtp.login(settings.smtp_login, settings.smtp_password)
+            smtp.send_message(message)
+    except OSError, smtplib.SMTPException:
+        raise HTTPException(503, "Email delivery is unavailable") from None
+
+
+def mac(state, key, code):
+    return hmac.digest(state.otp_secret, (key + ":" + code).encode(), "sha256").hex()
+
+
+@router.post("/email/start")
+def start(payload: Nickname, request: Request, response: Response):
+    state = request.app.state
+    cfg = state.settings
+    demo = getattr(state, "synthetic_demo", False)
+    if not demo and not (
+        cfg.smtp_host
+        and cfg.smtp_sender
+        and cfg.smtp_login
+        and cfg.smtp_password
+        and len(cfg.otp_key) >= 32
+    ):
+        raise HTTPException(503, "School email sign-in is not configured")
+    nick = payload.nickname.lower()
+    limited(state, "email:" + nick, 60)
+    limited(
+        state, "email-ip:" + digest(request.client.host if request.client else ""), 3
+    )
+    row = begin(request, response, nick, "email", tries=5)
+    code = f"{secrets.randbelow(1000000):06d}"
+    state.db.web_logins.update_one(
+        {"_id": row["_id"]}, {"$set": {"mac": mac(state, row["_id"], code)}}
+    )
+    if demo:
+        return {"id": row["_id"], "demo_code": code}
+    send_email(cfg, nick, code)
+    return {"id": row["_id"]}
+
+
+def complete(request, response, row):
+    db = request.app.state.db
+    user = db.user.find_one({"nickname": row["nickname"], "is_verified": True})
+    if not user:
+        if getattr(request.app.state, "synthetic_demo", False):
+            db.user.update_one(
+                {"nickname": row["nickname"]},
+                {
+                    "$setOnInsert": {
+                        "is_verified": True,
+                        "campus": {"short_name": "Tashkent"},
+                        "wave_name": "24_03_TAS",
+                    }
+                },
+                upsert=True,
+            )
+        else:
+            db.web_onboarding.insert_one(
+                {
+                    "_id": row["_id"],
+                    "nickname": row["nickname"],
+                    "status": "pending",
+                    "created_at": now(),
+                    "expires_at": now() + timedelta(minutes=5),
+                }
+            )
+    db.web_logins.update_one(
+        {"_id": row["_id"]},
+        {
+            "$set": {"state": "waiting", "expires_at": now() + timedelta(minutes=5)},
+            "$unset": {"mac": ""},
+        },
+    )
+    return status(Attempt(id=row["_id"]), request, response)
+
+
+@router.post("/email/verify")
+def verify(payload: Code, request: Request, response: Response):
+    state = request.app.state
+    query = {**match(request, payload.id), "method": "email", "tries": {"$gt": 0}}
+    row = state.db.web_logins.find_one_and_update(query, {"$inc": {"tries": -1}})
+    if not row or not hmac.compare_digest(
+        row["mac"], mac(state, payload.id, payload.code)
+    ):
+        raise HTTPException(400, "Invalid or expired code")
+    if not state.db.web_logins.update_one(
+        match(request, payload.id), {"$set": {"state": "verified"}}
+    ).modified_count:
+        raise HTTPException(410, "Code already used")
+    return complete(request, response, row)
+
+
+@router.post("/email/status")
+def status(payload: Attempt, request: Request, response: Response):
+    db = request.app.state.db
+    query = match(request, payload.id, "waiting")
+    row = db.web_logins.find_one(query)
+    if not row:
+        raise HTTPException(410, "Sign-in expired")
+    job = db.web_onboarding.find_one({"_id": payload.id})
+    if job and job["status"] == "failed":
+        raise HTTPException(403, "School 21 could not verify this student")
+    if job and job["status"] != "ready":
+        return {"status": "pending"}
+    user = db.user.find_one({"nickname": row["nickname"], "is_verified": True})
+    if not user or (job and user["_id"] != job["subject"]):
+        raise HTTPException(403, "Account unavailable")
+    if not db.web_logins.find_one_and_delete(query):
+        raise HTTPException(410, "Sign-in already completed")
+    if row["method"] == "face":
+        db.web_profiles.update_one(
+            {"_id": user["_id"]},
+            {"$set": {"face_consent_at": row["consented_at"]}},
+            upsert=True,
+        )
+    attach(request, response, user, row["method"], session(request))
+    return {"status": "ready"}
+
+
+@router.post("/telegram-link")
+def link(request: Request):
+    user = current(request)[2]
+    if user.get("telegram_id"):
+        raise HTTPException(409, "Telegram is already linked")
+    state = request.app.state
+    limited(state, "link:" + str(user["_id"]), 10)
+    token = secrets.token_urlsafe(32)
+    expires = now() + timedelta(minutes=3)
+    state.db.web_links.delete_many({"subject": user["_id"]})
+    state.db.web_links.insert_one(
+        {"_id": digest(token), "subject": user["_id"], "expires_at": expires}
+    )
+    return {"url": "https://t.me/id_21bot?start=link_" + token, "expires_at": expires}
+
+
+@router.get("/login-info")
+def login_info(challenge: str, request: Request):
+    try:
+        result = (
+            request.app.state.hydra.get(
+                "/admin/oauth2/auth/requests/login",
+                params={"login_challenge": challenge},
+            )
+            .raise_for_status()
+            .json()
+        )
+        return {"name": result["client"]["client_name"]}
+    except httpx.HTTPError, KeyError, ValueError:
+        raise HTTPException(410, "Login request expired") from None
+
+
+@router.post("/handoff")
+def handoff(payload: Challenge, request: Request):
+    device, _, user = current(request)
+    login_info(payload.challenge, request)
+    token = secrets.token_urlsafe(32)
+    method = device["members"][str(user["_id"])]
+    request.app.state.db.web_handoffs.insert_one(
+        {
+            "_id": digest(token),
+            "subject": user["_id"],
+            "challenge": payload.challenge,
+            "method": method if isinstance(method, str) else "telegram",
+            "expires_at": now() + timedelta(seconds=45),
+        }
+    )
+    return {"token": token}

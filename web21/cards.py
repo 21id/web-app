@@ -8,6 +8,15 @@ from pymongo import ReturnDocument
 def indexes(db):
     for col in (db.web_devices, db.web_proofs):
         col.create_index("expires", expireAfterSeconds=0)
+    for name in (
+        "web_logins",
+        "web_handoffs",
+        "web_auth_photos",
+        "web_verifications",
+        "web_test_tokens",
+    ):
+        db[name].create_index("expires_at", expireAfterSeconds=0)
+    db.web_test_invites.create_index([("app_id", 1), ("subject", 1)], unique=True)
     db.web_devices.create_index("secret", unique=True)
     for key in ("number", "code"):
         db.web_campuses.create_index(key, unique=True)
@@ -16,6 +25,9 @@ def indexes(db):
     for key in ("student_id", "document"):
         db.web_cards.create_index(key, unique=True)
     db.web_apps.create_index("owner")
+    db.web_apps.create_index("test_client_id", unique=True, sparse=True)
+    db.web_verifications.create_index("hash", unique=True)
+    db.web_test_tokens.create_index("hash", unique=True)
 
 
 def configure(db, campus, code, wave, number):

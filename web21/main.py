@@ -9,7 +9,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from pymongo import MongoClient
+from redis import Redis
 
+from . import developers, face, onboarding, verification
 from .apps import CONSENTS, Application, grants
 from .cards import indexes, issue
 from .config import Settings
@@ -27,6 +29,8 @@ async def lifespan(app: FastAPI):
         httpx.Client(base_url=config.hydra_admin, timeout=4) as hydra,
     ):
         state.db = client[config.mongo_db]
+        state.redis = Redis.from_url(config.redis_url, socket_timeout=3)
+        state.otp_secret = config.otp_key.encode()
         indexes(state.db)
         state.hydra = hydra
         state.s3 = boto3.client(
@@ -34,16 +38,23 @@ async def lifespan(app: FastAPI):
         )
         yield
         state.s3.close()
+        state.redis.close()
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(qr_router)
+for module in (developers, face, onboarding, verification):
+    app.include_router(module.router)
 app.post("/api/login")(login)
 
 
 @app.middleware("http")
 async def guard(request: Request, call_next):
-    if request.method != "GET" and request.headers.get("X-21ID") != "1":
+    if (
+        request.url.path not in ("/api/test/userinfo", "/api/verify")
+        and request.method != "GET"
+        and request.headers.get("X-21ID") != "1"
+    ):
         return JSONResponse({"detail": "Missing request header"}, status_code=403)
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
@@ -60,7 +71,10 @@ async def invalid(request, exc):
 
 @app.get("/api/config")
 def config():
-    return {"bot_username": app.state.settings.bot_username}
+    return {
+        "bot_username": app.state.settings.bot_username,
+        "face_available": face.available(app.state.settings),
+    }
 
 
 @app.get("/api/p/{key}")
@@ -111,11 +125,17 @@ def me(request: Request):
             "current": d["_id"] == device["_id"],
         }
         for d in db.web_devices.find(
-            {"members." + key: user["telegram_id"], "expires": {"$gt": now()}}
+            {
+                "members." + key: {
+                    "$in": ["email", "face"]
+                    + ([user["telegram_id"]] if user.get("telegram_id") else [])
+                },
+                "expires": {"$gt": now()},
+            }
         )
     ]
     apps = [
-        {"id": a.pop("_id"), **a}
+        developers.present(db, a)
         for a in db.web_apps.find({"owner": uid}, {"owner": 0})
     ]
     try:
@@ -167,6 +187,9 @@ def me(request: Request):
         ],
         "apps": apps,
         "grants": permissions,
+        "signed_in": developers.history(db, key),
+        "face_enrolled": bool(profile.get("face_consent_at")),
+        "telegram_linked": bool(user.get("telegram_id")),
         "grants_available": available,
     }
 
@@ -199,7 +222,7 @@ def switch(key: str, request: Request):
     if key not in users:
         raise HTTPException(404, "Account not linked")
     app.state.db.web_devices.update_one(
-        {"_id": device["_id"], "members." + key: users[key]["telegram_id"]},
+        {"_id": device["_id"], "members." + key: device["members"][key]},
         {"$set": {"main": key}},
     )
 
@@ -207,7 +230,7 @@ def switch(key: str, request: Request):
 def unlink(device, key, user):
     devices = app.state.db.web_devices
     devices.update_one(
-        {"_id": device, "members." + key: user["telegram_id"]},
+        {"_id": device, "members." + key: {"$exists": True}},
         {"$unset": {"members." + key: ""}},
     )
     devices.delete_one({"_id": device, "members": {}})
@@ -232,8 +255,11 @@ def revoke_grant(key: str, request: Request):
     response = app.state.hydra.delete(
         CONSENTS, params={"subject": str(uid), "client": key}
     )
-    if not response.is_success:
+    if not response.is_success and response.status_code != 404:
         raise HTTPException(502, "Cannot revoke OAuth access")
+    app.state.db.web_disconnected.replace_one(
+        {"_id": str(uid) + ":" + key}, {"at": now()}, upsert=True
+    )
 
 
 @app.post("/api/apps")
@@ -242,22 +268,39 @@ def create(payload: Application, request: Request):
     apps = app.state.db.web_apps
     if apps.count_documents({"owner": uid, "status": "pending"}) >= 10:
         raise HTTPException(429, "Too many pending requests")
-    apps.insert_one(
-        {
-            "_id": str(uuid4()),
-            "owner": uid,
-            "client_id": "",
-            "status": "pending",
-            **payload.model_dump(),
-        }
-    )
+    developers.check_scopes(app.state, payload.scopes)
+    row = {
+        "_id": str(uuid4()),
+        "owner": uid,
+        "client_id": "",
+        "status": "pending",
+        "test_client_id": str(uuid4()),
+        "test_enabled": True,
+        **payload.model_dump(),
+    }
+    developers.provision(app.state, row)
+    apps.insert_one(row)
+    return developers.present(app.state.db, row)
 
 
 @app.put("/api/apps/{key}")
 def edit(key: UUID, payload: Application, request: Request):
-    uid = current(request)[2]["_id"]
-    if not app.state.db.web_apps.update_one(
-        {"_id": str(key), "owner": uid, "status": "pending"},
-        {"$set": payload.model_dump()},
-    ).matched_count:
+    row = developers.own(request, key)
+    developers.check_scopes(app.state, payload.scopes)
+    query = {"_id": str(key), "owner": row["owner"], "status": "pending"}
+    apps = app.state.db.web_apps
+    if not apps.update_one(query, {"$set": {"status": "editing"}}).matched_count:
         raise HTTPException(409, "Only pending requests can be edited")
+    updating = bool(row.get("test_client_id"))
+    row.update(
+        payload.model_dump(),
+        test_client_id=row.get("test_client_id") or str(uuid4()),
+        test_enabled=True,
+    )
+    try:
+        developers.provision(app.state, row, edit=updating)
+    except HTTPException:
+        apps.update_one({"_id": str(key)}, {"$set": {"status": "pending"}})
+        raise
+    apps.replace_one({"_id": str(key), "status": "editing"}, row)
+    app.state.db.web_test_tokens.delete_one({"_id": str(key)})

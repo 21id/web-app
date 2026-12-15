@@ -45,7 +45,7 @@ def decide(payload: Decision, request: Request):
         decision = {
             "state": "approved",
             "subject": str(user["_id"]),
-            "telegram_id": user["telegram_id"],
+            "telegram_id": user.get("telegram_id"),
         }
     result = request.app.state.db.auth_qr.update_one(
         payload.pending(), {"$set": decision}

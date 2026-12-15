@@ -38,7 +38,7 @@ def current(request: Request):
     if not device or (
         launch and device.get("launch") != hashlib.sha256(launch.encode()).hexdigest()
     ):
-        raise HTTPException(401, "Sign in with Telegram")
+        raise HTTPException(401, "Sign in to continue")
     users = {
         str(u["_id"]): u
         for u in db.user.find(
@@ -47,7 +47,11 @@ def current(request: Request):
                 "is_verified": True,
             }
         )
-        if u.get("telegram_id") == device["members"][str(u["_id"])]
+        if device["members"][str(u["_id"])] in ("email", "face")
+        or (
+            u.get("telegram_id")
+            and u["telegram_id"] == device["members"][str(u["_id"])]
+        )
     }
     if not users:
         raise HTTPException(401, "Sign in again")
@@ -81,18 +85,28 @@ def login(payload: Login, request: Request, response: Response):
         )
     except DuplicateKeyError:
         raise HTTPException(401, "Telegram login already used") from None
+    return attach(
+        request, response, user, telegram, old, proof if payload.init_data else None
+    )
+
+
+def attach(request, response, user, credential, old, launch=None):
+    db = request.app.state.db
+    key = str(user["_id"])
+    if old and len(old["members"]) >= 8 and key not in old["members"]:
+        raise HTTPException(409, "Remove an account first")
     secret = secrets.token_urlsafe(32)
     values = {
         "secret": hashlib.sha256(secret.encode()).hexdigest(),
         "last_seen": now(),
         "main": key,
     }
-    if payload.init_data:
-        values["launch"] = proof
+    if launch:
+        values["launch"] = launch
         if old:
             values["main"] = old["main"]
     if old:
-        values["members." + key] = telegram
+        values["members." + key] = credential
         if not db.web_devices.update_one(
             {"_id": old["_id"], "secret": old["secret"]}, {"$set": values}
         ).matched_count:
@@ -104,7 +118,7 @@ def login(payload: Login, request: Request, response: Response):
             {
                 "_id": str(uuid4()),
                 **values,
-                "members": {key: telegram},
+                "members": {key: credential},
                 "expires": now() + timedelta(seconds=age),
                 "label": request.headers.get("User-Agent", "Browser")[:140],
             }

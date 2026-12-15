@@ -24,7 +24,7 @@ class Application(BaseModel):
     url: str = Field(max_length=1024)
     domain: str = Field(max_length=253)
     redirect_uri: str = Field(max_length=1024)
-    scopes: list[str] = Field(min_length=1, max_length=7)
+    scopes: list[str] = Field(min_length=1, max_length=32)
     hosting: bool = False
     subdomain: str = ""
 
@@ -58,21 +58,18 @@ class Application(BaseModel):
             raise ValueError("Callback must match domain")
         if (
             "openid" not in self.scopes
-            or not set(self.scopes) <= SCOPES
+            or any(
+                not re.fullmatch(r"[A-Za-z0-9:._-]{1,80}", scope)
+                for scope in self.scopes
+            )
             or len(set(self.scopes)) != len(self.scopes)
         ):
             raise ValueError("Invalid scopes")
         return self
 
 
-def approve(db, hydra, app_id):
-    app = db.web_apps.find_one_and_update(
-        {"_id": app_id, "status": {"$in": ["pending", "approving"]}},
-        {"$set": {"status": "approving"}},
-    )
-    if not app:
-        raise ValueError("No pending application")
-    client = {
+def client_definition(app, app_id):
+    return {
         "client_id": app_id,
         "client_name": app["name"],
         "token_endpoint_auth_method": "none",
@@ -83,6 +80,16 @@ def approve(db, hydra, app_id):
         "redirect_uris": [app["redirect_uri"]],
         "allowed_cors_origins": ["https://" + app["domain"]],
     }
+
+
+def approve(db, hydra, app_id):
+    app = db.web_apps.find_one_and_update(
+        {"_id": app_id, "status": {"$in": ["pending", "approving"]}},
+        {"$set": {"status": "approving"}},
+    )
+    if not app:
+        raise ValueError("No pending application")
+    client = client_definition(app, app_id)
     response = hydra.post("/admin/clients", json=client)
     if response.status_code == 409:
         stored = hydra.get("/admin/clients/" + app_id).raise_for_status().json()
