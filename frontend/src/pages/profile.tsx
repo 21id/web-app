@@ -2,9 +2,10 @@ import { useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { BadgeCheck, Camera, CreditCard, ImagePlus, MapPin, Pencil, ScanFace, Send, Users, Waves } from 'lucide-react'
 import type { Save, Student } from '../api'
+import { authorize } from './hardware'
 import { TelegramLink } from '../auth'
 import { CameraCapture } from '../components/camera'
-import { FaceCapture, FaceIntro } from '../components/face'
+import { FaceCapture, FaceIntro, FacePractice } from '../components/face'
 import { PhotoCrop } from '../components/photo-crop'
 import { Avatar, Button, Dialog, ErrorMessage, Heading, Jump, Panel } from '../components/ui'
 
@@ -16,20 +17,21 @@ function facePromptSeen(id: string) {
   }
 }
 
-export function Profile({ student, save, reload, faceAvailable, busy, error }: {
-  student: Student; save: Save; reload: () => Promise<void>; faceAvailable?: boolean; busy: boolean; error: string
+export function Profile({ student, save, reload, hardware, faceAvailable, facePractice, busy, error }: {
+  student: Student; save: Save; reload: () => Promise<void>; faceAvailable?: boolean; facePractice?: boolean; hardware?: boolean; busy: boolean; error: string
 }) {
   const [editing, setEditing] = useState(false)
   const [photoOpen, setPhotoOpen] = useState(false)
   const [photoError, setPhotoError] = useState('')
   const [cameraOpen, setCameraOpen] = useState(false)
   const [photo, setPhoto] = useState<File>()
-  const [faceDialog, setFaceDialog] = useState<'intro' | 'capture' | 'remove' | ''>(() => student.face_enrolled || facePromptSeen(student.id) ? '' : 'intro')
+  const [fromCamera, setFromCamera] = useState(false)
+  const [faceDialog, setFaceDialog] = useState<'intro' | 'capture' | 'practice' | 'remove' | ''>(() => student.face_enrolled || (!faceAvailable && !hardware) || facePromptSeen(student.id) ? '' : 'intro')
   const upload = useRef<HTMLInputElement>(null)
   const camera = useRef<HTMLInputElement>(null)
   const fullName = [student.name, student.surname].filter(Boolean).join(' ')
 
-  function previewPhoto(file?: File) {
+  function previewPhoto(file?: File, captured = false) {
     if (!file) return
     if (file.size > 5 * 1024 * 1024) {
       setPhotoError('Choose a photo up to 5 MiB.')
@@ -41,6 +43,7 @@ export function Profile({ student, save, reload, faceAvailable, busy, error }: {
     }
     setPhotoError('')
     setCameraOpen(false)
+    setFromCamera(captured)
     setPhoto(file)
   }
 
@@ -49,7 +52,7 @@ export function Profile({ student, save, reload, faceAvailable, busy, error }: {
     form.append('file', image, 'profile.jpg')
     if (await save('/photo', 'POST', form)) {
       closePhoto()
-      if (!student.face_enrolled) setFaceDialog('intro')
+      if ((faceAvailable || hardware || facePractice) && !student.face_enrolled && !facePromptSeen(student.id)) setFaceDialog('intro')
     }
   }
 
@@ -103,14 +106,15 @@ export function Profile({ student, save, reload, faceAvailable, busy, error }: {
       </Panel>
       <Panel title="Sign-in methods" className="profile-signin">
         <div className="list-row"><span className="tile-icon"><ScanFace size={19} aria-hidden /></span>
-          <div className="row-copy"><strong>21ID Face ID</strong><span>{student.face_enrolled ? 'Enabled for sign-in' : 'Camera-based sign-in'}</span></div>
-          {student.face_enrolled ? <Button onClick={() => setFaceDialog('remove')} disabled={busy}>Remove</Button> : <Button onClick={() => setFaceDialog('intro')}>Set up</Button>}
+          <div className="row-copy"><strong>21ID Face ID</strong><span>{student.face_enrolled && faceAvailable ? 'Enabled for sign-in' : hardware ? 'Passkeys and device unlock' : faceAvailable ? 'Camera-based sign-in' : facePractice ? 'Camera practice' : 'Unavailable'}</span></div>
+          {student.face_enrolled && faceAvailable ? <Button onClick={() => setFaceDialog('remove')} disabled={busy}>Remove</Button> : <Button onClick={() => setFaceDialog('intro')}>{hardware || faceAvailable ? 'Set up' : facePractice ? 'Try practice' : 'View options'}</Button>}
         </div>
         {student.telegram_linked === false && <div className="list-row"><span className="tile-icon"><Send size={19} aria-hidden /></span><div className="row-copy"><strong>Telegram</strong><span>Link your Telegram account to sign in with the bot.</span></div><TelegramLink account={student.id} /></div>}
       </Panel>
     </div>
-    {faceDialog === 'intro' && <FaceIntro available={faceAvailable} start={() => setFaceDialog('capture')} close={closeFace} />}
-    {faceDialog === 'capture' && <Dialog title="Set up Face ID" close={closeFace}><FaceCapture nickname={student.nickname} enroll account={student.id} cancel={closeFace} complete={async () => { await reload(); closeFace() }} /></Dialog>}
+    {faceDialog === 'intro' && <FaceIntro available={faceAvailable} practice={facePractice} register={hardware ? () => authorize('register',student.id,'My device') : undefined} tryCamera={()=>setFaceDialog('practice')} nickname={student.nickname} photo={student.photo_url} start={() => setFaceDialog(faceAvailable ? 'capture' : 'practice')} close={closeFace} />}
+    {faceDialog === 'practice' && facePractice && !faceAvailable && <FacePractice close={closeFace} />}
+    {faceDialog === 'capture' && faceAvailable && <Dialog title="Set up Face ID" close={closeFace}><FaceCapture nickname={student.nickname} enroll account={student.id} cancel={closeFace} complete={async () => { await reload(); closeFace() }} /></Dialog>}
     {faceDialog === 'remove' && <Dialog title="Remove Face ID?" close={closeFace}><p className="muted">You’ll need to set up Face ID again before you can sign in with your camera.</p><ErrorMessage>{error}</ErrorMessage><div className="dialog-actions"><Button onClick={closeFace}>Cancel</Button><Button variant="danger" disabled={busy} onClick={async () => { if (await save('/face', 'DELETE')) closeFace() }}>{busy ? 'Removing…' : 'Remove Face ID'}</Button></div></Dialog>}
     {editing && <Dialog title="Edit profile" close={() => setEditing(false)}><form className="form" onSubmit={update}>
       <div className="field-grid"><label>Given name<input name="name" autoComplete="given-name" maxLength={80} defaultValue={student.name} /></label><label>Surname<input name="surname" autoComplete="family-name" maxLength={80} defaultValue={student.surname} /></label></div>
@@ -120,15 +124,19 @@ export function Profile({ student, save, reload, faceAvailable, busy, error }: {
       <Button type="submit" variant="primary" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</Button>
     </form></Dialog>}
     {photoOpen && <Dialog title={photo ? 'Crop profile photo' : 'Change profile photo'} close={closePhoto}><ErrorMessage>{photoError || error}</ErrorMessage>
-      {photo ? <PhotoCrop file={photo} busy={busy} cancel={() => setPhoto(undefined)} save={uploadPhoto} /> : <><p className="muted">JPEG, PNG or WebP, up to 5 MiB.</p>
+      {photo ? <PhotoCrop file={photo} busy={busy} cancel={() => setPhoto(undefined)} retake={fromCamera ? () => {
+        setPhoto(undefined)
+        if (typeof navigator.mediaDevices?.getUserMedia === 'function') setCameraOpen(true)
+        else requestAnimationFrame(() => camera.current?.click())
+      } : undefined} save={uploadPhoto} /> : <><p className="muted">JPEG, PNG or WebP, up to 5 MiB.</p>
       <div className="form"><Button icon={ImagePlus} onClick={() => upload.current?.click()} disabled={busy}>Upload photo</Button><Button icon={Camera} onClick={() => {
-        if (navigator.mediaDevices) setCameraOpen(open => !open)
+        if (typeof navigator.mediaDevices?.getUserMedia === 'function') setCameraOpen(open => !open)
         else camera.current?.click()
       }} disabled={busy}>{cameraOpen ? 'Close camera' : 'Take a photo'}</Button>
-      {cameraOpen && <CameraCapture onPhoto={previewPhoto} busy={busy} />}
+      {cameraOpen && <CameraCapture onPhoto={file => previewPhoto(file, true)} busy={busy} />}
       </div>
       <input ref={upload} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; previewPhoto(file) }} />
-      <input ref={camera} type="file" accept="image/*" capture="user" hidden onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; previewPhoto(file) }} />
+      <input ref={camera} type="file" accept="image/*" capture="user" hidden onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; previewPhoto(file, true) }} />
     </>}
     </Dialog>}
   </>

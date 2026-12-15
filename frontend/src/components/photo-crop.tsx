@@ -4,7 +4,7 @@ import { Button, ErrorMessage } from './ui'
 
 const outputSize = 1000
 
-export function PhotoCrop({ file, busy, cancel, save }: { file: File; busy: boolean; cancel: () => void; save: (image: Blob) => Promise<void> }) {
+export function PhotoCrop({ file, busy, cancel, retake, save }: { file: File; busy: boolean; cancel: () => void; retake?: () => void; save: (image: Blob) => Promise<void> }) {
   const [image, setImage] = useState<HTMLImageElement>()
   const [zoom, setZoom] = useState(1)
   const [horizontal, setHorizontal] = useState(50)
@@ -68,6 +68,6 @@ export function PhotoCrop({ file, busy, cancel, save }: { file: File; busy: bool
       {extraY > 0 && <label>Vertical position<input type="range" value={vertical} onChange={event => setVertical(+event.target.value)} /></label>}
     </div>}</>}
     <ErrorMessage>{error}</ErrorMessage>
-    <div className="dialog-actions"><Button onClick={cancel} disabled={encoding || busy}>Choose another</Button><Button variant="primary" disabled={!image || encoding || busy} onClick={() => { void submit() }}>{encoding || busy ? 'Saving…' : 'Save photo'}</Button></div>
+    <div className="dialog-actions"><Button onClick={retake ?? cancel} disabled={encoding || busy}>{retake ? 'Retake photo' : 'Choose another'}</Button><Button variant="primary" disabled={!image || encoding || busy} onClick={() => { void submit() }}>{encoding || busy ? 'Saving…' : 'Save photo'}</Button></div>
   </div>
 }

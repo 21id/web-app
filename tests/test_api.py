@@ -64,11 +64,10 @@ def test_session(client):
     configure(db, "TAS", "TSH", "Alpha", 2)
     card = issue(db, db.user.find_one(), None)
     assert card == issue(db, db.user.find_one(), None)
-    assert card["student_id"] == "01 002 001" and card["document"] == "STSH000001"
+    assert card["student_id"] == "01 002 001" and card["document"] == "DTSH 000001"
     assert len(card["spic"]) == 5
     assert client.get("/api/p/" + me["id"]).json() == {
         "nickname": "student",
-        "campus": "TAS",
     }
     db.user.update_one({}, {"$set": {"telegram_id": 456}})
     assert client.get("/api/me").status_code == 401
@@ -257,7 +256,7 @@ def test_wave_limits_and_adm(client):
     user = db.user.find_one()
     configure(db, "TAS", "TAS", "Alpha", 12)
     db.web_adm.insert_one({"_id": user["_id"]})
-    assert issue(db, user, None)["document"] == "ATAS000001"
+    assert issue(db, user, None)["document"] == "DTAS 000001"
     wave = db.web_waves.find_one()
     db.web_counters.update_one({"_id": f"wave:{wave['_id']}"}, {"$set": {"value": 999}})
     with pytest.raises(HTTPException) as exc:
@@ -490,3 +489,63 @@ def test_new_email_waits_for_school(client, monkeypatch):
         client.post("/api/email/start", json={"nickname": "newbie"}).status_code == 429
     )
     send.assert_called_once()
+
+
+def test_legacy_card_display_keeps_stored_serial(client):
+    client.post("/api/login", json=signed())
+    db = app.state.db
+    user = db.user.find_one()
+    db.web_cards.insert_one(
+        dict(_id=user["_id"], student_id="01 001 001", document="ATAS000123")
+    )
+    assert client.get("/api/me").json()["card"]["document"] == "DTAS 000123"
+    assert issue(db, user, None)["document"] == "DTAS 000123"
+    assert db.web_cards.find_one()["document"] == "ATAS000123"
+
+
+def test_verified_student_issues_card_from_api(client, monkeypatch):
+    client.post("/api/login", json=signed())
+    db = app.state.db
+    configure(db, "TAS", "TAS", "Alpha", 2)
+
+    class Session:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def with_transaction(self, callback):
+            return callback(None)
+
+    monkeypatch.setattr(db.client, "start_session", Session)
+    assert client.post("/api/card").is_success
+    assert client.post("/api/card").is_success
+    assert client.get("/api/me").json()["card"]["document"] == "DTAS 000001"
+    assert db.web_cards.count_documents({}) == 1
+
+
+def test_email_only_student_issues_card(demo, monkeypatch):
+    start = demo.post("/api/email/start", json={"nickname": "Fresh"}).json()
+    assert demo.post(
+        "/api/email/verify", json={"id": start["id"], "code": start["demo_code"]}
+    ).json() == {"status": "ready"}
+    db = app.state.db
+    configure(db, "Tashkent", "TAS", "24_03_TAS", 3)
+
+    class Session:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def with_transaction(self, callback):
+            return callback(None)
+
+    monkeypatch.setattr(db.client, "start_session", Session)
+    assert demo.get("/api/me").json()["card"] is None
+    assert demo.post("/api/card").is_success
+    me = demo.get("/api/me").json()
+    assert not me["telegram_linked"]
+    assert me["card"]["document"] == "DTAS 000001"

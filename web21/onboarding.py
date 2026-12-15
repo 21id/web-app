@@ -99,6 +99,14 @@ def mac(state, key, code):
     return hmac.digest(state.otp_secret, (key + ":" + code).encode(), "sha256").hex()
 
 
+def record_event(db, nick, event, outcome):
+    user = db.user.find_one({"nickname": nick}, {"_id": 1})
+    if user:
+        db.student_events.insert_one(
+            dict(subject=user["_id"], event=event, at=now(), outcome=outcome)
+        )
+
+
 @router.post("/email/start")
 def start(payload: Nickname, request: Request, response: Response):
     state = request.app.state
@@ -124,7 +132,12 @@ def start(payload: Nickname, request: Request, response: Response):
     )
     if demo:
         return {"id": row["_id"], "demo_code": code}
-    send_email(cfg, nick, code)
+    try:
+        send_email(cfg, nick, code)
+    except HTTPException:
+        record_event(state.db, nick, "email.delivery", "failed")
+        raise
+    record_event(state.db, nick, "email.delivery", "sent")
     return {"id": row["_id"]}
 
 
@@ -172,6 +185,8 @@ def verify(payload: Code, request: Request, response: Response):
     if not row or not hmac.compare_digest(
         row["mac"], mac(state, payload.id, payload.code)
     ):
+        if row:
+            record_event(state.db, row["nickname"], "email.verify", "failed")
         raise HTTPException(400, "Invalid or expired code")
     if not state.db.web_logins.update_one(
         match(request, payload.id), {"$set": {"state": "verified"}}
@@ -203,6 +218,7 @@ def status(payload: Attempt, request: Request, response: Response):
             {"$set": {"face_consent_at": row["consented_at"]}},
             upsert=True,
         )
+    record_event(db, user["nickname"], row["method"] + ".verify", "verified")
     attach(request, response, user, row["method"], session(request))
     return {"status": "ready"}
 
@@ -245,12 +261,25 @@ def handoff(payload: Challenge, request: Request):
     login_info(payload.challenge, request)
     token = secrets.token_urlsafe(32)
     method = device["members"][str(user["_id"])]
+    browser = request.cookies.get("__Host-21id_portal") or request.cookies.get(
+        "21id_portal"
+    )
+    if isinstance(method, str) and ":" in method and not browser:
+        raise HTTPException(403, "Start sign-in again from your application")
     request.app.state.db.web_handoffs.insert_one(
         {
             "_id": digest(token),
             "subject": user["_id"],
             "challenge": payload.challenge,
-            "method": method if isinstance(method, str) else "telegram",
+            "method": method.split(":")[0] if isinstance(method, str) else "telegram",
+            **(
+                {
+                    "credential_id": method.partition(":")[2],
+                    "browser": digest((browser or "") + payload.challenge),
+                }
+                if isinstance(method, str) and ":" in method
+                else {}
+            ),
             "expires_at": now() + timedelta(seconds=45),
         }
     )

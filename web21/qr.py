@@ -39,7 +39,7 @@ def preview(payload: Scan, request: Request):
 
 @router.post("/decision")
 def decide(payload: Decision, request: Request):
-    user = current(request)[2]
+    device, _, user = current(request)
     decision = {"state": "denied"}
     if payload.approve:
         decision = {
@@ -47,6 +47,10 @@ def decide(payload: Decision, request: Request):
             "subject": str(user["_id"]),
             "telegram_id": user.get("telegram_id"),
         }
+        credential = device["members"][str(user["_id"])]
+        if isinstance(credential, str) and ":" in credential:
+            method, _, key = credential.partition(":")
+            decision.update(method=method, credential_id=key)
     result = request.app.state.db.auth_qr.update_one(
         payload.pending(), {"$set": decision}
     )

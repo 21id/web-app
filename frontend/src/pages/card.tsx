@@ -1,10 +1,10 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { BadgeCheck, CreditCard, Globe2, MapPin, RotateCw, ScanLine } from 'lucide-react'
+import { lazy, Suspense, useRef, useState } from 'react'
+import { CreditCard, ExternalLink, Globe2, Info, RotateCw } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
-import { api } from '../api'
 import type { Save, Student } from '../api'
 import { VerificationCode } from './verify'
-import { Avatar, Brand, Button, Dialog, Empty, ErrorMessage, Heading, Panel } from '../components/ui'
+import { Button, Dialog, Empty, Heading, Panel } from '../components/ui'
+import { publicProfileUrl } from './public-profile'
 import './card.css'
 
 const missing = '—'
@@ -104,7 +104,7 @@ function CardFront({ student, card, active }: { student: Student; card: IssuedCa
 }
 
 function CardBack({ student, card, active }: { student: Student; card: IssuedCard; active: boolean }) {
-  const publicUrl = `${location.origin}/p/${encodeURIComponent(student.id)}`
+  const publicUrl = publicProfileUrl(student.nickname)
   const issuedDate = card.issued_at?.match(/^(\d{4})-(\d{2})-(\d{2})/)
   const issueDate = issuedDate ? `${issuedDate[3]} ${issuedDate[2]} ${issuedDate[1]}` : undefined
 
@@ -134,7 +134,11 @@ function CardBack({ student, card, active }: { student: Student; card: IssuedCar
 }
 
 export function CardPage({ student, save, busy }: { student: Student; save: Save; busy: boolean }) {
+  const [confirmIssue, setConfirmIssue] = useState(false)
   const [expanded, setExpanded] = useState(false)
+  const [shareOpen, setShareOpen] = useState(false)
+  const [verificationInfo, setVerificationInfo] = useState(false)
+  const publicUrl = publicProfileUrl(student.nickname)
   const [tilt, setTilt] = useState(0)
   const [turn, setTurn] = useState(0)
   const [dragAngle, setDragAngle] = useState<number>()
@@ -193,7 +197,7 @@ export function CardPage({ student, save, busy }: { student: Student; save: Save
             suppressClick.current = false
           }} />
       </div>
-  return <><Heading title="Student card" subtitle="Your digital Intercampus Student Identity Card." />
+  return <><Heading title="Student card" subtitle="Your 21ID Digital student card." />
     {student.card ? <div className="id-card-stage">
       {expanded ? <Dialog title="Student card" className="card-inspector" close={() => { setExpanded(false); setTilt(0); setDragAngle(undefined) }}>
         {viewport}
@@ -201,29 +205,33 @@ export function CardPage({ student, save, busy }: { student: Student; save: Save
       </Dialog> : viewport}
       <div className="id-card-actions">
         <Button icon={RotateCw} variant="primary" aria-controls="student-card" onClick={flip}>{back ? 'Show front' : 'Show back & QR'}</Button>
-        <a className="button secondary" href={`/p/${encodeURIComponent(student.id)}`} target="_blank" rel="noreferrer"><Globe2 size={17} aria-hidden />Public profile</a>
+        <Button icon={Globe2} onClick={() => setShareOpen(true)}>Public profile</Button>
       </div>
-      <Panel className="verification-panel" title="Single-use verification" action={<span className="tile-icon"><ScanLine size={21} aria-hidden /></span>}>
+      {shareOpen && <Dialog title="Share public profile" className="public-qr-dialog" close={() => setShareOpen(false)}>
+        <div className="public-share-qr">
+          <QRCodeSVG value={publicUrl} size={248} marginSize={4} level="H" title={'Public profile QR for ' + student.nickname}
+            imageSettings={student.photo_url ? { src: student.photo_url, width: 44, height: 44, excavate: true } : undefined} />
+        </div>
+        <a href={publicUrl} className="button primary" target="_blank" rel="noopener noreferrer"><ExternalLink size={17} aria-hidden />Open in a new tab</a>
+      </Dialog>}
+      <Panel className="verification-panel" title="Single-use verification" action={<button className="icon-button" type="button" aria-label="About single-use verification" onClick={() => setVerificationInfo(true)}><Info size={22} aria-hidden /></button>}>
         <VerificationCode account={student.id} />
+        {verificationInfo && <Dialog title="Single-use verification" close={() => setVerificationInfo(false)}>
+          <p>Show this code when someone needs to verify your student card. The code can be used once and expires after 60 seconds.</p>
+        </Dialog>}
       </Panel>
-    </div> : <Panel className="center-panel"><Empty icon={CreditCard} title="Your digital card is ready to issue">Use your card to verify your School 21 student identity.</Empty><Button icon={CreditCard} variant="primary" disabled={busy} onClick={() => { void save('/card', 'POST', {}) }}>{busy ? 'Issuing…' : 'Issue my student card'}</Button></Panel>}
+    </div> : <>
+      <Panel className="center-panel">
+        <Empty icon={CreditCard} title="Issue your digital card">Use your card to verify your School 21 student identity.</Empty>
+        <Button icon={CreditCard} variant="primary" disabled={busy} onClick={() => setConfirmIssue(true)}>{busy ? 'Issuing…' : 'Issue digital card'}</Button>
+      </Panel>
+      {confirmIssue && <Dialog title="Issue your digital card?" close={() => setConfirmIssue(false)}>
+        <p>Your card will be assigned a document number and will appear here.</p>
+        <div className="dialog-actions">
+          <Button onClick={() => setConfirmIssue(false)}>Cancel</Button>
+          <Button variant="primary" onClick={() => { setConfirmIssue(false); void save('/card', 'POST', {}) }}>Confirm issuance</Button>
+        </div>
+      </Dialog>}
+    </>}
   </>
-}
-
-export function PublicProfile({ id }: { id: string }) {
-  const [profile, setProfile] = useState<{ nickname: string; campus: string }>()
-  const [error, setError] = useState(id ? '' : 'This verification link is invalid.')
-  useEffect(() => {
-    if (!id) return
-    let active = true
-    void api<{ nickname: string; campus: string }>(`/p/${encodeURIComponent(id)}`).then(value => {
-      if (active) setProfile(value)
-    }).catch((error: Error) => {
-      if (active) setError(error.message)
-    })
-    return () => { active = false }
-  }, [id])
-  return <main className="standalone"><div className="standalone-card"><Brand />
-    {profile ? <><Avatar nickname={profile.nickname} /><span className="chip verified"><BadgeCheck size={15} aria-hidden />Verified School 21 student</span><h1>{profile.nickname}</h1>{profile.campus && <p className="icon-text"><MapPin size={17} aria-hidden />{profile.campus}</p>}</> : error ? <><h1>Profile unavailable</h1><ErrorMessage>{error}</ErrorMessage></> : <p role="status">Checking student identity…</p>}
-  </div></main>
 }

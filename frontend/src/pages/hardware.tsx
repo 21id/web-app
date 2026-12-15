@@ -1,0 +1,194 @@
+import { useEffect, useState } from 'react'
+import { Fingerprint, Nfc, Trash2 } from 'lucide-react'
+import { QRCodeSVG } from 'qrcode.react'
+import { api } from '../api'
+import { Button, Dialog, ErrorMessage, Panel, Row } from '../components/ui'
+
+type Keys = {
+  devices: { id: string; label: string; created_at: string; revoked_at?: string }[]
+  history: { event: string; at: string }[]
+}
+type Options = {
+  ceremony: string
+  publicKey: PublicKeyCredentialCreationOptionsJSON & PublicKeyCredentialRequestOptionsJSON
+}
+
+export async function authorize(kind: 'register' | 'login', account?: string, label?: string, scan?: string) {
+  if (
+    !window.PublicKeyCredential?.parseRequestOptionsFromJSON ||
+    !window.PublicKeyCredential?.parseCreationOptionsFromJSON
+  )
+    throw new Error('Open 21ID in a browser that supports passkeys.')
+  const options = await api<Options>(
+    scan ? '/hardware/approve-qr/begin' : '/hardware/' + kind + '/options',
+    'POST',
+    { scan },
+    account,
+  )
+  const credential =
+    kind === 'register'
+      ? await navigator.credentials.create({
+          publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options.publicKey),
+        })
+      : await navigator.credentials.get({
+          publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options.publicKey),
+        })
+  if (!(credential instanceof PublicKeyCredential)) throw new Error('Verification cancelled.')
+  await api(
+    scan ? '/hardware/approve-qr/finish' : '/hardware/' + kind + '/verify',
+    'POST',
+    { scan, ceremony: options.ceremony, credential: credential.toJSON(), label },
+    account,
+  )
+}
+
+export function HardwareLogin({ complete }: { complete: () => Promise<void> }) {
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [code, setCode] = useState('')
+  useEffect(() => {
+    if (!code) return
+    const controller = new AbortController()
+    async function poll() {
+      while (!controller.signal.aborted) {
+        await new Promise((resolve) => setTimeout(resolve, 1800))
+        if (controller.signal.aborted) return
+        const response = await api<{ status: string }>('/hardware/card/poll', 'POST', { ceremony: code })
+        if (controller.signal.aborted) return
+        if (response.status === 'approved') {
+          await complete()
+          return
+        }
+        if (response.status !== 'pending') throw new Error('Reader request expired.')
+      }
+    }
+    void poll().catch((e) => {
+      setError(e.message)
+      setCode('')
+    })
+    return () => controller.abort()
+  }, [code, complete])
+  async function start(card: boolean) {
+    setError('')
+    setBusy(true)
+    try {
+      if (card) setCode((await api<{ ceremony: string }>('/hardware/card/options', 'POST', {})).ceremony)
+      else {
+        await authorize('login')
+        await complete()
+      }
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      <Button icon={Fingerprint} disabled={busy} onClick={() => void start(false)}>
+        Use a passkey
+      </Button>
+      <Button icon={Nfc} disabled={busy} onClick={() => void start(true)}>
+        Use an NFC reader
+      </Button>
+      <ErrorMessage>{error}</ErrorMessage>
+      {code && (
+        <Dialog
+          title="Use an authorized reader"
+          close={() => {
+            void api('/hardware/card/cancel', 'POST', { ceremony: code }).catch(() => undefined)
+            setCode('')
+          }}
+        >
+          <p>
+            Scan this request with your reader app, then tap your 21ID card. Only scan requests from your own
+            sign-in screen.
+          </p>
+          <QRCodeSVG size={220} marginSize={4} value={code} />
+        </Dialog>
+      )}
+    </>
+  )
+}
+
+export function HardwareDevices({ account }: { account: string }) {
+  const [keys, setKeys] = useState<Keys>()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [label, setLabel] = useState('My device')
+  const [revision, setRevision] = useState(0)
+  useEffect(() => {
+    let active = true
+    void api<Keys>('/hardware/devices', 'POST', {}, account)
+      .then((data) => {
+        if (active) setKeys(data)
+      })
+      .catch((e) => {
+        if (active) setError(e.message)
+      })
+    return () => {
+      active = false
+    }
+  }, [account, revision])
+  async function change(id?: string) {
+    setBusy(true)
+    setError('')
+    try {
+      if (id) await api('/hardware/revoke', 'POST', { id }, account)
+      else await authorize('register', account, label.trim())
+      setRevision((n) => n + 1)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Panel title="Device passkeys">
+      <div className="form">
+        <p className="muted">
+          Use your device’s Face ID, fingerprint or screen lock. Your biometric data stays on your device.
+        </p>
+        <label>
+          Device name
+          <input maxLength={60} value={label} onChange={(e) => setLabel(e.target.value)} />
+        </label>
+        <Button
+          variant="primary"
+          disabled={busy || !label.trim()}
+          icon={Fingerprint}
+          onClick={() => void change()}
+        >
+          Register a passkey
+        </Button>
+        <ErrorMessage>{error}</ErrorMessage>
+        <ul className="item-list">
+          {keys?.devices
+            .filter((d) => !d.revoked_at)
+            .map((d) => (
+              <Row
+                icon={Fingerprint}
+                key={d.id}
+                title={d.label}
+                detail={new Date(d.created_at).toLocaleDateString()}
+              >
+                <Button disabled={busy} icon={Trash2} onClick={() => void change(d.id)}>
+                  Revoke
+                </Button>
+              </Row>
+            ))}
+        </ul>
+        {keys?.history.length ? (
+          <details>
+            <summary>Authentication history</summary>
+            {keys.history.map((h, i) => (
+              <p key={i}>
+                {h.event} · {new Date(h.at).toLocaleString()}
+              </p>
+            ))}
+          </details>
+        ) : null}
+      </div>
+    </Panel>
+  )
+}

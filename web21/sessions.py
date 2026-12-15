@@ -31,6 +31,36 @@ def session(request: Request):
     )
 
 
+def active_member(db, user, value):
+    if value in ("email", "face"):
+        return True
+    if not isinstance(value, str):
+        return bool(user.get("telegram_id") and user["telegram_id"] == value)
+    method, _, key = value.partition(":")
+    if method == "passkey":
+        return bool(
+            db.auth_passkeys.find_one(
+                {"_id": key, "subject": str(user["_id"]), "revoked_at": None},
+                {"_id": 1},
+            )
+        )
+    if method == "id_card" and ObjectId.is_valid(key):
+        return bool(
+            db.physical_cards.find_one(
+                {
+                    "_id": ObjectId(key),
+                    "subject": user["_id"],
+                    "status": "active",
+                    "card_type": "21ID Original",
+                    "technology": "MIFARE Ultralight C",
+                    "key_ref": {"$type": "string", "$ne": ""},
+                },
+                {"_id": 1},
+            )
+        )
+    return False
+
+
 def current(request: Request):
     db = request.app.state.db
     device = session(request)
@@ -47,11 +77,7 @@ def current(request: Request):
                 "is_verified": True,
             }
         )
-        if device["members"][str(u["_id"])] in ("email", "face")
-        or (
-            u.get("telegram_id")
-            and u["telegram_id"] == device["members"][str(u["_id"])]
-        )
+        if active_member(db, u, device["members"][str(u["_id"])])
     }
     if not users:
         raise HTTPException(401, "Sign in again")

@@ -38,11 +38,10 @@ export function VerificationCode({ account }: { account: string }) {
       {active ? <span className="verification-timer" aria-label={`Expires in ${remaining} seconds`}><Timer size={14} aria-hidden />{remaining}s</span>
         : <button type="button" className="verification-activate" disabled={busy} onClick={() => { void generate() }}><ScanLine size={20} aria-hidden />{busy ? 'Creating…' : 'Reveal QR'}</button>}
     </div>
-    <div className="verification-copy">
-      <p className="muted">Show this code when someone needs to verify your student card.</p>
-      <p className="muted">{issued && !active ? 'This code has expired. Reveal a new one.' : 'The code works once and expires after 60 seconds.'}</p>
+    {(error || (issued && !active)) && <div className="verification-copy">
+      {issued && !active && <p className="muted" role="status">This code has expired. Reveal a new one.</p>}
       <ErrorMessage>{error}</ErrorMessage>
-    </div>
+    </div>}
   </div>
 }
 

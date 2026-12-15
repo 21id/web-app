@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AppWindow, ChevronRight, CreditCard, Ellipsis, KeyRound, Laptop, Link2, ScanLine, UserRound } from 'lucide-react'
+import { Globe, ShieldCheck, Contact, AppWindow, ChevronRight, CreditCard, Ellipsis, KeyRound, Laptop, Link2, ScanLine, UserRound } from 'lucide-react'
 import type { Student } from '../api'
 import { Avatar, Brand, Dialog } from './ui'
 
@@ -9,6 +9,9 @@ const mainLinks = [
 ]
 
 const moreLinks = [
+  { href: '/public-profile', text: 'Public profile', icon: Globe },
+  { href: '/physical', text: 'Physical card', icon: Contact },
+  { href: '/admin', text: 'Administration', icon: ShieldCheck },
   { href: '/devices', text: 'Devices', icon: Laptop },
   { href: '/accounts', text: 'Accounts', icon: Link2 },
   { href: '/access', text: 'Connected apps', icon: KeyRound },

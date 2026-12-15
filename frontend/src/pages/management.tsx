@@ -1,0 +1,884 @@
+import { useState, useEffect, useRef } from 'react'
+import type { FormEvent, ReactNode } from 'react'
+import { AppWindow, ArrowRight, BadgeCheck, Contact, CreditCard, History, Plus, Send, Users } from 'lucide-react'
+import { api } from '../api'
+import type { Application, Student } from '../api'
+import { Avatar, Button, Checkbox, Dialog, ErrorMessage, Heading, Panel } from '../components/ui'
+import './management.css'
+
+type EventRow = {
+  sent_count?: number
+  failed_count?: number
+  error?: string
+  event?: string
+  action?: string
+  target?: string
+  status?: string
+  outcome?: string
+  at?: string
+  created_at?: string
+  method?: string
+  fail_reason?: string
+  delivered?: boolean
+  actor?: string
+}
+type Action = (url: string, body?: unknown) => Promise<boolean>
+function usePanel<T>(path: string, account: string) {
+  const [record, setRecord] = useState<{ path: string; value: T }>()
+  const [error, setError] = useState('')
+  const [revision, setRevision] = useState(0)
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let active = true
+    if (path)
+      void api<T>(path, 'GET', undefined, account)
+        .then((value) => {
+          if (active) setRecord({ path, value })
+        })
+        .catch((e) => {
+          if (active) setError(e.message)
+        })
+    return () => {
+      active = false
+    }
+  }, [path, account, revision])
+  const run: Action = async (url, body = {}) => {
+    if (busy) return false
+    setBusy(true)
+    setError('')
+    setMessage('')
+    try {
+      await api(url, 'POST', body, account)
+      setRevision((v) => v + 1)
+      setMessage('Saved')
+      return true
+    } catch (e) {
+      setError((e as Error).message)
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+  return {
+    refresh: () => setRevision((v) => v + 1),
+    data: record?.path === path ? record?.value : undefined,
+    revision,
+    run,
+    busy,
+    notice: (
+      <>
+        <ErrorMessage>{error}</ErrorMessage>
+        {message && (
+          <span className="chip verified" role="status">
+            {message}
+          </span>
+        )}
+      </>
+    ),
+  }
+}
+
+function Log({ rows }: { rows: EventRow[] }) {
+  return (
+    <div className="manage-log">
+      {rows.length ? (
+        rows.map((e, i) => (
+          <div key={i}>
+            <span>
+              {[
+                e.event || e.action || e.method,
+                e.target,
+                e.actor && 'by ' + e.actor,
+                e.status || e.outcome,
+                e.error,
+                e.sent_count != null ? e.sent_count + ' sent' : '',
+                e.failed_count != null ? e.failed_count + ' failed' : '',
+                e.fail_reason,
+                e.delivered === true ? 'Delivered' : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+            <small>{new Date(e.at || e.created_at || '').toLocaleString()}</small>
+          </div>
+        ))
+      ) : (
+        <p className="muted">No activity yet.</p>
+      )}
+    </div>
+  )
+}
+function Form({ children, submit }: { children: ReactNode; submit: (form: FormData) => void }) {
+  return (
+    <form
+      className="form"
+      onSubmit={(e: FormEvent<HTMLFormElement>) => {
+        e.preventDefault()
+        submit(new FormData(e.currentTarget))
+      }}
+    >
+      {children}
+    </form>
+  )
+}
+function Choices({ values, value, change }: { values: string[]; value: string; change: (v: string) => void }) {
+  return (
+    <div className="manage-actions">
+      {values.map((v) => (
+        <button key={v} type="button" aria-pressed={v === value} onClick={() => change(v)}>
+          {v}
+        </button>
+      ))}
+    </div>
+  )
+}
+function Managers({ names, run, path }: { names: string[]; run: Action; path: string }) {
+  return (
+    <div className="manage-block">
+      <h3>Managers</h3>
+      {names.map((n) => (
+        <div className="manage-line" key={n}>
+          {n}
+          <Button onClick={() => void run(path, { nickname: n, remove: true })}>Remove</Button>
+        </div>
+      ))}
+      <Form submit={(f) => void run(path, { nickname: f.get('nickname') })}>
+        <label>
+          School nickname or @Telegram username
+          <input required name="nickname" maxLength={33} />
+        </label>
+        <Button type="submit" icon={Plus}>
+          Assign manager
+        </Button>
+      </Form>
+    </div>
+  )
+}
+type Group = { id: string; title: string; role: string; opt_in?: boolean }
+type Groups = { rows: Group[]; former: Group[]; drafts: Group[] }
+type Policy = {
+  title: string
+  description: string
+  is_public: boolean
+  core_allowed: boolean
+  intensive_allowed: boolean
+  is_configured: boolean
+  id_topic_id?: number
+  moderation: Record<string, boolean>
+}
+type Details = {
+  role: string
+  settings: Policy
+  managers: string[]
+  automatic: string[]
+  campus: Record<string, number>
+  current: number
+  former: number
+  history: EventRow[]
+}
+const base = '/admin/communities'
+const flags = ['is_public', 'is_configured', 'core_allowed', 'intensive_allowed'] as const
+const rules = ['anti_spam', 'anti_bots', 'delete_service_messages']
+function GroupDetail({ account, id }: { account: string; id: string }) {
+  const path = base + '/' + id
+  const { data, run, notice, busy } = usePanel<Details>(path, account)
+  const [audience, setAudience] = useState('current')
+  const [action, setAction] = useState('warn')
+  const [preview, setPreview] = useState<{ audience: string; confirmed_count: number; text: string }>()
+  if (!data) return notice
+  const owner = data.role !== 'manager'
+  const settings = data.settings
+  const count = audience === 'current' ? data.current : data.former
+  return (
+    <>
+      <a className="text-button" href="/admin">
+        ← Communities
+      </a>
+      <Panel title={settings.title} action={<span className="chip">{data.role}</span>}>
+        <div className="manage-metrics">
+          {Object.entries(data.campus).map(([campus, n]) => (
+            <div key={campus}>
+              <strong>{n}</strong>
+              {campus}
+            </div>
+          ))}
+          <div>
+            <strong>{data.current}</strong>Reachable members
+          </div>
+          <div>
+            <strong>{data.former}</strong>Former subscribers
+          </div>
+        </div>
+      </Panel>
+      {notice}
+      <Panel title="Community settings">
+        <Form
+          submit={(f) =>
+            void run(path + '/settings', {
+              ...settings,
+              ...(owner
+                ? {
+                    title: f.get('title'),
+                    description: f.get('description'),
+                    id_topic_id: Number(f.get('topic')) || null,
+                    ...Object.fromEntries(flags.map((k) => [k, f.has(k)])),
+                  }
+                : {}),
+              moderation: Object.fromEntries(rules.map((k) => [k, f.has(k)])),
+            })
+          }
+        >
+          {owner && (
+            <>
+              <label>
+                Title
+                <input required name="title" defaultValue={settings.title} />
+              </label>
+              <label>
+                Description
+                <textarea name="description" defaultValue={settings.description} />
+              </label>
+              <label>
+                ID topic number
+                <input type="number" min="1" name="topic" defaultValue={settings.id_topic_id || ''} />
+              </label>
+              {flags.map((k) => (
+                <Checkbox key={k} name={k} defaultChecked={settings[k]}>
+                  {k.replaceAll('_', ' ')}
+                </Checkbox>
+              ))}
+            </>
+          )}
+          {rules.map((k) => (
+            <Checkbox key={k} name={k} defaultChecked={settings.moderation[k]}>
+              {k.replaceAll('_', ' ')}
+            </Checkbox>
+          ))}
+          <Button disabled={busy} type="submit" variant="primary">
+            Save settings
+          </Button>
+        </Form>
+        {owner && <Managers names={data.managers} run={run} path={path + '/manager'} />}
+        {data.automatic.length > 0 && <p>Telegram administrators · {data.automatic.join(', ')}</p>}
+      </Panel>
+      <Panel title="Moderation">
+        <Form
+          submit={(f) =>
+            void run(path + '/moderate', {
+              action,
+              nickname: f.get('nickname'),
+              reason: f.get('reason'),
+              duration_seconds: Number(f.get('duration')) || 3600,
+              permissions: f.getAll('permissions'),
+            })
+          }
+        >
+          <Choices
+            values={['warn', 'mute', 'unmute', 'ban', 'unban', ...(owner ? ['promote', 'demote'] : [])]}
+            value={action}
+            change={setAction}
+          />
+          <label>
+            Member
+            <input required name="nickname" placeholder="Nickname or @username" />
+          </label>
+          {action === 'mute' && (
+            <label>
+              Duration in seconds
+              <input name="duration" type="number" defaultValue={3600} min={60} />
+            </label>
+          )}
+          {action === 'promote' &&
+            ['delete_messages', 'restrict_members', 'invite_users', 'pin_messages', 'manage_topics'].map((k) => (
+              <Checkbox key={k} name="permissions" value={'can_' + k}>
+                {k.replaceAll('_', ' ')}
+              </Checkbox>
+            ))}
+          <label>
+            Reason
+            <input required minLength={2} name="reason" />
+          </label>
+          <Button type="submit" disabled={busy}>
+            Queue {action}
+          </Button>
+        </Form>
+      </Panel>
+      <Panel title="Announcement">
+        <Form submit={(f) => setPreview({ audience, confirmed_count: count, text: String(f.get('text')) })}>
+          <Choices values={['current', 'former']} value={audience} change={setAudience} />
+          <p>
+            {count} {audience === 'former' ? 'former members who opted in' : 'current members'} can receive this
+            message.
+          </p>
+          <textarea
+            required
+            aria-label="Announcement"
+            placeholder="Write your announcement"
+            maxLength={3000}
+            name="text"
+          />
+          <Button disabled={!count} type="submit">
+            Review message
+          </Button>
+        </Form>
+      </Panel>
+      {preview && (
+        <Dialog title="Confirm announcement" close={() => setPreview(undefined)}>
+          <p>{preview.text}</p>
+          <Button
+            icon={Send}
+            disabled={busy}
+            onClick={() => {
+              void run(path + '/announce', preview)
+              setPreview(undefined)
+            }}
+          >
+            Send to {preview.confirmed_count} {preview.audience} members
+          </Button>
+        </Dialog>
+      )}
+      <Panel title="Membership and moderation history">
+        <Log rows={data.history} />
+      </Panel>
+    </>
+  )
+}
+
+function Communities({ account }: { account: string }) {
+  const { data, run, notice, refresh } = usePanel<Groups>(base, account)
+  const [url, setUrl] = useState('')
+  const creating = useRef(false)
+  const [waiting, setWaiting] = useState(false)
+  const [error, setError] = useState('')
+  async function create(path: string, body: unknown) {
+    if (creating.current) return
+    creating.current = true
+    setWaiting(true)
+    try {
+      setError('')
+      setUrl((await api<{ url: string }>(path, 'POST', body, account)).url)
+      refresh()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      creating.current = false
+      setWaiting(false)
+    }
+  }
+  return (
+    <>
+      {notice}
+      {data?.rows.map((r) => (
+        <a className="manage-link" key={r.id} href={'/admin?community=' + r.id}>
+          <Users />
+          <strong>{r.title}</strong>
+          <span>{r.role}</span>
+          <ArrowRight size={18} />
+        </a>
+      ))}
+      <Panel title="Connect a Telegram group">
+        <Form submit={(f) => void create(base, { title: f.get('title') })}>
+          <p className="muted">
+            Create a community, then choose a group you own in Telegram. Review the bot’s permissions before adding
+            it.
+          </p>
+          <label>
+            Community name
+            <input required name="title" maxLength={100} />
+          </label>
+          <Button disabled={waiting} icon={Plus} type="submit" variant="primary">
+            Create community
+          </Button>
+          {url && (
+            <a className="button secondary" href={url} rel="noreferrer" target="_blank">
+              Choose group in Telegram ↗
+            </a>
+          )}
+          <ErrorMessage>{error}</ErrorMessage>
+        </Form>
+        {data?.drafts.map((r) => (
+          <Button disabled={waiting} key={r.id} onClick={() => void create(base + '/' + r.id + '/attach', {})}>
+            Attach {r.title}
+          </Button>
+        ))}
+      </Panel>
+      {data?.former.map((r) => (
+        <Panel key={r.id} title={r.title}>
+          <p>Announcements after leaving</p>
+          <Button onClick={() => void run(base + '/' + r.id + '/subscription', { enabled: !r.opt_in })}>
+            {r.opt_in ? 'Unsubscribe' : 'Opt in'}
+          </Button>
+        </Panel>
+      ))}
+    </>
+  )
+}
+
+type Person = {
+  id: string
+  nickname: string
+  photo: string
+  verified: boolean
+  name: string
+  surname: string
+  campus: string
+  personal_email: string
+  phone_number: string
+  memberships: string[]
+  telegram_id: number | null
+}
+type Activity = {
+  pending: { method: string; expires_at: string }[]
+  attempts: EventRow[]
+  events: EventRow[]
+  migration: boolean
+}
+function StudentDetail({ account, student }: { account: string; student: Person }) {
+  const path = '/admin/students/' + student.id
+  const { data, run, notice, busy } = usePanel<Activity>(path, account)
+  const [action, setAction] = useState('cancel_auth')
+  return (
+    <div className="manage-block">
+      <p>
+        {[student.personal_email, student.phone_number, student.telegram_id && 'Telegram ' + student.telegram_id]
+          .filter(Boolean)
+          .join(' · ')}
+      </p>
+      <p>{student.memberships.join(' · ') || 'No community memberships'}</p>
+      <Form
+        submit={(f) => {
+          if (window.confirm('Confirm ' + action.replaceAll('_', ' ') + ' for ' + student.nickname + '?'))
+            void run(path, {
+              action,
+              reason: f.get('reason'),
+              telegram_id: f.get('telegram') ? Number(f.get('telegram')) : null,
+            }).then((ok) => {
+              if (ok && ['telegram', 'verify', 'invalidate'].includes(action)) location.reload()
+            })
+        }}
+      >
+        <Choices
+          values={['cancel_auth', 'cancel_migration', 'telegram', student.verified ? 'invalidate' : 'verify']}
+          value={action}
+          change={setAction}
+        />
+        {action === 'telegram' && (
+          <label>
+            Telegram ID, leave empty to unlink
+            <input
+              name="telegram"
+              inputMode="numeric"
+              pattern="[1-9][0-9]*"
+              defaultValue={student.telegram_id || ''}
+            />
+          </label>
+        )}
+        <label>
+          Audit reason
+          <input name="reason" required minLength={4} maxLength={240} />
+        </label>
+        <Button type="submit" disabled={busy}>
+          Review action
+        </Button>
+      </Form>
+      {notice}
+      {data && (
+        <>
+          {data.migration && <strong>Migration pending</strong>}
+          {data.pending.map((r) => (
+            <p key={r.expires_at}>
+              {r.method} pending until {new Date(r.expires_at).toLocaleString()}
+            </p>
+          ))}
+          <h3>Login attempts and activity</h3>
+          <Log rows={[...data.attempts, ...data.events]} />
+        </>
+      )}
+    </div>
+  )
+}
+function Directory({ account }: { account: string }) {
+  const [query, setQuery] = useState('')
+  const [after, setAfter] = useState('')
+  const [selected, setSelected] = useState('')
+  const { data, notice } = usePanel<Person[]>(
+    '/admin/students?q=' + encodeURIComponent(query) + '&after=' + after,
+    account,
+  )
+  return (
+    <>
+      <Panel title="Find a student">
+        <Form
+          submit={(f) => {
+            setQuery(String(f.get('q')))
+            setAfter('')
+          }}
+        >
+          <input aria-label="Search students" name="q" placeholder="Nickname, name, Telegram username or ID" />
+          <Button type="submit">Search</Button>
+        </Form>
+      </Panel>
+      {notice}
+      {data?.map((s) => (
+        <Panel key={s.id}>
+          <button
+            type="button"
+            className="manage-link"
+            aria-expanded={selected === s.id}
+            onClick={() => setSelected(selected === s.id ? '' : s.id)}
+          >
+            <Avatar url={s.photo} nickname={s.nickname} />
+            <strong>
+              {s.nickname}
+              <small>{[s.name, s.surname, s.campus].join(' ')}</small>
+            </strong>
+            {s.verified && <BadgeCheck size={18} />}
+            <ArrowRight size={18} />
+          </button>
+          {selected === s.id && <StudentDetail student={s} account={account} />}
+        </Panel>
+      ))}
+      {data?.length === 0 && <p>No matching students.</p>}
+      {after && <Button onClick={() => setAfter('')}>First page</Button>}
+      {data?.length === 40 && <Button onClick={() => setAfter(data[39].id)}>Next page</Button>}
+    </>
+  )
+}
+
+type ManagedApp = Application & { owner: boolean; managers: string[]; activity: EventRow[]; change?: Application }
+function AppManagement({ student }: { student: Student }) {
+  const { data, run, notice, busy } = usePanel<ManagedApp[]>('/admin/apps', student.id)
+  const [item, setItem] = useState('')
+  const admin = student.global_admin
+  return (
+    <>
+      <a className="button primary" href="/apps/new">
+        Create an app
+      </a>
+      {notice}
+      {data?.map((a) => {
+        const path = '/admin/apps/' + a.id
+        const actions =
+          a.status === 'pending'
+            ? ['approve', 'reject']
+            : a.status === 'suspended'
+              ? ['restore']
+              : a.status === 'approved'
+                ? ['suspend', 'reviewed', 'unreviewed', ...(a.change ? ['accept-change', 'reject-change'] : [])]
+                : a.status === 'approving'
+                  ? ['approve']
+                  : []
+        return (
+          <Panel key={a.id}>
+            <button
+              className="manage-link"
+              aria-expanded={item === a.id}
+              onClick={() => setItem(item === a.id ? '' : a.id)}
+            >
+              <AppWindow />
+              <strong>
+                {a.name}
+                <small>{a.domain}</small>
+              </strong>
+              <span className="chip">{a.status}</span>
+              <ArrowRight size={18} />
+            </button>
+            {item === a.id && (
+              <div className="manage-block">
+                <p>{a.description}</p>
+                <p>Website · {a.url}</p>
+                <p>Callback · {a.redirect_uri}</p>
+                <p>{a.scopes?.join(' · ')}</p>
+                <p>
+                  {a.hosting ? 'Hosting requested. ' : ''}
+                  {a.subdomain && a.subdomain + '.21id.uz'}
+                </p>
+                <p>
+                  Public client ID · <code>{a.client_id || 'Pending'}</code>
+                </p>
+                <p className="muted">Uses authorization code with PKCE. No shared client secret is needed.</p>
+                {(a.owner || student.apps.some((s) => s.id === a.id)) && (
+                  <a href={'/apps/' + a.id} className="button secondary">
+                    Developer tools
+                  </a>
+                )}
+                {a.change && (
+                  <section className="manage-block">
+                    <h3>Requested changes</h3>
+                    {Object.entries(a.change).map(([k, v]) => (
+                      <p key={k}>
+                        {k} · {String(v)}
+                      </p>
+                    ))}
+                  </section>
+                )}
+                {admin && (
+                  <div className="manage-actions">
+                    {actions.map((action) => (
+                      <Button
+                        disabled={busy}
+                        key={action}
+                        onClick={() => {
+                          if (window.confirm(action + ' · ' + a.name + '?')) void run(path + '/' + action)
+                        }}
+                      >
+                        {action.replaceAll('-', ' ')}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+                {(admin || a.owner) && <Managers names={a.managers} run={run} path={path + '/manager'} />}
+                {a.status === 'approved' && (
+                  <details>
+                    <summary>Request an edit</summary>
+                    <Form
+                      submit={(f) =>
+                        void run(path + '/change', {
+                          ...Object.fromEntries(f),
+                          scopes: String(f.get('scopes')).trim().split(/\s+/),
+                          hosting: a.hosting ?? false,
+                          subdomain: a.subdomain || '',
+                        })
+                      }
+                    >
+                      {(['name', 'description', 'url', 'domain', 'redirect_uri', 'scopes'] as const).map((k) => (
+                        <label key={k}>
+                          {k.replaceAll('_', ' ')}
+                          <input required name={k} defaultValue={k === 'scopes' ? a.scopes?.join(' ') : a[k]} />
+                        </label>
+                      ))}
+                      <Button type="submit">Submit for review</Button>
+                    </Form>
+                  </details>
+                )}
+                <h3>Recent authentications</h3>
+                <Log rows={a.activity} />
+              </div>
+            )}
+          </Panel>
+        )
+      })}
+    </>
+  )
+}
+
+type Printed = {
+  name: string
+  surname: string
+  nickname: string
+  student_id: string
+  document: string
+  campus: string
+  photo_url: string
+}
+type Card = {
+  details: Printed
+  id: string
+  document?: string
+  technology: string
+  uid?: string
+  status: string
+  provisioned: boolean
+  history: EventRow[]
+  issued_at?: string
+  activated_at?: string
+}
+type Registry = { preview: Printed; version: string; rows: Card[] }
+function PrintPreview({ details: d }: { details: Printed }) {
+  return (
+    <div className="print-preview">
+      {d.photo_url ? <img src={d.photo_url} alt="Approved print portrait" /> : <Contact size={48} />}
+      <div>
+        <strong>
+          {d.name} {d.surname}
+        </strong>
+        <p>
+          {d.nickname} · {d.campus}
+        </p>
+        <p>
+          {d.student_id}{d.document && ` · ${d.document}`}
+        </p>
+      </div>
+    </div>
+  )
+}
+export function PhysicalCards({ account, admin = false }: { account: string; admin?: boolean }) {
+  const { data, run, notice, busy } = usePanel<Registry>('/physical?admin=' + admin, account)
+  const [consent, setConsent] = useState(false)
+  const [selected, setSelected] = useState('')
+  const canApply = data && !data.rows.some((c) => !['revoked', 'rejected'].includes(c.status))
+  return (
+    <>
+      {!admin && <Heading title="Physical card" subtitle="21ID Classic · MIFARE Ultralight C" />}
+      {notice}
+      {!admin && canApply && (
+        <Panel title="Review your print details">
+          <PrintPreview details={data.preview} />
+          {data.preview.photo_url && data.preview.name && data.preview.surname && data.preview.student_id ? (
+            <div className="manage-block">
+              <Checkbox checked={consent} onChange={(e) => setConsent(e.target.checked)}>
+                I approve this photograph and these personal details for printing.
+              </Checkbox>
+              <Button
+                variant="primary"
+                disabled={busy || !consent}
+                onClick={() =>
+                  void run('/physical', { approve: true, version: data.version, card_type: '21ID Original' })
+                }
+              >
+                Apply for 21ID Classic
+              </Button>
+            </div>
+          ) : (
+            <p>
+              Save a photo and full name in{' '}
+              <a className="text-button" href="/">
+                Profile
+              </a>{' '}
+              and issue your{' '}
+              <a className="text-button" href="/card">
+                digital card
+              </a>{' '}
+              first.
+            </p>
+          )}
+        </Panel>
+      )}
+      {admin && data?.rows.length === 0 && (
+        <Panel title="Card registry">
+          <p>No physical card applications yet.</p>
+        </Panel>
+      )}
+      {data?.rows.map((card) => {
+        const path = '/physical/' + card.id
+        const actions: Record<string, string[]> = {
+          submitted: ['approve', 'reject'],
+          approved: ['produce', 'revoke'],
+          production: [card.provisioned ? 'issue' : 'provision', 'revoke'],
+          issued: ['activate', 'revoke', 'replace'],
+          active: ['revoke', 'replace'],
+        }
+        return (
+          <Panel key={card.id}>
+            <button className="manage-link" onClick={() => setSelected(selected === card.id ? '' : card.id)}>
+              <CreditCard />
+              <strong>
+                {card.details.nickname}
+                <small>{card.document ? `21ID Classic · ${card.document}` : '21ID Classic'}</small>
+              </strong>
+              <span className="chip">{card.status}</span>
+              <ArrowRight size={17} />
+            </button>
+            {selected === card.id && (
+              <div className="manage-block">
+                <PrintPreview details={card.details} />
+                <p>
+                  {card.technology} · {card.uid || 'UID pending'}
+                </p>
+                {card.issued_at && <p>Issued {new Date(card.issued_at).toLocaleString()}</p>}
+                {card.activated_at && <p>Activated {new Date(card.activated_at).toLocaleString()}</p>}
+                {admin && (
+                  <div className="manage-actions">
+                    {actions[card.status]?.map((a) =>
+                      a === 'produce' ? (
+                        <Form key={a} submit={(f) => void run(path, { action: a, uid: f.get('uid') })}>
+                          <label>
+                            Card UID
+                            <input
+                              required
+                              name="uid"
+                              pattern="04[0-9A-Fa-f]{12}"
+                              placeholder="04 + 12 hex digits"
+                            />
+                          </label>
+                          <Button disabled={busy} type="submit">
+                            Start production
+                          </Button>
+                        </Form>
+                      ) : (
+                        <Button
+                          disabled={busy}
+                          key={a}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                a === 'replace'
+                                  ? 'Revoke this card and allow a new application?'
+                                  : a + ' card for ' + card.details.nickname + '?',
+                              )
+                            )
+                              void run(path, { action: a })
+                          }}
+                        >
+                          {a}
+                        </Button>
+                      ),
+                    )}
+                  </div>
+                )}
+                <Log rows={card.history} />
+              </div>
+            )}
+          </Panel>
+        )
+      })}
+    </>
+  )
+}
+
+function Audit({ account }: { account: string }) {
+  const { data, notice } = usePanel<EventRow[]>('/admin/audit', account)
+  return (
+    <Panel title="Administrative actions">
+      {notice}
+      <Log rows={data || []} />
+    </Panel>
+  )
+}
+
+export function Management({ student }: { student: Student }) {
+  const sections = [
+    { id: 'communities', name: 'Communities', Icon: Users },
+    { id: 'apps', name: 'Student apps', Icon: AppWindow },
+    ...(student.global_admin
+      ? [
+          { id: 'students', name: 'Students', Icon: Contact },
+          { id: 'cards', name: 'Student ID cards', Icon: CreditCard },
+          { id: 'audit', name: 'Audit', Icon: History },
+        ]
+      : []),
+  ]
+  const params = new URLSearchParams(location.search)
+  const active = sections.find((s) => s.id === params.get('section')) || sections[0]
+  const key = params.get('community')
+  return (
+    <>
+      <Heading
+        title="Administration"
+        subtitle={student.global_admin ? 'Global administrator' : 'Manage your communities and student apps.'}
+      />
+      <nav className="manage-tabs" aria-label="Administration">
+        {sections.map(({ id, name, Icon }) => (
+          <a key={id} aria-current={active.id === id ? 'page' : undefined} href={'/admin?section=' + id}>
+            <Icon size={16} />
+            {name}
+          </a>
+        ))}
+      </nav>
+      {active.id === 'students' ? (
+        <Directory account={student.id} />
+      ) : active.id === 'cards' ? (
+        <PhysicalCards account={student.id} admin />
+      ) : active.id === 'apps' ? (
+        <AppManagement student={student} />
+      ) : active.id === 'audit' ? (
+        <Audit account={student.id} />
+      ) : key ? (
+        <GroupDetail account={student.id} id={encodeURIComponent(key)} />
+      ) : (
+        <Communities account={student.id} />
+      )}
+    </>
+  )
+}

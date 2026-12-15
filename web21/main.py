@@ -3,7 +3,6 @@ from uuid import UUID, uuid4
 
 import boto3
 import httpx
-from bson import ObjectId
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -11,9 +10,19 @@ from pydantic import BaseModel, ConfigDict, Field
 from pymongo import MongoClient
 from redis import Redis
 
-from . import developers, face, onboarding, verification
+from . import (
+    administration,
+    communities,
+    developers,
+    face,
+    hardware,
+    onboarding,
+    physical,
+    public_profile,
+    verification,
+)
 from .apps import CONSENTS, Application, grants
-from .cards import indexes, issue
+from .cards import display_card, indexes, issue
 from .config import Settings
 from .photos import upload
 from .qr import router as qr_router
@@ -43,7 +52,17 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(qr_router)
-for module in (developers, face, onboarding, verification):
+for module in (
+    developers,
+    face,
+    onboarding,
+    verification,
+    administration,
+    communities,
+    physical,
+    hardware,
+    public_profile,
+):
     app.include_router(module.router)
 app.post("/api/login")(login)
 
@@ -74,20 +93,10 @@ def config():
     return {
         "bot_username": app.state.settings.bot_username,
         "face_available": face.available(app.state.settings),
+        "face_practice": getattr(app.state, "synthetic_demo", False)
+        and not face.available(app.state.settings),
+        "hardware": bool(getattr(app.state.settings, "hardware_portal_token", "")),
     }
-
-
-@app.get("/api/p/{key}")
-def public(key: str):
-    db = app.state.db
-    if ObjectId.is_valid(key) and db.web_cards.find_one({"_id": ObjectId(key)}):
-        user = db.user.find_one({"_id": ObjectId(key), "is_verified": True})
-        if user:
-            return {
-                "nickname": user["nickname"],
-                "campus": user["campus"]["short_name"],
-            }
-    raise HTTPException(404, "Card not found")
 
 
 class Profile(BaseModel):
@@ -126,17 +135,24 @@ def me(request: Request):
         }
         for d in db.web_devices.find(
             {
-                "members." + key: {
-                    "$in": ["email", "face"]
-                    + ([user["telegram_id"]] if user.get("telegram_id") else [])
-                },
+                "$or": [
+                    {
+                        "members." + key: {
+                            "$in": ["email", "face"]
+                            + ([user["telegram_id"]] if user.get("telegram_id") else [])
+                        }
+                    },
+                    {"members." + key: {"$regex": "^(passkey|id_card):"}},
+                ],
                 "expires": {"$gt": now()},
             }
         )
     ]
     apps = [
         developers.present(db, a)
-        for a in db.web_apps.find({"owner": uid}, {"owner": 0})
+        for a in db.web_apps.find(
+            {"$or": [{"owner": uid}, {"manager_ids": uid}]}, {"owner": 0}
+        )
     ]
     try:
         permissions = grants(state.hydra, key)
@@ -165,6 +181,7 @@ def me(request: Request):
         available = False
     return {
         "id": key,
+        "global_admin": administration.global_role(state, uid),
         "nickname": user["nickname"],
         "campus": campus,
         "wave": user.get("wave_name") or "",
@@ -179,7 +196,7 @@ def me(request: Request):
         ],
         "photo_url": photo,
         **{k: profile.get(k, user.get(k)) or "" for k in Profile.model_fields},
-        "card": db.web_cards.find_one({"_id": uid}, {"_id": 0}),
+        "card": display_card(db.web_cards.find_one({"_id": uid}, {"_id": 0})),
         "devices": devices,
         "accounts": [
             {"id": k, "nickname": u["nickname"], "main": k == key}

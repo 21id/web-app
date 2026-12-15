@@ -41,5 +41,5 @@ export function integrationSnippet(app: Pick<Application, 'client_id' | 'redirec
   function attribute(value: string) {
     return value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
   }
-  return `<script defer src="https://app.21id.uz/auth/static/button.js" data-client-id="${attribute(app.client_id)}" data-redirect-uri="${attribute(app.redirect_uri)}" data-scope="${attribute(app.scopes.join(' '))}"></script>`
+  return `<script defer src="https://app.21id.uz/auth/static/button.js" data-client-id="${attribute(app.client_id)}" data-redirect-uri="${attribute(app.redirect_uri)}" data-scope="${attribute((app.scopes ?? ['openid']).join(' '))}"></script>`
 }

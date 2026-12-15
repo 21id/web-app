@@ -56,3 +56,9 @@
   .dialog.card-inspector { width: min(95vw, 121dvh); padding: 10px; }
   .card-inspector footer { display: none; }
 }
+
+.dialog.public-qr-dialog { display: grid; justify-items: center; gap: 15px; max-width: 360px; }
+.dialog.public-qr-dialog > header { width: 100%; margin-bottom: 0; }
+.public-share-qr { display: grid; place-items: center; width: min(248px, 100%); aspect-ratio: 1; overflow: hidden; border-radius: 15px; background: white; }
+.public-share-qr svg { display: block; width: 100%; height: auto; }
+.public-share-qr svg image { clip-path: circle(50%); }

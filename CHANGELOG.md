@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Display digital card numbers with D campus codes and assign separate C numbers to Classic card applications and replacements.
+
 - Add school email access, optional Telegram linking, consent-based face provider integration and one-use card proofs.
 - Add immediate sandbox registration, scoped test tokens, tester invitations, icons, permission discovery and disconnectable sign-in history.
 - Add photo cropping, mobile navigation refinements and interactive digital cards.

@@ -1,3 +1,4 @@
+import re
 import secrets
 from datetime import UTC, datetime
 
@@ -25,6 +26,11 @@ def indexes(db):
     for key in ("student_id", "document"):
         db.web_cards.create_index(key, unique=True)
     db.web_apps.create_index("owner")
+    db.physical_cards.create_index("document", unique=True, sparse=True)
+    db.physical_cards.create_index("uid", unique=True, sparse=True)
+    db.physical_cards.create_index("open_subject", unique=True, sparse=True)
+    db.community_drafts.create_index("expires_at", expireAfterSeconds=0)
+    db.admin_audit.create_index([("target", 1), ("at", -1)])
     db.web_apps.create_index("test_client_id", unique=True, sparse=True)
     db.web_verifications.create_index("hash", unique=True)
     db.web_test_tokens.create_index("hash", unique=True)
@@ -58,11 +64,22 @@ def next_number(db, key, limit, session=None):
     return counter["value"]
 
 
+def display_document(document):
+    match = re.fullmatch(r"[ASD]([A-Z]{3}) ?([0-9]{6})", document)
+    return f"D{match[1]} {match[2]}" if match else document
+
+
+def display_card(card):
+    if card and card.get("document"):
+        return {**card, "document": display_document(card["document"])}
+    return card
+
+
 def issue(db, user, session):
     uid = user["_id"]
     card = db.web_cards.find_one({"_id": uid}, session=session)
     if card:
-        return card
+        return display_card(card)
     campus = user["campus"]["short_name"]
     site = db.web_campuses.find_one({"_id": campus}, session=session)
     wave = db.web_waves.find_one(
@@ -72,11 +89,10 @@ def issue(db, user, session):
         raise HTTPException(409, "Campus or wave not configured")
     serial = next_number(db, f"wave:{wave['_id']}", 999, session)
     document = next_number(db, f"document:{campus}", 999999, session)
-    kind = "A" if db.web_adm.find_one({"_id": uid}, session=session) else "S"
     card = {
         "_id": uid,
         "student_id": f"{site['number']:02} {wave['number']:03} {serial:03}",
-        "document": f"{kind}{site['code']}{document:06}",
+        "document": f"D{site['code']} {document:06}",
         "issued_at": datetime.now(UTC).replace(microsecond=0),
         "spic": f"{secrets.randbelow(100000):05}",
     }

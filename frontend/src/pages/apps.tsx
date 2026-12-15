@@ -9,8 +9,8 @@ import { Button, Checkbox, Empty, ErrorMessage, Heading, Panel } from '../compon
 
 const statusNames: Record<string, string> = { pending: 'Pending review', approving: 'Approving', approved: 'Approved', rejected: 'Rejected' }
 
-function Status({ status }: { status: string }) {
-  return <span className={`chip ${status === 'approved' ? 'verified' : ''}`}>{statusNames[status] || status}</span>
+function Status({ status }: { status?: string }) {
+  return <span className={`chip ${status === 'approved' ? 'verified' : ''}`}>{status ? statusNames[status] || status : 'Registered'}</span>
 }
 
 type Scope = { id: string; label: string; required: boolean }
@@ -65,7 +65,7 @@ function ApplicationForm({ app, account, save, busy, error }: { app?: Applicatio
       <label>Callback URL<input name="redirect_uri" type="url" required maxLength={1024} placeholder="https://example.org/callback" defaultValue={app?.redirect_uri} /></label>
     </div>
     <fieldset><legend>Requested permissions</legend><div className="scope-list">{catalog.map(({ id, label, required }) =>
-      <Checkbox key={id} name="scopes" value={id} disabled={required} defaultChecked={required || (app ? app.scopes.includes(id) : id === 'profile')}>{label}<small>{id}</small></Checkbox>
+      <Checkbox key={id} name="scopes" value={id} disabled={required} defaultChecked={required || (app ? app.scopes?.includes(id) : id === 'profile')}>{label}<small>{id}</small></Checkbox>
     )}</div></fieldset>
     <Checkbox name="hosting" checked={hosting} onChange={event => setHosting(event.target.checked)}>Request hosting</Checkbox>
     <label>Requested subdomain <small>Optional</small><input name="subdomain" maxLength={63} placeholder="project-name" defaultValue={app?.subdomain} /></label>
@@ -153,7 +153,7 @@ function Sandbox({ app, account, save, busy, error }: { app: Application; accoun
             }
           }}>{copied ? 'Copied' : 'Copy token'}</Button>
         </div>}
-        <details><summary>Sandbox sign-in snippet</summary><pre tabIndex={0}>{integrationSnippet({ ...app, client_id: app.test_client_id ?? '' })}</pre></details>
+        {app.redirect_uri && <details><summary>Sandbox sign-in snippet</summary><pre tabIndex={0}>{integrationSnippet({ ...app, client_id: app.test_client_id ?? '' })}</pre></details>}
       </div>
     </Panel>
     <Panel title="Testers">
@@ -197,6 +197,39 @@ function IconUpload({ app, save, busy }: { app: Application; save: Save; busy: b
   </div>
 }
 
+type Overview = Pick<Application,'name'|'domain'|'description'|'icon_url'> & {accounts:{id:string;nickname:string}[]}
+
+function PublishedApp({path,account,save,busy,error}:{path:string;account:string;save:Save;busy:boolean;error:string}) {
+  const [info,setInfo]=useState<Overview|null>()
+  useEffect(()=>{
+    const id=/^\/apps\/([a-f0-9-]{36})(?:\/edit)?$/i.exec(path)?.[1]
+    let active=true
+    async function load(){
+      try {
+        if (!id) throw new Error('Unknown application')
+        const data=await api<Overview>('/apps/'+id+'/overview','GET',undefined,account)
+        if(active) setInfo(data)
+      } catch {
+        if(!active)return
+        // Legacy loopback demo exposes only the public client and icon.
+        const demo=location.origin==='http://127.0.0.1:8765' && id==='00000000-0000-4000-8000-000000000021'
+        setInfo(demo?{name:'Campus Atlas',description:'Local 21ID sign-in demonstration',icon_url:'/api/icons/'+id,domain:'127.0.0.1',accounts:[]}:null)
+      }
+    }
+    void load()
+    return ()=>{active=false}
+  },[path,account])
+  if(info===undefined)return <p role="status">Loading application…</p>
+  return <><Heading title={info?.name || 'Application unavailable'} subtitle={info?.description}/>
+    <Panel><div className="stack">
+      {info&&<><AppIcon url={info.icon_url}/><strong>{info.domain}</strong></>}
+      <p className="muted">To manage this app, switch to its owner or an assigned manager account.</p>
+      {info?.accounts.map(a=><Button key={a.id} disabled={busy} onClick={()=>void save('/accounts/'+a.id+'/main','POST',{})}>Switch to {a.nickname}</Button>)}
+      <a className="button secondary" href="/accounts">Change account</a>
+      <ErrorMessage>{error}</ErrorMessage>
+    </div></Panel></>
+}
+
 export function Applications({ apps, account, path, save, busy, error }: { apps: Application[]; account: string; path: string; save: Save; busy: boolean; error: string }) {
   const app = apps.find(item => path === `/apps/${encodeURIComponent(item.id)}` || path === `/apps/${encodeURIComponent(item.id)}/edit`)
   const back = <a className="back-link" href="/apps"><ArrowLeft size={17} aria-hidden />Student apps</a>
@@ -206,12 +239,19 @@ export function Applications({ apps, account, path, save, busy, error }: { apps:
   if (app) return <>{back}<Heading title={app.name} subtitle={app.description} action={<Status status={app.status} />} />
     <div className="stack"><Panel title="Application details" action={app.status === 'pending' && <a className="button secondary" href={`/apps/${encodeURIComponent(app.id)}/edit`}><Pencil size={16} aria-hidden />Edit request</a>}>
       <IconUpload app={app} save={save} busy={busy} />
-      <dl className="facts"><div><dt>Website</dt><dd>{app.url}</dd></div><div><dt>Domain</dt><dd>{app.domain}</dd></div><div><dt>Callback URL</dt><dd>{app.redirect_uri}</dd></div><div><dt>Hosting requested</dt><dd>{app.hosting ? 'Yes' : 'No'}</dd></div>{app.subdomain && <div><dt>Requested subdomain</dt><dd>{app.subdomain}</dd></div>}{app.client_id && <div><dt>Client ID</dt><dd>{app.client_id}</dd></div>}</dl>
-      <div className="app-scopes">{app.scopes.map(scope => <span className="chip" key={scope}>{scope}</span>)}</div>
-    </Panel>{app.status === 'approved' && app.client_id && <Integration app={app} />}
+      <dl className="facts">
+        {app.url && <div><dt>Website</dt><dd>{app.url}</dd></div>}
+        {app.domain && <div><dt>Domain</dt><dd>{app.domain}</dd></div>}
+        {app.redirect_uri && <div><dt>Callback URL</dt><dd>{app.redirect_uri}</dd></div>}
+        {typeof app.hosting === 'boolean' && <div><dt>Hosting requested</dt><dd>{app.hosting ? 'Yes' : 'No'}</dd></div>}
+        {app.subdomain && <div><dt>Requested subdomain</dt><dd>{app.subdomain}</dd></div>}
+        <div><dt>{app.client_id ? 'Client ID' : 'App ID'}</dt><dd>{app.client_id || app.id}</dd></div>
+      </dl>
+      {!!app.scopes?.length && <div className="app-scopes">{app.scopes.map(scope => <span className="chip" key={scope}>{scope}</span>)}</div>}
+    </Panel>{app.status === 'approved' && app.client_id && app.redirect_uri && <Integration app={app} />}
     {app.test_client_id && <Sandbox key={app.id} app={app} account={account} save={save} busy={busy} error={error} />}</div>
   </>
-  if (path !== '/apps') return <>{back}<Heading title="App unavailable" /><Panel><Empty icon={AppWindow} title="This app is unavailable" /></Panel></>
+  if (path !== '/apps') return <>{back}<PublishedApp path={path} account={account} save={save} busy={busy} error={error}/></>
   return <><Heading title="Student apps" subtitle="Register and manage projects that sign in with 21ID." action={<a className="button primary" href="/apps/new"><Plus size={18} aria-hidden />New app request</a>} />
     {apps.length ? <div className="app-grid">{apps.map(item => <Panel key={item.id} className="app-tile">
       <div className="app-tile-top"><AppIcon url={item.icon_url} /><Status status={item.status} /></div><h2>{item.name}</h2><p>{item.description}</p><span className="muted">{item.domain}</span><a className="button secondary" href={`/apps/${encodeURIComponent(item.id)}`}>View app<ExternalLink size={16} aria-hidden /></a>

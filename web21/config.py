@@ -26,3 +26,5 @@ class Settings(BaseSettings):
     face_endpoint: str = ""
     face_key: str = ""
     face_threshold: float | None = Field(default=None, gt=0, le=1)
+    global_admin_ids: str = ""
+    hardware_portal_token: str = ""

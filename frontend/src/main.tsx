@@ -7,7 +7,10 @@ import { SignIn, SignInHandoff } from './auth'
 import { AccountNavigation } from './components/navigation'
 import { Brand, ErrorMessage } from './components/ui'
 import { Applications } from './pages/apps'
-import { CardPage, PublicProfile } from './pages/card'
+import { CardPage } from './pages/card'
+import { PublicProfile, PublicProfileManager } from './pages/public-profile'
+import { Management, PhysicalCards } from './pages/management'
+import { HardwareDevices } from './pages/hardware'
 import { VerifyStudent } from './pages/verify'
 import { Profile } from './pages/profile'
 import { ScanPage } from './pages/scan'
@@ -29,7 +32,7 @@ function AccountApp() {
   const [student, setStudent] = useState<Student>()
   const [config, setConfig] = useState<WebConfig>()
   const [appName, setAppName] = useState('')
-  const [choosingMethod, setChoosingMethod] = useState(Boolean(challenge && requestedMethod))
+  const [choosingMethod, setChoosingMethod] = useState(Boolean(challenge && (requestedMethod || requested === 'passkey' || requested === 'id_card')))
   const [usedMethodHint, setUsedMethodHint] = useState(false)
   const [loginInfoError, setLoginInfoError] = useState('')
   const [starting, setStarting] = useState(true)
@@ -64,7 +67,7 @@ function AccountApp() {
   }, [login])
 
   useEffect(() => {
-    void api<WebConfig>('/config').then(setConfig).catch(() => undefined)
+    void api<WebConfig>('/config').then(setConfig).catch(() => setConfig({bot_username:''}))
     if (challenge) void api<{ name: string }>(`/login-info?challenge=${encodeURIComponent(challenge)}`).then(result => setAppName(result.name)).catch(error => setLoginInfoError(errorMessage(error)))
   }, [])
 
@@ -103,11 +106,11 @@ function AccountApp() {
     }
   }
 
-  if (starting || (challenge && !appName && !loginInfoError)) return <main className="standalone"><div className="standalone-card"><Brand /><p role="status">Loading your account…</p></div></main>
+  if (starting || !config || (challenge && !appName && !loginInfoError)) return <main className="standalone"><div className="standalone-card"><Brand /><p role="status">Loading your account…</p></div></main>
   if (loginInfoError) return <main className="standalone"><div className="standalone-card"><Brand /><h1>Sign-in request unavailable</h1><ErrorMessage>{loginInfoError}</ErrorMessage><a className="button" href="/">Open 21ID</a></div></main>
   if (!student || choosingMethod) return <SignIn signIn={widgetLogin} complete={completeLogin} error={error}
     waiting={busy} retry={() => { void miniAppLogin() }} scan={route === '/scan'} appName={appName}
-    initialMethod={usedMethodHint ? undefined : requestedMethod} faceAvailable={config?.face_available} />
+    hardware={config?.hardware} initialMethod={usedMethodHint ? undefined : requestedMethod} faceAvailable={config?.face_available} />
   if (challenge) return <SignInHandoff student={student} challenge={challenge} appName={appName} chooseAccount={params.get('switch') === '1' && !usedMethodHint} switchAccount={() => {
     setUsedMethodHint(true)
     setChoosingMethod(true)
@@ -120,15 +123,16 @@ function AccountApp() {
     <AccountNavigation path={route} student={student} />
     <main id="main" className="main-content">
       <ErrorMessage>{error}</ErrorMessage>
-      {route === '/card' ? <CardPage student={student} save={save} busy={busy} />
-        : route === '/scan' ? <ScanPage key={student.id} account={student.id} />
+      {route === '/devices' && config?.hardware && <HardwareDevices key={student.id} account={student.id}/>}
+      {route === '/admin' ? <Management key={student.id} student={student}/> : route === '/physical' ? <PhysicalCards key={student.id} account={student.id}/> : route === '/public-profile' ? <PublicProfileManager key={student.id} student={student}/> : route === '/card' ? <CardPage student={student} save={save} busy={busy} />
+        : route === '/scan' ? <ScanPage hardware={config?.hardware} key={student.id} account={student.id} />
           : settingsPage ? <Settings key={`${settingsPage}-${student.id}`} page={settingsPage.slice(1) as SettingsPage} student={student} save={save} signIn={widgetLogin} busy={busy} error={error} />
           : active === '/apps' ? <Applications apps={student.apps} account={student.id} path={route} save={save} busy={busy} error={error} />
-            : <Profile key={student.id} student={student} save={save} reload={reload} faceAvailable={config?.face_available} busy={busy} error={error} />}
+            : <Profile key={student.id} student={student} save={save} reload={reload} hardware={config?.hardware} facePractice={config?.face_practice} faceAvailable={config?.face_available} busy={busy} error={error} />}
     </main>
   </div>
 }
 
-const publicId = /^\/p\/([a-f0-9]{24})$/i.exec(route)?.[1]
+const publicId = /^\/@([a-z]{1,8})$/i.exec(route)?.[1] || /^\/p\/([a-f0-9]{24})$/i.exec(route)?.[1]
 const mount = document.getElementById('root')
-if (mount) createRoot(mount).render(route.startsWith('/p/') ? <PublicProfile id={publicId ?? ''} /> : route === '/verify' ? <VerifyStudent /> : <AccountApp />)
+if (mount) createRoot(mount).render(route.startsWith('/p/') || route.startsWith('/@') ? <PublicProfile id={publicId ?? ''} /> : route === '/verify' ? <VerifyStudent /> : <AccountApp />)

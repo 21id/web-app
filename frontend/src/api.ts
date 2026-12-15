@@ -23,6 +23,7 @@ export interface Grant {
 }
 
 export interface Student {
+  global_admin?: boolean
   id: string
   nickname: string
   name: string
@@ -49,6 +50,8 @@ export interface Student {
 export interface WebConfig {
   bot_username: string
   face_available?: boolean
+  face_practice?: boolean
+  hardware?: boolean
 }
 
 export interface AuthStatus {
@@ -76,7 +79,7 @@ export async function api<T = unknown>(path: string, method: 'GET' | Method = 'G
   const headers = new Headers()
   const multipart = data instanceof FormData
   if (method !== 'GET') headers.set('X-21ID', '1')
-  if (method !== 'GET' && account && path !== '/login') headers.set('X-21ID-Account', account)
+  if (account && path !== '/login') headers.set('X-21ID-Account', account)
   if (!multipart && data !== undefined) headers.set('Content-Type', 'application/json')
   if (path !== '/login' && path !== '/config' && !path.startsWith('/p/')) {
     const launch = globalThis.window?.Telegram?.WebApp?.initData

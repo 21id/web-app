@@ -55,7 +55,9 @@ def provision(state, row, *, edit=False):
 
 def own(request, key):
     uid = current(request)[2]["_id"]
-    row = request.app.state.db.web_apps.find_one({"_id": str(key), "owner": uid})
+    row = request.app.state.db.web_apps.find_one(
+        {"_id": str(key), "$or": [{"owner": uid}, {"manager_ids": uid}]}
+    )
     if not row:
         raise HTTPException(404, "Application not found")
     return row
@@ -247,3 +249,26 @@ def history(db, subject):
             "devices": [event["device_hint"]] if event.get("device_hint") else [],
         }
     return list(entries.values())
+
+
+@router.get("/apps/{key}/overview")
+def overview(key: UUID, request: Request):
+    """Approved app identity only. Management details stay account-scoped."""
+    _, accounts, _ = current(request)
+    row = request.app.state.db.web_apps.find_one(
+        {"_id": str(key), "status": "approved"}
+    )
+    if not row:
+        raise HTTPException(404, "No published application")
+    managers = [str(uid) for uid in [row.get("owner"), *row.get("manager_ids", [])]]
+    return {
+        "name": row["name"],
+        "domain": row.get("domain", ""),
+        "description": row.get("description", ""),
+        "icon_url": "/api/icons/" + str(key) if row.get("icon") else "",
+        "accounts": [
+            dict(id=uid, nickname=accounts[uid]["nickname"])
+            for uid in managers
+            if uid in accounts
+        ],
+    }

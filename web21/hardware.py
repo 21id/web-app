@@ -1,0 +1,220 @@
+"""Server-only bridge to the authentication service."""
+
+import secrets
+from typing import Literal
+
+import httpx
+from bson import ObjectId
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import Field
+
+from .administration import Input
+from .onboarding import digest, limited
+from .sessions import attach, current, now, session
+
+router = APIRouter(prefix="/api/hardware")
+COOKIE = "__Host-21hardware"
+
+
+def call(state, path, **payload):
+    cfg = state.settings
+    token = getattr(cfg, "hardware_portal_token", "")
+    if len(token) < 32:
+        raise HTTPException(503, "Device authentication is not configured")
+    try:
+        result = httpx.post(
+            cfg.auth_internal + "/auth/hardware/" + path,
+            json=payload,
+            headers={"Authorization": "Bearer " + token},
+            timeout=12,
+        )
+        if result.status_code in (400, 403, 404, 409, 410, 422, 429):
+            raise HTTPException(
+                result.status_code, "Verification failed or expired. Try again."
+            )
+        result.raise_for_status()
+        return result.json() if result.content else {}
+    except httpx.HTTPError, ValueError:
+        raise HTTPException(503, "The authentication service is unavailable") from None
+
+
+class Ceremony(Input):
+    ceremony: str = Field(min_length=10, max_length=512)
+
+
+class Credential(Ceremony):
+    credential: dict
+    label: str = Field("My device", min_length=1, max_length=60)
+
+
+class Device(Input):
+    id: str = Field(min_length=1, max_length=2048)
+
+
+def binding(request):
+    secret = request.cookies.get(COOKIE)
+    if not secret:
+        raise HTTPException(410, "Start a new verification")
+    return digest(secret)
+
+
+@router.post("/devices")
+def devices(request: Request):
+    return call(
+        request.app.state, "passkey/list", subject=str(current(request)[2]["_id"])
+    )
+
+
+@router.post("/revoke")
+def revoke(request: Request, payload: Device):
+    user = current(request)[2]
+    call(request.app.state, "passkey/revoke", subject=str(user["_id"]), id=payload.id)
+    member = "members." + str(user["_id"])
+    request.app.state.db.web_devices.update_many(
+        {member: "passkey:" + payload.id}, {"$unset": {member: ""}}
+    )
+
+
+@router.post("/{kind}/options")
+def options(
+    kind: Literal["register", "login", "card"], request: Request, response: Response
+):
+    state = request.app.state
+    secret = secrets.token_urlsafe(32)
+    params = {"binding": digest(secret)}
+    if kind == "register":
+        params["subject"] = str(current(request)[2]["_id"])
+    limited(
+        state, "hardware:" + digest(request.client.host if request.client else ""), 2
+    )
+    result = call(
+        state,
+        "card/options" if kind == "card" else "passkey/" + kind + "/options",
+        **params,
+    )
+    response.set_cookie(
+        COOKIE, secret, max_age=300, secure=True, httponly=True, samesite="strict"
+    )
+    return result
+
+
+def complete(request, response, result):
+    state = request.app.state
+    checked = call(
+        state, "proof/consume", binding=binding(request), proof=result["proof"]
+    )
+    user = state.db.user.find_one(
+        {"_id": ObjectId(checked["subject"]), "is_verified": True}
+    )
+    if not user or checked["method"] not in ("id_card", "passkey"):
+        raise HTTPException(403, "Student unavailable")
+    response.delete_cookie(COOKIE, secure=True, httponly=True)
+    attach(
+        request,
+        response,
+        user,
+        checked["method"] + ":" + checked["id"],
+        session(request),
+    )
+    return {"status": "approved"}
+
+
+@router.post("/card/poll")
+def poll(payload: Ceremony, request: Request, response: Response):
+    result = call(
+        request.app.state,
+        "card/poll",
+        ceremony=payload.ceremony,
+        binding=binding(request),
+    )
+    if result.get("status") == "approved":
+        return complete(request, response, result)
+    return {"status": result["status"]}
+
+
+@router.post("/{kind}/verify")
+def verify(
+    kind: Literal["register", "login"],
+    payload: Credential,
+    request: Request,
+    response: Response,
+):
+    params = payload.model_dump(exclude={"label"})
+    if kind == "register":
+        params.update(subject=str(current(request)[2]["_id"]), label=payload.label)
+    result = call(
+        request.app.state,
+        "passkey/" + kind + "/verify",
+        binding=binding(request),
+        **params,
+    )
+    if kind == "register":
+        response.delete_cookie(COOKIE, secure=True, httponly=True)
+        return {"status": "registered"}
+    return complete(request, response, result)
+
+
+@router.post("/card/cancel")
+def cancel(payload: Ceremony, request: Request):
+    return call(
+        request.app.state,
+        "card/cancel",
+        ceremony=payload.ceremony,
+        binding=binding(request),
+    )
+
+
+class Scan(Input):
+    scan: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+
+
+class SignScan(Scan, Credential):
+    pass
+
+
+def scan_binding(request, scan, secret):
+    uid = str(current(request)[2]["_id"])
+    return {"subject": uid, "binding": digest(secret + ":" + uid + ":" + scan)}
+
+
+@router.post("/approve-qr/begin")
+def begin_qr(payload: Scan, request: Request, response: Response):
+    state = request.app.state
+    if not state.db.auth_qr.find_one(
+        {"scan": digest(payload.scan), "state": "pending", "expires_at": {"$gt": now()}}
+    ):
+        raise HTTPException(410, "Sign-in code expired")
+    secret = secrets.token_urlsafe(32)
+    params = scan_binding(request, payload.scan, secret)
+    limited(state, "hardware:qr:" + params["subject"], 2)
+    result = call(state, "passkey/login/options", **params)
+    response.set_cookie(
+        COOKIE, secret, max_age=120, secure=True, httponly=True, samesite="strict"
+    )
+    return result
+
+
+@router.post("/approve-qr/finish")
+def sign_qr(payload: SignScan, request: Request, response: Response):
+    secret = request.cookies.get(COOKIE)
+    if not secret:
+        raise HTTPException(410, "Scan again")
+    params = scan_binding(request, payload.scan, secret)
+    result = call(
+        request.app.state,
+        "passkey/login/verify",
+        **params,
+        ceremony=payload.ceremony,
+        credential=payload.credential,
+    )
+    if result["subject"] != params["subject"]:
+        raise HTTPException(403, "Choose the current account")
+    call(
+        request.app.state,
+        "qr/approve",
+        scan=payload.scan,
+        binding=params["binding"],
+        proof=result["proof"],
+    )
+    response.delete_cookie(COOKIE, secure=True, httponly=True)
+    return {"ok": True}

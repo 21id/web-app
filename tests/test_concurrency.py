@@ -34,6 +34,9 @@ def test_parallel_issuance():
             with ThreadPoolExecutor(max_workers=6) as pool:
                 cards = list(pool.map(allocate, students * 2))
             assert cards[:12] == cards[12:]
+            assert sorted(c["document"] for c in cards[:12]) == [
+                f"DTAS {n:06}" for n in range(1, 13)
+            ]
             assert sorted(c["student_id"] for c in cards[:12]) == [
                 f"01 005 {n:03}" for n in range(1, 13)
             ]

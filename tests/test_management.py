@@ -1,0 +1,318 @@
+from datetime import timedelta
+from io import BytesIO
+from unittest.mock import Mock
+from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
+
+import pytest
+
+from web21.main import app
+from web21.onboarding import digest
+from web21.sessions import now
+
+from .test_api import client as client
+from .test_login import signed
+
+
+@pytest.fixture
+def portal(client, monkeypatch):
+    assert client.post("/api/login", json=signed()).is_success
+    state = app.state
+    monkeypatch.setattr(state, "synthetic_demo", True, raising=False)
+    me = state.db.user.find_one()["_id"]
+    other = state.db.user.insert_one(
+        dict(
+            nickname="other",
+            is_verified=True,
+            telegram_id=888,
+            campus={"short_name": "SAM"},
+            telegram_username="other_tg",
+        )
+    ).inserted_id
+    return client, state, me, other
+
+
+def test_restrict_directory_and_cancel(portal):
+    c, state, me, other = portal
+    path = "/api/admin/students"
+    assert c.get(path).status_code == 403
+    assert c.get("/api/admin/audit").status_code == 403
+    state.settings.global_admin_ids = str(me)
+    assert c.get(path + "?q=888").json()[0]["nickname"] == "other"
+    assert c.get(path + "?q=oth").json()[0]["id"] == str(other)
+    assert c.get(path, headers={"X-21ID-Account": str(other)}).status_code == 409
+    db = state.db
+    db.auth_attempt.insert_one(
+        dict(user_id=str(other), completed=False, status="pending", code_hash="private")
+    )
+    db.web_logins.insert_one(
+        dict(
+            nickname="other",
+            expires_at=now() + timedelta(seconds=30),
+            method="email",
+            mac="private",
+        )
+    )
+    path += "/" + str(other)
+    assert "private" not in c.get(path).text
+    assert c.post(
+        path, json={"action": "cancel_auth", "reason": "student request"}
+    ).is_success
+    assert db.auth_attempt.find_one()["status"] == "locked"
+    assert not db.web_logins.find_one()
+    assert c.post(
+        path,
+        json={"action": "telegram", "telegram_id": 555, "reason": "confirmed update"},
+    ).is_success
+    assert db.user.find_one({"_id": other})["telegram_id"] == 555
+    assert db.community_id_refresh.find_one({"_id": other})["status"] == "pending"
+    assert db.admin_audit.find_one({"actor": me, "action": "student.telegram"})
+    assert (
+        c.post(
+            "/api/admin/students/" + str(me),
+            json={"action": "invalidate", "reason": "testing"},
+        ).status_code
+        == 403
+    )
+
+
+def test_community_boundaries_and_consent(portal):
+    c, state, me, other = portal
+    db = state.db
+    base = "/api/admin/communities"
+    invite = c.post(base, json={"title": "Test group"}).json()
+    token = parse_qs(urlsplit(invite["url"]).query)["startgroup"][0]
+    draft = db.community_attach.find_one({"_id": digest(token), "user_id": me})
+    assert draft and draft["expires_at"] > now()
+    key = draft["community_id"]
+    path = base + "/" + key
+    db.chat.insert_one(
+        dict(community_id=key, owner_id=other, title="Test", is_configured=True)
+    )
+    assert c.get(path).status_code == 403
+    db.chat.update_one({}, {"$set": {"manager_ids": [me]}})
+    assert c.get(path).json()["role"] == "manager"
+    assert c.post(path + "/manager", json={"nickname": "other"}).status_code == 403
+    assert (
+        c.post(
+            path + "/moderate", json=dict(nickname="other", action="ban", reason="test")
+        ).status_code
+        == 403
+    )
+    assert c.post(
+        path + "/settings", json=dict(title="Hijack", moderation={"anti_spam": True})
+    ).is_success
+    assert db.chat.find_one()["title"] == "Test"
+    assert db.chat.find_one()["moderation"]["anti_spam"]
+    db.community_membership.insert_one(
+        dict(community_id=key, user_id=me, is_current=False)
+    )
+    assert c.get(path).json()["former"] == 0
+    payload = dict(audience="former", text="Hello", confirmed_count=1)
+    assert c.post(path + "/announce", json=payload).status_code == 409
+    assert c.post(path + "/subscription", json={"enabled": True}).is_success
+    assert c.get(path).json()["former"] == 1
+    assert c.post(path + "/announce", json=payload).is_success
+    assert db.community_announcement.find_one()["actor_is_admin"] is False
+    db.chat.update_one({}, {"$set": {"owner_id": me, "manager_ids": []}})
+    assert c.post(path + "/manager", json={"nickname": "@other_tg"}).is_success
+    assert db.chat.find_one()["manager_ids"] == [other]
+    assert c.post(
+        path + "/manager", json={"nickname": "other", "remove": True}
+    ).is_success
+    assert db.chat.find_one()["manager_ids"] == []
+
+
+def test_app_manager_cannot_approve_or_delegate(portal):
+    c, state, me, other = portal
+    key = str(uuid4())
+    db = state.db
+    db.web_apps.insert_one(
+        dict(
+            _id=key,
+            owner=other,
+            manager_ids=[me],
+            status="pending",
+            name="App",
+            scopes=["openid"],
+        )
+    )
+    path = "/api/admin/apps/" + key
+    assert c.get("/api/admin/apps").json()[0]["id"] == key
+    assert c.post(path + "/manager", json={"nickname": "student"}).status_code == 403
+    assert c.post(path + "/approve").status_code == 403
+    state.settings.global_admin_ids = str(me)
+    assert c.post(path + "/reject").is_success
+    assert db.web_apps.find_one()["status"] == "rejected"
+
+
+def test_physical_print_snapshot_and_lifecycle(portal, monkeypatch):
+    c, state, me, _ = portal
+    db = state.db
+    store = Mock()
+    store.get_object.return_value = {"Body": BytesIO(b"photo")}
+    store.generate_presigned_url.return_value = "https://example.org/image"
+    monkeypatch.setattr(state, "s3", store, raising=False)
+    state.settings.s3_bucket = "test"
+    db.web_profiles.insert_one(dict(_id=me, photo="first", name="A", surname="B"))
+    db.web_cards.insert_one(
+        dict(_id=me, student_id="01 001 001", document="STAS000001")
+    )
+    db.web_campuses.insert_one({"_id": "TAS", "number": 1, "code": "TAS"})
+    path = "/api/physical"
+    assert c.get(path + "?admin=true").status_code == 403
+    payload = dict(
+        version=c.get(path).json()["version"], approve=True, card_type="21ID Original"
+    )
+    assert c.post(path, json={**payload, "approve": False}).status_code == 422
+    db.web_profiles.update_one({}, {"$set": {"photo": "new"}})
+    assert c.post(path, json=payload).status_code == 409
+    payload["version"] = c.get(path).json()["version"]
+    assert c.post(path, json=payload).is_success
+    assert c.post(path, json=payload).status_code == 409
+    row = db.physical_cards.find_one()
+    assert row["details"]["photo"].startswith("profiles/print/")
+    assert row["document"] == row["details"]["document"] == "CTAS 000001"
+    key = str(row["_id"])
+
+    def act(action, **kw):
+        return c.post(path + "/" + key, json=dict(action=action, **kw)).status_code
+
+    assert act("approve") == 403
+    state.settings.global_admin_ids = str(me)
+    assert act("activate") == 409
+    assert act("approve") == 200
+    assert act("produce", uid="0412345678ABCD") == 200
+    assert act("issue") == 409
+    assert act("provision") == 503
+    db.physical_cards.update_one({}, {"$set": {"key_ref": "vault-private-reference"}})
+    assert act("issue") == 200
+    assert act("activate") == 200
+    assert "vault-private-reference" not in c.get(path + "?admin=true").text
+    assert act("replace") == 200
+    assert db.physical_cards.find_one()["status"] == "revoked"
+    assert "open_subject" not in db.physical_cards.find_one()
+    payload["version"] = c.get(path).json()["version"]
+    store.get_object.return_value = {"Body": BytesIO(b"photo")}
+    assert c.post(path, json=payload).is_success
+    assert (
+        db.physical_cards.find_one({"status": "submitted"})["document"] == "CTAS 000002"
+    )
+
+
+def test_hardware_browser_binding_and_revoked_session(portal, monkeypatch):
+    c, state, me, _ = portal
+    db = state.db
+    assert c.post("/api/hardware/devices").status_code == 503
+    db.auth_passkeys.insert_one(dict(_id="key", subject=str(me), revoked_at=None))
+
+    def call(state, path, **params):
+        if path == "passkey/login/options":
+            return {"ceremony": "x" * 43, "publicKey": {}}
+        if path == "passkey/login/verify":
+            assert params["binding"] == digest(c.cookies.get("__Host-21hardware"))
+            return {"proof": "unused-by-client"}
+        assert path == "proof/consume" and params["proof"] == "unused-by-client"
+        return dict(method="passkey", id="key", subject=str(me))
+
+    monkeypatch.setattr("web21.hardware.call", call)
+    path = "/api/hardware/login"
+    body = {"ceremony": "x" * 43, "credential": {}}
+    assert c.post(path + "/verify", json=body).status_code == 410
+    assert c.post(path + "/options").is_success
+    assert c.post(path + "/verify", json=body).json() == {"status": "approved"}
+    assert c.get("/api/me").is_success
+    db.auth_passkeys.update_one({}, {"$set": {"revoked_at": now()}})
+    assert c.get("/api/me").status_code == 401
+
+
+def test_app_overview_does_not_disclose_private_management(portal):
+    c, state, me, other = portal
+    key = str(uuid4())
+    state.db.web_apps.insert_one(
+        dict(
+            _id=key,
+            name="Atlas",
+            owner=other,
+            status="pending",
+            manager_ids=[],
+            domain="example.org",
+            description="Sign-in demo",
+            test_client_id="private",
+        )
+    )
+    path = "/api/apps/" + key + "/overview"
+    assert c.get(path).status_code == 404
+    state.db.web_apps.update_one({}, {"$set": {"status": "approved"}})
+    assert c.get(path).json() == dict(
+        name="Atlas",
+        domain="example.org",
+        description="Sign-in demo",
+        accounts=[],
+        icon_url="",
+    )
+    assert c.post("/api/apps/" + key + "/test-token").status_code == 404
+    assert c.get("/api/me").json()["apps"] == []
+    state.db.web_devices.update_one({}, {"$set": {"members." + str(other): 888}})
+    assert c.get(path).json()["accounts"] == [{"id": str(other), "nickname": "other"}]
+
+
+def test_hardware_qr_binds_account_and_scan(portal, monkeypatch):
+    c, state, me, _ = portal
+    token = "B" * 43
+    state.db.auth_qr.insert_one(
+        dict(
+            scan=digest(token), state="pending", expires_at=now() + timedelta(minutes=1)
+        )
+    )
+    calls = []
+
+    def call(state, path, **params):
+        calls.append((path, params))
+        if path.endswith("/options"):
+            return dict(ceremony="C" * 43, publicKey={})
+        if path.endswith("/verify"):
+            assert params["subject"] == str(me)
+            if params["binding"] != calls[0][1]["binding"]:
+                from fastapi import HTTPException
+
+                raise HTTPException(403)
+            return dict(subject=str(me), proof="private")
+        assert (
+            path == "qr/approve"
+            and params["scan"] == token
+            and params["proof"] == "private"
+        )
+        return {"ok": True}
+
+    monkeypatch.setattr("web21.hardware.call", call)
+    base = "/api/hardware/approve-qr/"
+    assert c.post(base + "begin", json={"scan": token}).is_success
+    data = dict(scan="A" * 43, credential={}, ceremony="C" * 43)
+    assert c.post(base + "finish", json=data).status_code == 403
+    assert c.post(base + "finish", json={**data, "scan": token}).json() == {"ok": True}
+    assert c.post(base + "finish", json={**data, "scan": token}).status_code == 410
+
+
+def test_legacy_physical_numbers_are_backfilled_without_changing_snapshot(portal):
+    from web21.cards import indexes
+    from web21.physical import backfill_document
+
+    _, state, me, _ = portal
+    db = state.db
+    indexes(db)
+    details = {"campus": "TAS", "document": "STAS000042"}
+    first = db.physical_cards.insert_one(
+        {"subject": me, "details": details}
+    ).inserted_id
+    second = db.physical_cards.insert_one(
+        {"subject": me, "details": details}
+    ).inserted_id
+    row = db.physical_cards.find_one({"_id": first})
+    assert backfill_document(db, row) == "CTAS 000042"
+    assert backfill_document(db, row) == "CTAS 000042"
+    assert (
+        backfill_document(db, db.physical_cards.find_one({"_id": second}))
+        == "CTAS 000043"
+    )
+    assert db.physical_cards.find_one({"_id": first})["details"] == details

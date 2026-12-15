@@ -28,7 +28,11 @@ def issue(request: Request):
         {"_id": uid}, {"hash": digest(token), "expires_at": expires}, upsert=True
     )
     origin = (
-        "http://127.0.0.1:8765"
+        (
+            "http://localhost:8765"
+            if request.url.hostname == "localhost"
+            else "http://127.0.0.1:8765"
+        )
         if getattr(state, "synthetic_demo", False)
         else "https://app.21id.uz"
     )

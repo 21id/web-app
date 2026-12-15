@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AppWindow, Check, CircleCheck, ImagePlus, ScanLine, ShieldAlert, X } from 'lucide-react'
+import { authorize } from './hardware'
+import { Fingerprint, AppWindow, Check, CircleCheck, ImagePlus, ScanLine, ShieldAlert, X } from 'lucide-react'
 import { api } from '../api'
 import type { QrPreview } from '../api'
 import { scopes } from '../applications'
@@ -13,7 +14,7 @@ function message(error: unknown) {
   return error instanceof Error ? error.message : 'Unable to check this sign-in request.'
 }
 
-function Review({ token, account, reset }: { token: string; account: string; reset: () => void }) {
+function Review({ token, account, reset, hardware }: { hardware?:boolean; token: string; account: string; reset: () => void }) {
   const [preview, setPreview] = useState<QrPreview>()
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
@@ -36,13 +37,14 @@ function Review({ token, account, reset }: { token: string; account: string; res
     }
   }, [token, account])
 
-  async function decide(approve: boolean) {
+  async function decide(approve: boolean, biometric=false) {
     if (!preview || expired || submitting.current) return
     submitting.current = true
     setPending(true)
     setError('')
     try {
-      await api('/qr/decision', 'POST', { token, approve }, account)
+      if (biometric) await authorize('login', account, undefined, token)
+      else await api('/qr/decision', 'POST', { token, approve }, account)
       setDecision(approve)
     } catch (error) {
       setError(message(error))
@@ -74,13 +76,14 @@ function Review({ token, account, reset }: { token: string; account: string; res
     <div className="scan-actions">
       {expired ? <Button disabled={pending} onClick={reset}>Scan another code</Button> : <>
         <Button icon={X} disabled={pending} onClick={() => { void decide(false) }}>Deny</Button>
+        {hardware&&<Button icon={Fingerprint} disabled={pending} onClick={()=>void decide(true,true)}>Approve with a passkey</Button>}
         <Button icon={Check} variant="primary" disabled={pending} onClick={() => { void decide(true) }}>Approve sign-in</Button>
       </>}
     </div>
   </Panel>
 }
 
-export function ScanPage({ account }: { account: string }) {
+export function ScanPage({ account, hardware }: {hardware?:boolean; account: string }) {
   const [token, setToken] = useState(() => qrToken(location.hash))
   const [camera, setCamera] = useState(false)
   const [reading, setReading] = useState(false)
@@ -122,7 +125,7 @@ export function ScanPage({ account }: { account: string }) {
 
   return <>
     <Heading title="Scan sign-in QR" subtitle="Use the QR code shown on the device you want to sign in to." />
-    {token ? <Review key={token} token={token} account={account} reset={() => {
+    {token ? <Review hardware={hardware} key={token} token={token} account={account} reset={() => {
       if (location.hash) history.replaceState(history.state, '', `${location.pathname}${location.search}`)
       setToken('')
     }} /> : <Panel className="scan-panel">

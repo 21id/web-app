@@ -24,7 +24,7 @@ python -m web21.manage approve REQUEST_UUID
 python -m web21.manage reject REQUEST_UUID
 ```
 
-The first wave creates an immutable campus number (01–99). Each campus has unique three-letter and wave codes. Use adm before issuance for administrative staff. A transaction allocates the next wave serial (001–999) and campus document serial (000001–999999), and generates a random five-digit SPIC once. An existing card is returned unchanged. SPIC is not an authentication factor. ISIC and real names are student-provided. QR pages show only nickname and campus while verified.
+The first wave creates an immutable campus number (01–99). Each campus has unique three-letter and wave codes. A transaction allocates the next wave serial (001–999) and digital document serial (000001–999999), and generates a random five-digit SPIC once. Digital numbers use D, the immutable three-letter campus code, a space and six digits (for example DTAS 000001). Legacy S and A numbers retain their campus and serial and are displayed in the digital format. Classic physical card applications receive a separate C-prefixed campus serial; replacements receive a new number. SPIC is not an authentication factor. ISIC and real names are student-provided. QR pages show only nickname and campus while verified.
 
 Review requests for ownership of the exact HTTPS domain, a safe callback and minimal scopes. Approval registers a public authorization-code client in Hydra. Enable PKCE enforcement in Hydra. Re-run approval after an interrupted registration. Students can edit requests until review starts. To change an approved domain, submit a replacement request and retire the old client in Hydra. Hosting and subdomain preferences are requests for manual fulfillment. No DNS records or hosting resources are provisioned automatically.
 
@@ -81,3 +81,9 @@ A card holder can activate a 60-second proof. A scanner should validate the exac
 New student applications receive a separate sandbox client immediately. Production still requires review. Use POST /api/apps/{id}/test-token as the owner to mint or replace a one-hour token. A server can send it as a Bearer credential to POST /api/test/userinfo to receive scoped synthetic data. Real sandbox sign-ins are limited to the owner and students who accept a bot invitation within seven days. App icons are re-encoded and publicly readable. The secure badge requires independent operator review.
 
 Signed-in history comes from consent grants in audit. Disconnect revokes the Hydra consent and records a timestamp so historical approvals disappear from the list. A later sign-in appears again. Previously shared information cannot be recalled.
+
+### Public student profiles
+
+Students manage their page from Public profile. A nickname-only page is available by default. Students can publish their name, photo, and ordered profile modules. The portal serves `/@nickname` and keeps older `/p/<card-id>` links working. Both use the same publication settings.
+
+Include [nginx.public-profiles.conf](nginx.public-profiles.conf) in the existing HTTPS server block for `21id.uz`. Use `@student_profile` as the fallback after existing site routes and static files, for example `try_files $uri $uri/ @student_profile;` on a static site. The fallback forwards short links such as `https://21id.uz/alex` to their public page on the portal.

@@ -4,6 +4,7 @@ import {
   api, nicknamePattern, waitForSignIn,
 } from './api'
 import type { AuthStatus, Student } from './api'
+import { HardwareLogin } from './pages/hardware'
 import { FaceCapture, FaceIntro } from './components/face'
 import { Brand, Button, ErrorMessage } from './components/ui'
 
@@ -132,9 +133,9 @@ function EmailSignIn({ nickname, complete }: { nickname: string; complete: () =>
   </form>
 }
 
-export function SignIn({ signIn, complete, error, waiting, retry, scan = false, initialMethod, faceAvailable, appName }: {
+export function SignIn({ signIn, complete, error, waiting, retry, scan = false, initialMethod, hardware, faceAvailable, appName }: {
   signIn: (user: TelegramUser) => Promise<void>; complete: () => Promise<void>; error: string; waiting: boolean;
-  retry: () => void; scan?: boolean; initialMethod?: SignInMethod; faceAvailable?: boolean; appName?: string
+  retry: () => void; scan?: boolean; initialMethod?: SignInMethod; hardware?: boolean; faceAvailable?: boolean; appName?: string
 }) {
   const [method, setMethod] = useState<SignInMethod | undefined>(initialMethod)
   const [nickname, setNickname] = useState('')
@@ -164,7 +165,8 @@ export function SignIn({ signIn, complete, error, waiting, retry, scan = false, 
         <Button type="submit" variant="primary" icon={ArrowRight}>Continue</Button>
       </form> : <div className="signin-methods">
         <Button icon={Mail} onClick={() => select('email')}>Continue with school email</Button>
-        <Button icon={ScanFace} onClick={() => select('face')}>Continue with Face ID</Button>
+        {hardware && <HardwareLogin complete={complete}/>}
+        {faceAvailable && <Button icon={ScanFace} onClick={() => select('face')}>Continue with Face ID</Button>}
         <Button icon={Send} onClick={() => select('telegram')}>Continue with Telegram</Button>
       </div>}
     {method === 'face' && identified && !faceConsent && <FaceIntro available={faceAvailable} start={() => setFaceConsent(true)} close={() => select()} />}
