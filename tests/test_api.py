@@ -552,3 +552,19 @@ def test_email_only_student_issues_card(demo, monkeypatch):
     me = demo.get("/api/me").json()
     assert not me["telegram_linked"]
     assert me["card"]["document"] == "DTAS 000001"
+
+
+def test_face_oauth_handoff_pins_enrollment_generation(client, monkeypatch):
+    db = app.state.db
+    subject = db.user.find_one()["_id"]
+    assert client.post("/api/login", json=signed()).is_success
+    db.web_profiles.insert_one(
+        {"_id": subject, "face_reference": "encrypted", "face_generation": 2}
+    )
+    db.web_devices.update_one({}, {"$set": {f"members.{subject}": "face:2"}})
+    monkeypatch.setattr("web21.onboarding.login_info", lambda *args: None)
+    response = client.post("/api/handoff", json={"challenge": "login-challenge"})
+    assert response.is_success
+    handoff = db.web_handoffs.find_one()
+    assert handoff["method"] == "face"
+    assert handoff["credential_id"] == "2"

@@ -1,17 +1,11 @@
 from unittest.mock import Mock
 
 import httpx
-import pytest
 
 from web21.main import app
 
-from .test_api import client as api_client
+from .test_api import client as client
 from .test_login import signed
-
-
-@pytest.fixture
-def client():
-    return api_client.__wrapped__()
 
 
 def test_school_gateway_auth_and_allowlist(client, monkeypatch):

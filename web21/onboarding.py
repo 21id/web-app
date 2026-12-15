@@ -266,29 +266,28 @@ def handoff(payload: Challenge, request: Request):
     device, _, user = current(request)
     login_info(payload.challenge, request)
     token = secrets.token_urlsafe(32)
-    method = device["members"][str(user["_id"])]
+    member = device["members"][str(user["_id"])]
+    method, _, credential_id = (
+        member.partition(":") if isinstance(member, str) else ("telegram", "", "")
+    )
     browser = request.cookies.get("__Host-21id_portal") or request.cookies.get(
         "21id_portal"
     )
-    if (
-        isinstance(method, str)
-        and method.startswith(("passkey:", "id_card:"))
-        and not browser
-    ):
+    hardware = method in {"passkey", "id_card"}
+    if hardware and not browser:
         raise HTTPException(403, "Start sign-in again from your application")
     request.app.state.db.web_handoffs.insert_one(
         {
             "_id": digest(token),
             "subject": user["_id"],
             "challenge": payload.challenge,
-            "method": method.split(":")[0] if isinstance(method, str) else "telegram",
+            "method": method,
             **(
-                {
-                    "credential_id": method.partition(":")[2],
-                    "browser": digest((browser or "") + payload.challenge),
-                }
-                if isinstance(method, str)
-                and method.startswith(("passkey:", "id_card:"))
+                {"credential_id": credential_id} if hardware or method == "face" else {}
+            ),
+            **(
+                {"browser": digest((browser or "") + payload.challenge)}
+                if hardware
                 else {}
             ),
             "expires_at": now() + timedelta(seconds=45),
