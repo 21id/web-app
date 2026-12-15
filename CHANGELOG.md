@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Add school email access, optional Telegram linking, consent-based face provider integration and one-use card proofs.
+- Add immediate sandbox registration, scoped test tokens, tester invitations, icons, permission discovery and disconnectable sign-in history.
+- Add photo cropping, mobile navigation refinements and interactive digital cards.
+
 - Restored the front and back SVG artwork with dynamic student fields, portraits, barcode and QR.
 - Added mobile glass navigation, custom controls and reduced-motion support.
 - Added timed sign-in scanning, image upload and manual link review. Students approve or deny each sign-in.

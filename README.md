@@ -28,7 +28,7 @@ The first wave creates an immutable campus number (01–99). Each campus has uni
 
 Review requests for ownership of the exact HTTPS domain, a safe callback and minimal scopes. Approval registers a public authorization-code client in Hydra. Enable PKCE enforcement in Hydra. Re-run approval after an interrupted registration. Students can edit requests until review starts. To change an approved domain, submit a replacement request and retire the old client in Hydra. Hosting and subdomain preferences are requests for manual fulfillment. No DNS records or hosting resources are provisioned automatically.
 
-Device sessions last 30 days. Adding an account requires separate Telegram proof. The selected main account is per device. Revoking a device removes that student's access only. Connected apps lists remembered and offline OAuth grants grouped by client, with recent browser and operating system labels from consent approvals. These labels describe where access was granted and cannot identify hardware or prove a client is online. Revoking consent does not erase data already held by a client.
+Device sessions last 30 days. Adding an account requires independent verification through Telegram, school email or an enabled face provider. The selected main account is per device. Revoking a device removes that student's access only. Connected apps lists remembered and offline OAuth grants grouped by client, with recent browser and operating system labels from consent approvals. These labels describe where access was granted and cannot identify hardware or prove a client is online. Revoking consent does not erase data already held by a client.
 
 ## Checks
 
@@ -44,7 +44,7 @@ Set TEST_MONGO_URI to a disposable replica set to run the concurrency test. It c
 
 ## OAuth sign-in codes and application review
 
-Give the portal read and update permission on auth_qr in the same database as auth-api. Use the scanner in the top bar or Devices to open a code issued by the hosted sign-in page. The scanner accepts a camera frame, uploaded QR image or the complete sign-in link. A 120-second code authorizes login on the originating device only. Review requested permissions there. The QR on a student card is a public verification link and cannot approve login.
+Give the portal read and update permission on auth_qr in the same database as auth-api. Use the mobile scanner to open a code issued by the hosted sign-in page. The scanner accepts a camera frame, uploaded QR image or the complete sign-in link. A 120-second code authorizes login on the originating device only. Review requested permissions there. The QR on a student card is a public verification link and cannot approve login.
 
 App registration and security review are separate operator decisions. After reviewing the application code, use the management command with the Hydra client UUID. The green badge requires the boolean metadata.security_reviewed value true. Removing it takes effect on newly loaded consent pages and newly issued QR codes.
 
@@ -54,3 +54,30 @@ python -m web21.manage security-review CLIENT_UUID revoke
 ```
 
 The card uses the original bilingual SVG artwork with live profile fields. Unknown dates appear as dashes. Older cards without issued_at keep their identifiers and have no inferred issue date.
+
+## Student access and deployment order
+
+1. Apply the bot migrations before taking sign-ins. The bot worker reads web_onboarding, checks the School 21 platform and resolves the verified Mongo user. Telegram remains optional. Email and face sessions bind to the Mongo identity. Telegram sessions also require a matching live Telegram link.
+2. Connect Redis, Mongo, STARTTLS SMTP and private S3 on the identity network. Set OTP_KEY to a separate high-entropy secret of at least 32 characters. Use the same key on every portal replica. Trust forwarded IPs only from the controlled proxy. Enforce request limits at the public ingress.
+3. Configure Hydra with PKCE and both public and pairwise subjects, including a stable, private pairwise salt. Deploy auth-api with access to the shared portal collections for handoffs, profile photo tickets, sandbox authorization and consent. Point AUTH_INTERNAL to its private base URL. The portal validates requested permissions against GET /auth/scopes.
+4. Deploy the portal API, then its static frontend. The profile page contains the photo editor, identity settings and optional Telegram linking. The card page keeps public profile links and one-use verification separate. More groups devices, accounts, connected apps and developer tools.
+
+### Email and Telegram
+
+The portal sends a six-digit code only to the nickname's school mailbox. Redis limits delivery, and the challenge permits five attempts over five minutes in its original browser. A first-time student waits for the bot worker before receiving access. A single-use three-minute link can attach an existing Telegram identity via @id_21bot. It does not create a Telegram account. Students can skip linking and continue to the requesting app using a browser-bound 45-second handoff.
+
+### Face provider contract
+
+21ID Face ID is an optional camera-based verification service independent of Apple's device biometrics. Keep FACE_ENDPOINT, FACE_KEY and FACE_THRESHOLD unset until a trusted school reference service and presentation attack detection are available. Validate the threshold against representative captures, review privacy and retention controls, and keep email available.
+
+After explicit consent the server generates an ordered 90-second challenge. It sends a multipart HTTPS POST with Bearer authentication, fields challenge, nickname, directions (comma-separated) and video (WebM or MP4, maximum 12 MiB). The provider must obtain the matching school reference independently, infer observed poses from the video, and reject replay, presentation attacks and multiple people. Never use a student-uploaded avatar for comparison.
+
+Return JSON containing challenge and nickname strings, live and single_face booleans, directions as an ordered array of observed poses, and reference and capture arrays of 128–1024 finite numbers from the same embedding model. The server checks binding, order, liveness and cosine similarity. It stores enrollment consent time, with no video or embeddings in Mongo. Disabling enrollment removes face-authenticated device memberships and pending face handoffs. Use encrypted temporary storage for multipart buffering and disable body logging at every hop.
+
+### Verification and development
+
+A card holder can activate a 60-second proof. A scanner should validate the exact https://app.21id.uz/verify origin and path, then send the fragment as the token field in a JSON POST to /api/verify. Redemption is atomic. A newer code invalidates the previous one. Success returns nickname, campus, student_id, name and surname. Names are editable. An expired or consumed proof returns 410. Never use this proof as an OAuth token.
+
+New student applications receive a separate sandbox client immediately. Production still requires review. Use POST /api/apps/{id}/test-token as the owner to mint or replace a one-hour token. A server can send it as a Bearer credential to POST /api/test/userinfo to receive scoped synthetic data. Real sandbox sign-ins are limited to the owner and students who accept a bot invitation within seven days. App icons are re-encoded and publicly readable. The secure badge requires independent operator review.
+
+Signed-in history comes from consent grants in audit. Disconnect revokes the Hydra consent and records a timestamp so historical approvals disappear from the list. A later sign-in appears again. Previously shared information cannot be recalled.
