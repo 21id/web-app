@@ -3,7 +3,6 @@
 import re
 from datetime import date
 from typing import Annotated, Literal
-from urllib.parse import quote
 from uuid import UUID
 
 import httpx
@@ -43,7 +42,8 @@ def call(request, path, params=None, *, actor=None):
         re.fullmatch(r"[A-Za-z0-9-]{1,64}", s) for s in segments
     ):
         raise HTTPException(400, "Invalid School 21 path")
-    url = BASE + "".join("/" + quote(s, safe="") for s in segments)
+    base = httpx.URL(BASE)
+    url = base.copy_with(path=base.path + "/" + "/".join(segments))
     limited(state, "school:" + str(actor), 1)
     try:
         with httpx.stream(

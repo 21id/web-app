@@ -27,6 +27,7 @@ ROUTES = {
     "card/options": "/auth/hardware/card/options",
     "card/poll": "/auth/hardware/card/poll",
     "card/cancel": "/auth/hardware/card/cancel",
+    "card/issue": "/auth/hardware/card/issue",
     "proof/consume": "/auth/hardware/proof/consume",
     "qr/approve": "/auth/hardware/qr/approve",
 }

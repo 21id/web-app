@@ -68,11 +68,11 @@ jobs:
                 (.locations[0].physicalLocation.region.startLine == 11 or
                  .locations[0].physicalLocation.region.startLine == 12)) or
                 (.ruleId == "py/clear-text-storage-sensitive-data" and
-                $hardware == "1914e34d197d508949b837df67baa3b3140277494a4bec8e3af4768655b06c97" and
+                $hardware == "d8acfcb56a08a2d1e959a819f378c43b217d5e672cc8438088334157124cb130" and
                 .locations[0].physicalLocation.artifactLocation.uri == "web21/hardware.py" and
-                (.locations[0].physicalLocation.region.startLine == 115 or
-                 .locations[0].physicalLocation.region.startLine == 211 or
-                 .locations[0].physicalLocation.region.startLine == 267)) or
+                (.locations[0].physicalLocation.region.startLine == 116 or
+                 .locations[0].physicalLocation.region.startLine == 212 or
+                 .locations[0].physicalLocation.region.startLine == 268)) or
                 (.ruleId == "py/clear-text-storage-sensitive-data" and
                 $sessions == "a37325d3e67a2fb06cb9d54c6edd25475a6b0db9a4a12bf9c67ddb37130ba202" and
                 .locations[0].physicalLocation.artifactLocation.uri == "web21/sessions.py" and
