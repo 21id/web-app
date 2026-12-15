@@ -1,5 +1,5 @@
 import re
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 import httpx
 from fastapi import HTTPException
@@ -82,6 +82,14 @@ def client_definition(app, app_id):
     }
 
 
+def client_path(client_id: str) -> str:
+    if not isinstance(client_id, str) or not re.fullmatch(
+        r"[A-Za-z0-9_-]{1,128}", client_id
+    ):
+        raise ValueError("Invalid client id")
+    return "/admin/clients/" + quote(client_id, safe="")
+
+
 def approve(db, hydra, app_id):
     app = db.web_apps.find_one_and_update(
         {"_id": app_id, "status": {"$in": ["pending", "approving"]}},
@@ -92,7 +100,7 @@ def approve(db, hydra, app_id):
     client = client_definition(app, app_id)
     response = hydra.post("/admin/clients", json=client)
     if response.status_code == 409:
-        stored = hydra.get("/admin/clients/" + app_id).raise_for_status().json()
+        stored = hydra.get(client_path(app_id)).raise_for_status().json()
         if any(stored.get(k) != v for k, v in client.items()):
             raise ValueError("Existing client differs")
     else:
@@ -144,7 +152,7 @@ def grants(hydra: httpx.Client, subject: str):
 
 def set_security_review(hydra: httpx.Client, client_id: str, reviewed: bool):
     """Only operators can mark a specific registered client as code-reviewed."""
-    path = "/admin/clients/" + client_id
+    path = client_path(client_id)
     current = hydra.get(path).raise_for_status().json()
     metadata = current.get("metadata") or {}
     hydra.patch(

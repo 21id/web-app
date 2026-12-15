@@ -3,6 +3,7 @@
 import re
 from datetime import date
 from typing import Annotated, Literal
+from urllib.parse import quote
 from uuid import UUID
 
 import httpx
@@ -37,11 +38,17 @@ def call(request, path, params=None, *, actor=None):
     token = getattr(state.settings, "school_api_token", "")
     if not token:
         raise HTTPException(503, "School 21 API is not configured")
+    segments = path.split("/")[1:]
+    if not segments or not all(
+        re.fullmatch(r"[A-Za-z0-9-]{1,64}", s) for s in segments
+    ):
+        raise HTTPException(400, "Invalid School 21 path")
+    url = BASE + "".join("/" + quote(s, safe="") for s in segments)
     limited(state, "school:" + str(actor), 1)
     try:
         with httpx.stream(
             "GET",
-            BASE + path,
+            url,
             params=params,
             headers={"Authorization": "Bearer " + token},
             timeout=10,

@@ -72,6 +72,11 @@ function AccountApp() {
     if (challenge) void api<{ name: string }>(`/login-info?challenge=${encodeURIComponent(challenge)}`).then(result => setAppName(result.name)).catch(error => setLoginInfoError(errorMessage(error)))
   }, [])
 
+  // Mini App sign-in is only offered automatically outside the app sign-in handoff page; the server verifies initData either way.
+  const resumeMiniApp = useCallback(async () => {
+    if (route !== '/signin' || !params.get('challenge')) await miniAppLogin()
+  }, [miniAppLogin])
+
   useEffect(() => {
     const telegram = window.Telegram?.WebApp
     if (telegram?.initData) {
@@ -81,12 +86,10 @@ function AccountApp() {
       telegram.setBackgroundColor?.('#161616')
     }
     void reload().catch(async (error: unknown) => {
-      if (error instanceof RequestError && error.status === 401) {
-        if (!challenge) await miniAppLogin()
-      }
+      if (error instanceof RequestError && error.status === 401) await resumeMiniApp()
       else setError(errorMessage(error))
     }).finally(() => setStarting(false))
-  }, [miniAppLogin, reload])
+  }, [resumeMiniApp, reload])
 
   const save: Save = async (path, method, body) => {
     if (operation.current) return false

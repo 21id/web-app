@@ -17,14 +17,32 @@ router = APIRouter(prefix="/api/hardware")
 COOKIE = "__Host-21hardware"
 
 
+ROUTES = {
+    "passkey/list": "/auth/hardware/passkey/list",
+    "passkey/revoke": "/auth/hardware/passkey/revoke",
+    "passkey/register/options": "/auth/hardware/passkey/register/options",
+    "passkey/login/options": "/auth/hardware/passkey/login/options",
+    "passkey/register/verify": "/auth/hardware/passkey/register/verify",
+    "passkey/login/verify": "/auth/hardware/passkey/login/verify",
+    "card/options": "/auth/hardware/card/options",
+    "card/poll": "/auth/hardware/card/poll",
+    "card/cancel": "/auth/hardware/card/cancel",
+    "proof/consume": "/auth/hardware/proof/consume",
+    "qr/approve": "/auth/hardware/qr/approve",
+}
+
+
 def call(state, path, **payload):
     cfg = state.settings
+    route = ROUTES.get(path)
+    if route is None:
+        raise HTTPException(404, "Unknown device authentication operation")
     token = getattr(cfg, "hardware_portal_token", "")
     if len(token) < 32:
         raise HTTPException(503, "Device authentication is not configured")
     try:
         result = httpx.post(
-            cfg.auth_internal + "/auth/hardware/" + path,
+            cfg.auth_internal + route,
             json=payload,
             headers={"Authorization": "Bearer " + token},
             timeout=12,

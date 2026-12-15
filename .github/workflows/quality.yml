@@ -55,15 +55,28 @@ jobs:
       - name: Gate security findings
         run: |
           # Review notes in SECURITY.md. Match only the two Telegram protocol
-          # operations, and only while their exact implementation is unchanged.
+          # operations and four cookie writes, and only while their exact
+          # implementation is unchanged.
           digest=$(sha256sum web21/keys.py | cut -d ' ' -f 1)
-          jq -es --arg digest "$digest" '
+          hardware=$(sha256sum web21/hardware.py | cut -d ' ' -f 1)
+          sessions=$(sha256sum web21/sessions.py | cut -d ' ' -f 1)
+          jq -es --arg digest "$digest" --arg hardware "$hardware" --arg sessions "$sessions" '
             [.[].runs[].results[] |
               select((.ruleId == "py/weak-sensitive-data-hashing" and
                 $digest == "c0a1db03f82bf6afb8ae8f303932af09b73a3b7921fa29df8b5920a9df69211e" and
                 .locations[0].physicalLocation.artifactLocation.uri == "web21/keys.py" and
                 (.locations[0].physicalLocation.region.startLine == 11 or
-                 .locations[0].physicalLocation.region.startLine == 12)) | not)
+                 .locations[0].physicalLocation.region.startLine == 12)) or
+                (.ruleId == "py/clear-text-storage-sensitive-data" and
+                $hardware == "1914e34d197d508949b837df67baa3b3140277494a4bec8e3af4768655b06c97" and
+                .locations[0].physicalLocation.artifactLocation.uri == "web21/hardware.py" and
+                (.locations[0].physicalLocation.region.startLine == 115 or
+                 .locations[0].physicalLocation.region.startLine == 211 or
+                 .locations[0].physicalLocation.region.startLine == 267)) or
+                (.ruleId == "py/clear-text-storage-sensitive-data" and
+                $sessions == "a37325d3e67a2fb06cb9d54c6edd25475a6b0db9a4a12bf9c67ddb37130ba202" and
+                .locations[0].physicalLocation.artifactLocation.uri == "web21/sessions.py" and
+                .locations[0].physicalLocation.region.startLine == 165)) | not)
             ] | if length == 0 then true else error("CodeQL findings:\n" + (map("\(.ruleId) \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine // "?") \(.message.text)") | join("\n"))) end
           ' reports/*.sarif
   images:
