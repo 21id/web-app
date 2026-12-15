@@ -7,9 +7,26 @@ React + TypeScript on mobile and desktop, backed by FastAPI and the bot's MongoD
 1. Install Python 3.14, uv and Node 24. Run `uv sync --locked`, then `cd frontend && npm ci`.
 2. From the repository root, copy .env.example to .env and configure Mongo, Hydra's **private** admin address and the private Cloupard S3 bucket. Supply AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY in the process environment (Compose reads .env). Grant only GetObject, PutObject and DeleteObject under profiles/. Disable public bucket access.
 3. On a trusted operator machine, run `uv run python -m web21.keys` and enter the bot token interactively. Deploy the resulting .telegram.env through the secret manager. The web API never needs permission to send Telegram messages. Rotate both keys whenever the bot token changes.
-4. Use the same Mongo database as the bot. Grant read access to user, chat and auth-api's audit, read/write and createIndex only to web_* collections. Use a replica set or sharded cluster for transactions. Index initialization is idempotent at startup. The bot owns user and chat migrations.
+4. Use the same Mongo database as the bot and grant the portal the collection permissions below. Use a replica set or sharded cluster for transactions. Index initialization is idempotent at startup. Apply the bot migrations before starting the portal.
 5. Run `uv run uvicorn web21.main:app --no-access-log` and `cd frontend && npm run dev`. Use HTTPS and a registered test domain for real Telegram sessions. Set the bot's login domain in BotFather, configure the Mini App and the bot menu for app.21id.uz.
 6. For deployment attach hydra and auth-api (port 8000) to the external Docker network 21id. Provide access to Mongo on that network. Run `docker compose up -d --build`. Terminate TLS on the host in front of 127.0.0.1:8080, forward the original path and rate-limit by actual client IP there. Never publish Hydra's admin port. Follow auth-api's issuer, PKCE and CORS instructions.
+
+### Mongo permissions
+
+Grant the portal collection-scoped privileges in the shared database. The bot and auth service use their own Mongo credentials.
+
+| Actions | Collections |
+| --- | --- |
+| Read, write, and `createIndex` | Portal `web_*` collections, `physical_cards` |
+| Read, insert, and `createIndex` | `admin_audit`, `community_drafts` |
+| Read and update | `user`, `chat`, `auth_attempt`, `auth_qr`, `community_membership` |
+| Read, insert, and remove | `community_attach` |
+| Read and insert | `community_announcement`, `community_moderation`, `student_events` |
+| Update and insert | `community_id_refresh` |
+| Insert | `student_cancellations` |
+| Read | `audit`, `auth_passkeys`, `community_membership_event`, `student_pending_migrations` |
+
+Set `GLOBAL_ADMIN_IDS` to the comma-separated Mongo ObjectIds of the portal operators. Community managers can work within their assigned groups. Run the bot with migration 009 applied and grant it the corresponding Telegram group administrator permissions so it can attach groups, process moderation and announcements, and update student IDs posted in groups.
 
 ## Operations
 

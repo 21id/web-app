@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Add portal management for Telegram communities, student identities, OAuth applications, and physical card issuance, with operator audit history.
 - Display digital card numbers with D campus codes and assign separate C numbers to Classic card applications and replacements.
 
 - Add school email access, optional Telegram linking, consent-based face provider integration and one-use card proofs.
