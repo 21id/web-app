@@ -3,8 +3,10 @@ import { ErrorMessage } from './ui'
 
 function scanFrame(canvas: HTMLCanvasElement, source: CanvasImageSource, width: number, height: number) {
   const scale = Math.min(1, 1280 / Math.max(width, height))
-  canvas.width = Math.max(1, Math.round(width * scale))
-  canvas.height = Math.max(1, Math.round(height * scale))
+  const sampleWidth = Math.max(1, Math.round(width * scale))
+  const sampleHeight = Math.max(1, Math.round(height * scale))
+  if (canvas.width !== sampleWidth) canvas.width = sampleWidth
+  if (canvas.height !== sampleHeight) canvas.height = sampleHeight
   const context = canvas.getContext('2d', { willReadFrequently: true })
   if (!context) throw new Error('Canvas unavailable')
   context.drawImage(source, 0, 0, canvas.width, canvas.height)

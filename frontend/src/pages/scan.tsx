@@ -70,8 +70,9 @@ function Review({ token, account, reset }: { token: string; account: string; res
     </div>
     {preview.secure ? <p className="chip secure-review"><CircleCheck size={18} aria-hidden />Secure application</p> : <p className="scan-warning"><ShieldAlert size={20} aria-hidden />This application has not been security reviewed.</p>}
     <ErrorMessage>{error || (expired ? 'This request expired. Get a new QR code from the other device.' : '')}</ErrorMessage>
+    {pending && <p className="muted" role="status">Sending your decision…</p>}
     <div className="scan-actions">
-      {expired ? <Button onClick={reset}>Scan another code</Button> : <>
+      {expired ? <Button disabled={pending} onClick={reset}>Scan another code</Button> : <>
         <Button icon={X} disabled={pending} onClick={() => { void decide(false) }}>Deny</Button>
         <Button icon={Check} variant="primary" disabled={pending} onClick={() => { void decide(true) }}>Approve sign-in</Button>
       </>}
