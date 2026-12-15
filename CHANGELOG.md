@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Add authenticated School 21 campus and self-data gateway with a local wave catalog.
+
+- Split owner and administrator management routes and add administrator-only ID card numbering settings.
+
 - Added browser-bound portal sign-in using a passkey on a phone.
 
 - Add portal management for Telegram communities, student identities, OAuth applications, and physical card issuance, with operator audit history.
@@ -20,3 +24,5 @@
 - Added profile editing, private photo storage, campus and tribe management, digital cards and public QR pages.
 - Added student OAuth application requests, operator review and Hydra client registration.
 - Added API and frontend checks, replica-set tests and CodeQL analysis.
+
+- Add an opt-in local face recognition experiment with encrypted references and fresh independent authentication for enrollment; head motion is not certified presentation-attack detection.

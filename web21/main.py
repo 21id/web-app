@@ -19,6 +19,7 @@ from . import (
     onboarding,
     physical,
     public_profile,
+    school,
     verification,
 )
 from .apps import CONSENTS, Application, grants
@@ -62,6 +63,7 @@ for module in (
     physical,
     hardware,
     public_profile,
+    school,
 ):
     app.include_router(module.router)
 app.post("/api/login")(login)

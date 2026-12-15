@@ -23,8 +23,14 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     smtp_sender: str = ""
     otp_key: str = ""
-    face_endpoint: str = ""
-    face_key: str = ""
+    face_enabled: bool = False
+    face_detector: str = ""
+    face_detector_sha256: str = ""
+    face_recognizer: str = ""
+    face_recognizer_sha256: str = ""
+    face_encryption_key: str = ""
     face_threshold: float | None = Field(default=None, gt=0, le=1)
     global_admin_ids: str = ""
     hardware_portal_token: str = ""
+    school_api_token: str = ""
+    school_privileged_reads: bool = False
