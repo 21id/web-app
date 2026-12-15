@@ -59,6 +59,7 @@ export interface AuthStatus {
 }
 
 export interface QrPreview {
+  purpose?: string
   name: string
   domain: string
   scopes: string[]

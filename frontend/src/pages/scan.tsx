@@ -55,7 +55,7 @@ function Review({ token, account, reset, hardware }: { hardware?:boolean; token:
   }
 
   if (decision !== undefined) return <Panel className="scan-panel" title={decision ? 'Sign-in approved' : 'Sign-in denied'}>
-    <p className="muted" role="status">{decision ? 'Return to the other device to review the permissions and continue.' : 'This request can no longer be used to sign in.'}</p>
+    <p className="muted" role="status">{decision ? (preview?.purpose === 'portal_passkey' ? 'Return to the other device to continue in the portal.' : 'Return to the other device to review the permissions and continue.') : 'This request can no longer be used to sign in.'}</p>
     <Button onClick={reset}>Scan another code</Button>
   </Panel>
 
@@ -66,10 +66,10 @@ function Review({ token, account, reset, hardware }: { hardware?:boolean; token:
 
   return <Panel className="scan-panel" title="Approve sign-in?">
     <div className="scan-app"><div className="tile-icon"><AppWindow size={21} aria-hidden /></div><div><strong>{preview.name}</strong><span>{preview.domain}</span></div></div>
-    <p className="muted">Approving signs you in on the device showing the QR code. You’ll review and grant permissions on that device.</p>
-    <div className="scan-scopes"><h3>Requested permissions</h3>
+    <p className="muted">{preview.purpose === 'portal_passkey' ? 'Approving signs you in to the portal on the device showing the QR code.' : 'Approving signs you in on the device showing the QR code. You’ll review and grant permissions on that device.'}</p>
+    {preview.purpose !== 'portal_passkey' && <div className="scan-scopes"><h3>Requested permissions</h3>
       {preview.scopes.length ? <ul>{preview.scopes.map(scope => <li key={scope}>{scopes.find(([id]) => id === scope)?.[1] ?? scope}</li>)}</ul> : <p>None requested.</p>}
-    </div>
+    </div>}
     {preview.secure ? <p className="chip secure-review"><CircleCheck size={18} aria-hidden />Secure application</p> : <p className="scan-warning"><ShieldAlert size={20} aria-hidden />This application has not been security reviewed.</p>}
     <ErrorMessage>{error || (expired ? 'This request expired. Get a new QR code from the other device.' : '')}</ErrorMessage>
     {pending && <p className="muted" role="status">Sending your decision…</p>}
@@ -77,7 +77,8 @@ function Review({ token, account, reset, hardware }: { hardware?:boolean; token:
       {expired ? <Button disabled={pending} onClick={reset}>Scan another code</Button> : <>
         <Button icon={X} disabled={pending} onClick={() => { void decide(false) }}>Deny</Button>
         {hardware&&<Button icon={Fingerprint} disabled={pending} onClick={()=>void decide(true,true)}>Approve with a passkey</Button>}
-        <Button icon={Check} variant="primary" disabled={pending} onClick={() => { void decide(true) }}>Approve sign-in</Button>
+        {preview.purpose !== 'portal_passkey' && <Button icon={Check} variant="primary" disabled={pending} onClick={() => { void decide(true) }}>Approve sign-in</Button>}
+        {preview.purpose === 'portal_passkey' && !hardware && <p>Passkey sign-in is unavailable on this portal.</p>}
       </>}
     </div>
   </Panel>

@@ -316,3 +316,44 @@ def test_legacy_physical_numbers_are_backfilled_without_changing_snapshot(portal
         == "CTAS 000043"
     )
     assert db.physical_cards.find_one({"_id": first})["details"] == details
+
+
+def test_phone_passkey_qr_requires_proof_and_original_browser(portal):
+    c, state, me, _ = portal
+    started = c.post("/api/hardware/phone/start", json={})
+    assert started.status_code == 200
+    pair = started.json()
+    record = state.db.auth_qr.find_one({"scan": digest(pair["scan"])})
+    assert record["purpose"] == "portal_passkey"
+    assert (
+        c.post(
+            "/api/qr/decision", json={"token": pair["scan"], "approve": True}
+        ).status_code
+        == 403
+    )
+    assert (
+        c.post("/api/hardware/phone/poll", json={"poll": "A" * 43}).json()["status"]
+        == "expired"
+    )
+    state.db.auth_passkeys.insert_one(
+        {"_id": "phone-key", "subject": str(me), "revoked_at": None}
+    )
+    state.db.auth_qr.update_one(
+        {"_id": record["_id"]},
+        {
+            "$set": {
+                "state": "approved",
+                "subject": str(me),
+                "method": "passkey",
+                "credential_id": "phone-key",
+            }
+        },
+    )
+    assert (
+        c.post("/api/hardware/phone/poll", json={"poll": pair["poll"]}).json()["status"]
+        == "approved"
+    )
+    assert (
+        c.post("/api/hardware/phone/poll", json={"poll": pair["poll"]}).json()["status"]
+        == "expired"
+    )

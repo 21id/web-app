@@ -63,6 +63,8 @@ Set TEST_MONGO_URI to a disposable replica set to run the concurrency test. It c
 
 Give the portal read and update permission on auth_qr in the same database as auth-api. Use the mobile scanner to open a code issued by the hosted sign-in page. The scanner accepts a camera frame, uploaded QR image or the complete sign-in link. A 120-second code authorizes login on the originating device only. Review requested permissions there. The QR on a student card is a public verification link and cannot approve login.
 
+Portal sign-in also offers **Use a passkey on your phone**. Scan the two-minute code with a phone signed into the portal, review the request, and approve with a passkey registered on that phone. The originating browser alone can complete the request. Both devices must reach the same HTTPS portal origin; `localhost` on a phone refers to the phone itself. Native browser passkey sign-in may also offer cross-device authentication when the browser and platform support it.
+
 App registration and security review are separate operator decisions. After reviewing the application code, use the management command with the Hydra client UUID. The green badge requires the boolean metadata.security_reviewed value true. Removing it takes effect on newly loaded consent pages and newly issued QR codes.
 
 ```sh

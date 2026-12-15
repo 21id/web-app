@@ -1,6 +1,7 @@
 """Server-only bridge to the authentication service."""
 
 import secrets
+from datetime import timedelta
 from typing import Literal
 
 import httpx
@@ -10,7 +11,7 @@ from pydantic import Field
 
 from .administration import Input
 from .onboarding import digest, limited
-from .sessions import attach, current, now, session
+from .sessions import active_member, attach, current, now, session
 
 router = APIRouter(prefix="/api/hardware")
 COOKIE = "__Host-21hardware"
@@ -218,3 +219,71 @@ def sign_qr(payload: SignScan, request: Request, response: Response):
     )
     response.delete_cookie(COOKIE, secure=True, httponly=True)
     return {"ok": True}
+
+
+@router.post("/phone/start")
+def phone_start(request: Request, response: Response):
+    state = request.app.state
+    limited(
+        state,
+        "hardware:phone:" + digest(request.client.host if request.client else ""),
+        2,
+    )
+    scan = secrets.token_urlsafe(32)
+    poll = secrets.token_urlsafe(32)
+    secret = secrets.token_urlsafe(32)
+    state.db.auth_qr.insert_one(
+        {
+            "scan": digest(scan),
+            "browser": digest(secret + poll),
+            "purpose": "portal_passkey",
+            "state": "pending",
+            "expires_at": now() + timedelta(seconds=120),
+            "name": "21ID student portal",
+            "domain": request.url.hostname or "",
+            "scopes": [],
+            "secure": True,
+        }
+    )
+    response.set_cookie(
+        COOKIE, secret, max_age=120, secure=True, httponly=True, samesite="strict"
+    )
+    return {"scan": scan, "poll": poll}
+
+
+class PhonePoll(Input):
+    poll: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+
+
+@router.post("/phone/poll")
+def phone_poll(payload: PhonePoll, request: Request, response: Response):
+    secret = request.cookies.get(COOKIE, "")
+    query = {
+        "browser": digest(secret + payload.poll),
+        "purpose": "portal_passkey",
+        "expires_at": {"$gt": now()},
+    }
+    db = request.app.state.db
+    record = db.auth_qr.find_one_and_delete(
+        {**query, "state": {"$in": ["approved", "denied"]}}
+    )
+    if not record:
+        return {
+            "status": "pending" if secret and db.auth_qr.find_one(query) else "expired"
+        }
+    if record["state"] == "denied":
+        return {"status": "denied"}
+    subject = record.get("subject", "")
+    if not ObjectId.is_valid(subject):
+        raise HTTPException(403, "Student unavailable")
+    user = db.user.find_one({"_id": ObjectId(subject), "is_verified": True})
+    credential = "passkey:" + record.get("credential_id", "")
+    if (
+        not user
+        or record.get("method") != "passkey"
+        or not active_member(db, user, credential)
+    ):
+        raise HTTPException(403, "Student unavailable")
+    response.delete_cookie(COOKIE, secure=True, httponly=True)
+    attach(request, response, user, credential, session(request))
+    return {"status": "approved"}

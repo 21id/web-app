@@ -46,6 +46,7 @@ export function HardwareLogin({ complete }: { complete: () => Promise<void> }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [code, setCode] = useState('')
+  const [phone, setPhone] = useState<{ scan: string; poll: string }>()
   useEffect(() => {
     if (!code) return
     const controller = new AbortController()
@@ -68,6 +69,29 @@ export function HardwareLogin({ complete }: { complete: () => Promise<void> }) {
     })
     return () => controller.abort()
   }, [code, complete])
+  useEffect(() => {
+    if (!phone) return
+    let active = true
+    async function pollPhone() {
+      while (active) {
+        await new Promise((resolve) => setTimeout(resolve, 1800))
+        if (!active) return
+        const result = await api<{ status: string }>('/hardware/phone/poll', 'POST', { poll: phone!.poll })
+        if (!active) return
+        if (result.status === 'approved') { await complete(); return }
+        if (result.status !== 'pending') throw new Error('Phone sign-in expired or was denied.')
+      }
+    }
+    void pollPhone().catch((e) => { if (active) { setError(e.message); setPhone(undefined) } })
+    return () => { active = false }
+  }, [phone, complete])
+  async function startPhone() {
+    setError('')
+    setBusy(true)
+    try { setPhone(await api<{ scan: string; poll: string }>('/hardware/phone/start', 'POST', {})) }
+    catch (e) { setError((e as Error).message) }
+    finally { setBusy(false) }
+  }
   async function start(card: boolean) {
     setError('')
     setBusy(true)
@@ -88,10 +112,17 @@ export function HardwareLogin({ complete }: { complete: () => Promise<void> }) {
       <Button icon={Fingerprint} disabled={busy} onClick={() => void start(false)}>
         Use a passkey
       </Button>
+      <Button icon={Fingerprint} disabled={busy} onClick={() => void startPhone()}>
+        Use a passkey on your phone
+      </Button>
       <Button icon={Nfc} disabled={busy} onClick={() => void start(true)}>
         Use an NFC reader
       </Button>
       <ErrorMessage>{error}</ErrorMessage>
+      {phone && <Dialog title="Use your phone passkey" close={() => setPhone(undefined)}>
+        <p>Scan with your phone, sign in to the portal there, and approve with your passkey. Only approve a request you started.</p>
+        <QRCodeSVG size={220} marginSize={4} value={`${location.origin}/scan#${phone.scan}`} />
+      </Dialog>}
       {code && (
         <Dialog
           title="Use an authorized reader"

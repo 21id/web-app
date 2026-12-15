@@ -30,7 +30,15 @@ def preview(payload: Scan, request: Request):
     current(request)
     info = request.app.state.db.auth_qr.find_one(
         payload.pending(),
-        {"_id": 0, "name": 1, "domain": 1, "scopes": 1, "secure": 1, "expires_at": 1},
+        {
+            "_id": 0,
+            "name": 1,
+            "domain": 1,
+            "scopes": 1,
+            "secure": 1,
+            "expires_at": 1,
+            "purpose": 1,
+        },
     )
     if not info:
         raise HTTPException(410, "This sign-in code has expired or was already used.")
@@ -41,6 +49,10 @@ def preview(payload: Scan, request: Request):
 def decide(payload: Decision, request: Request):
     device, _, user = current(request)
     decision = {"state": "denied"}
+    if payload.approve and request.app.state.db.auth_qr.find_one(
+        {**payload.pending(), "purpose": "portal_passkey"}
+    ):
+        raise HTTPException(403, "Approve this request with a passkey")
     if payload.approve:
         decision = {
             "state": "approved",
