@@ -4,7 +4,7 @@ import { QRCodeSVG } from 'qrcode.react'
 import { api } from '../api'
 import type { Save, Student } from '../api'
 import { VerificationCode } from './verify'
-import { Avatar, Brand, Button, Empty, ErrorMessage, Heading, Panel } from '../components/ui'
+import { Avatar, Brand, Button, Dialog, Empty, ErrorMessage, Heading, Panel } from '../components/ui'
 import './card.css'
 
 const missing = '—'
@@ -22,8 +22,10 @@ type IssuedCard = NonNullable<Student['card']>
 
 function CardValue({ x, y, width, value }: { x: number; y: number; width: number; value?: string }) {
   const text = value || missing
-  const fontSize = Math.min(340, width / (Array.from(text).length * 0.57))
-  return <text className="id-card-value" x={x} y={y} fontSize={fontSize}>{text}</text>
+  // Original SF Mono outlines advance 185.45 units at 300px.
+  const length = Math.min(width, Array.from(text).length * 185.45)
+  const fontSize = 300 * length / (Array.from(text).length * 185.45)
+  return <text className="id-card-value" x={x} y={y} fontSize={fontSize} textLength={length} lengthAdjust="spacingAndGlyphs">{text}</text>
 }
 
 function CardPortrait({ id, student }: { id: string; student: Student }) {
@@ -125,44 +127,46 @@ function CardBack({ student, card, active }: { student: Student; card: IssuedCar
       <CardValue x={4657} y={2391} width={3100} value={student.isic} />
       <CardValue x={4657} y={2762} width={3100} />
       {machineReadableLines(student, card).map((line, index) =>
-        <text className="id-card-machine-text" key={index} x="310" y={3818 + 580 * index} textLength="7939" lengthAdjust="spacing">{line}</text>,
+        <text className="id-card-machine-text" key={index} x="310" y={3818.28 + 580 * index} textLength="7948.1" lengthAdjust="spacing">{line}</text>,
       )}
     </svg>
   </div>
 }
 
 export function CardPage({ student, save, busy }: { student: Student; save: Save; busy: boolean }) {
+  const [expanded, setExpanded] = useState(false)
+  const [tilt, setTilt] = useState(0)
   const [turn, setTurn] = useState(0)
   const [dragAngle, setDragAngle] = useState<number>()
-  const drag = useRef<{ x: number; pointer: number; moved: boolean }>(null)
+  const drag = useRef<{ x: number; y: number; pointer: number; moved: boolean }>(null)
   const suppressClick = useRef(false)
   const back = Math.abs(turn % 2) === 1
   const angle = turn * 180 + (dragAngle ?? 0)
   function flip() {
     setTurn(previous => previous + 1)
   }
-  return <><Heading title="Student card" subtitle="Your digital Intercampus Student Identity Card." />
-    {student.card ? <div className="id-card-stage">
-      <div className="id-card-viewport" id="student-card">
+  const viewport = student.card && <div className="id-card-viewport" id="student-card">
         <Suspense fallback={<p role="status">Loading card artwork…</p>}>
-          <div className={`id-card-rotor${back ? ' is-flipped' : ''}${dragAngle === undefined ? '' : ' is-dragging'}`} style={{ transform: `rotateY(${angle}deg)` }}>
+          <div className={`id-card-rotor${back ? ' is-flipped' : ''}${dragAngle === undefined ? '' : ' is-dragging'}`} style={{ transform: `rotateX(${tilt}deg) rotateY(${angle}deg)` }}>
             <CardFront student={student} card={student.card} active={!back} />
             <CardBack student={student} card={student.card} active={back} />
           </div>
         </Suspense>
-        <button className="id-card-flip" type="button" aria-label={back ? 'Flip card to the front' : 'Flip card to the back'}
+        <button className="id-card-flip" type="button" aria-label={!expanded ? 'Inspect card in 3D' : back ? 'Flip card to the front' : 'Flip card to the back'}
           onPointerDown={event => {
             if (!event.isPrimary || event.button !== 0) return
             suppressClick.current = false
-            drag.current = { x: event.clientX, pointer: event.pointerId, moved: false }
+            drag.current = { x: event.clientX, y: event.clientY, pointer: event.pointerId, moved: false }
             event.currentTarget.setPointerCapture(event.pointerId)
           }}
           onPointerMove={event => {
             const start = drag.current
             if (!start || event.pointerId !== start.pointer) return
             const delta = event.clientX - start.x
-            if (!start.moved && Math.abs(delta) < 7) return
+            const dy = expanded ? event.clientY - start.y : 0
+            if (!start.moved && Math.hypot(delta, dy) < 7) return
             start.moved = true
+            setTilt(Math.max(-48, Math.min(48, -dy / event.currentTarget.clientHeight * 100)))
             const rotation = delta / event.currentTarget.clientWidth * 300
             setDragAngle(Math.max(-175, Math.min(175, rotation)))
           }}
@@ -173,17 +177,28 @@ export function CardPage({ student, save, busy }: { student: Student; save: Save
             suppressClick.current = start.moved
             const delta = event.clientX - start.x
             if (start.moved && Math.abs(delta) > 32) setTurn(previous => previous + Math.sign(delta))
+            setTilt(0)
             setDragAngle(undefined)
           }}
           onLostPointerCapture={() => {
             drag.current = null
+            setTilt(0)
             setDragAngle(undefined)
           }}
           onClick={() => {
-            if (!suppressClick.current) flip()
+            if (!suppressClick.current) {
+              if (expanded) flip()
+              else setExpanded(true)
+            }
             suppressClick.current = false
           }} />
       </div>
+  return <><Heading title="Student card" subtitle="Your digital Intercampus Student Identity Card." />
+    {student.card ? <div className="id-card-stage">
+      {expanded ? <Dialog title="Student card" className="card-inspector" close={() => { setExpanded(false); setTilt(0); setDragAngle(undefined) }}>
+        {viewport}
+        <footer><p>Drag to rotate or tap to flip.</p><Button icon={RotateCw} onClick={flip}>{back ? 'Show front' : 'Show back'}</Button></footer>
+      </Dialog> : viewport}
       <div className="id-card-actions">
         <Button icon={RotateCw} variant="primary" aria-controls="student-card" onClick={flip}>{back ? 'Show front' : 'Show back & QR'}</Button>
         <a className="button secondary" href={`/p/${encodeURIComponent(student.id)}`} target="_blank" rel="noreferrer"><Globe2 size={17} aria-hidden />Public profile</a>
