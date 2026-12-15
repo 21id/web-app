@@ -7,7 +7,7 @@ from uuid import UUID
 import httpx
 from pymongo import MongoClient
 
-from .apps import approve
+from .apps import approve, set_security_review
 from .cards import configure, indexes
 from .config import Settings
 
@@ -23,6 +23,9 @@ def main():
     commands.add_parser("requests")
     for name in ("approve", "reject"):
         commands.add_parser(name).add_argument("id", type=UUID)
+    security = commands.add_parser("security-review")
+    security.add_argument("id", type=UUID)
+    security.add_argument("state", choices=("passed", "revoke"))
     tribe = commands.add_parser("tribe")
     tribe.add_argument("campus")
     tribe.add_argument("name")
@@ -86,6 +89,9 @@ def main():
             case "approve":
                 with httpx.Client(base_url=cfg.hydra_admin) as hydra:
                     approve(db, hydra, str(args.id))
+            case "security-review":
+                with httpx.Client(base_url=cfg.hydra_admin) as hydra:
+                    set_security_review(hydra, str(args.id), args.state == "passed")
             case "reject":
                 db.web_apps.update_one(
                     {"_id": str(args.id), "status": "pending"},

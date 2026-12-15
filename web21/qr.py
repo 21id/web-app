@@ -1,0 +1,55 @@
+"""Student-side approval for a sign-in started on a second device."""
+
+import hashlib
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field, StrictBool
+
+from .sessions import current, now
+
+router = APIRouter(prefix="/api/qr")
+
+
+class Scan(BaseModel):
+    token: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+
+    def pending(self):
+        return {
+            "scan": hashlib.sha256(self.token.encode()).hexdigest(),
+            "state": "pending",
+            "expires_at": {"$gt": now()},
+        }
+
+
+class Decision(Scan):
+    approve: StrictBool
+
+
+@router.post("/preview")
+def preview(payload: Scan, request: Request):
+    current(request)
+    info = request.app.state.db.auth_qr.find_one(
+        payload.pending(),
+        {"_id": 0, "name": 1, "domain": 1, "scopes": 1, "secure": 1, "expires_at": 1},
+    )
+    if not info:
+        raise HTTPException(410, "This sign-in code has expired or was already used.")
+    return info
+
+
+@router.post("/decision")
+def decide(payload: Decision, request: Request):
+    user = current(request)[2]
+    decision = {"state": "denied"}
+    if payload.approve:
+        decision = {
+            "state": "approved",
+            "subject": str(user["_id"]),
+            "telegram_id": user["telegram_id"],
+        }
+    result = request.app.state.db.auth_qr.update_one(
+        payload.pending(), {"$set": decision}
+    )
+    if not result.modified_count:
+        raise HTTPException(410, "This sign-in code has expired or was already used.")
+    return {"ok": True}

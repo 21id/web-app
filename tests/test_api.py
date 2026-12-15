@@ -262,3 +262,57 @@ def test_wave_limits_and_adm(client):
         issue(db, {**user, "_id": ObjectId()}, None)
     assert exc.value.status_code == 409
     assert db.web_cards.count_documents({}) == 1
+
+
+def test_scanner_requires_session_and_rejects_replay(client):
+    from datetime import timedelta
+    from hashlib import sha256
+
+    from web21.sessions import now
+
+    token = "a" * 43
+    db = app.state.db
+    entry = {
+        "scan": sha256(token.encode()).hexdigest(),
+        "state": "pending",
+        "challenge": "confidential",
+        "browser": "not-shared",
+        "expires_at": now() + timedelta(minutes=1),
+        "name": "Atlas",
+        "domain": "example.org",
+        "scopes": ["openid"],
+        "secure": False,
+    }
+    db.auth_qr.insert_one(entry)
+    assert client.post("/api/qr/preview", json={"token": token}).status_code == 401
+    client.post("/api/login", json=signed())
+    info = client.post("/api/qr/preview", json={"token": token}).json()
+    assert set(info) == {"name", "domain", "scopes", "secure", "expires_at"}
+    assert (
+        client.post(
+            "/api/qr/decision", json={"token": token, "approve": "true"}
+        ).status_code
+        == 422
+    )
+    data = {"token": token, "approve": True, "subject": "forged"}
+    assert client.post("/api/qr/decision", json=data).is_success
+    assert db.auth_qr.find_one()["subject"] == str(db.user.find_one()["_id"])
+    assert client.post("/api/qr/decision", json=data).status_code == 410
+    db.auth_qr.update_one(
+        {}, {"$set": {"state": "pending", "expires_at": now() - timedelta(seconds=1)}}
+    )
+    assert client.post("/api/qr/decision", json=data).status_code == 410
+
+
+def test_review_flag_preserves_existing_metadata():
+    from web21.apps import set_security_review
+
+    hydra = Mock()
+    hydra.get.return_value.raise_for_status.return_value.json.return_value = {
+        "metadata": {"room": "Lab"}
+    }
+    for state in (True, False):
+        set_security_review(hydra, "client", state)
+        change = hydra.patch.call_args.kwargs["json"][0]
+        assert change["path"] == "/metadata"
+        assert change["value"] == {"room": "Lab", "security_reviewed": state}

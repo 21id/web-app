@@ -45,6 +45,7 @@ class Application(BaseModel):
                 raise ValueError("Invalid HTTPS URL")
         if set(parse_qs(urlsplit(self.redirect_uri).query, keep_blank_values=True)) & {
             "code",
+            "scope",
             "state",
             "iss",
             "session_state",
@@ -132,3 +133,20 @@ def grants(hydra: httpx.Client, subject: str):
     except httpx.HTTPError, KeyError, ValueError, TypeError:
         raise HTTPException(503, "OAuth access list unavailable") from None
     return list(result.values())
+
+
+def set_security_review(hydra: httpx.Client, client_id: str, reviewed: bool):
+    """Only operators can mark a specific registered client as code-reviewed."""
+    path = "/admin/clients/" + client_id
+    current = hydra.get(path).raise_for_status().json()
+    metadata = current.get("metadata") or {}
+    hydra.patch(
+        path,
+        json=[
+            {
+                "op": "add",
+                "path": "/metadata",
+                "value": {**metadata, "security_reviewed": reviewed},
+            }
+        ],
+    ).raise_for_status()

@@ -14,6 +14,7 @@ from .apps import CONSENTS, Application, grants
 from .cards import indexes, issue
 from .config import Settings
 from .photos import upload
+from .qr import router as qr_router
 from .sessions import current, login, now
 
 
@@ -36,6 +37,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(qr_router)
 app.post("/api/login")(login)
 
 
@@ -146,6 +148,7 @@ def me(request: Request):
         "nickname": user["nickname"],
         "campus": campus,
         "wave": user.get("wave_name") or "",
+        "tribe_name": tribe.get("name", "") if tribe else "",
         "tribe_logo": tribe["logo"] if tribe else "",
         "communities": [
             chat["title"]

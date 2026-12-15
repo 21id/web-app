@@ -1,4 +1,5 @@
 import secrets
+from datetime import UTC, datetime
 
 from fastapi import HTTPException
 from pymongo import ReturnDocument
@@ -64,6 +65,7 @@ def issue(db, user, session):
         "_id": uid,
         "student_id": f"{site['number']:02} {wave['number']:03} {serial:03}",
         "document": f"{kind}{site['code']}{document:06}",
+        "issued_at": datetime.now(UTC).replace(microsecond=0),
         "spic": f"{secrets.randbelow(100000):05}",
     }
     db.web_cards.insert_one(card, session=session)
