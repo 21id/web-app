@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from pymongo.errors import DuplicateKeyError
 
-from . import apps, developers
+from . import apps, cards, developers
 from .sessions import current, now
 
 router = APIRouter(prefix="/api/admin")
@@ -95,6 +95,59 @@ def events(cursor):
         }
         for r in islice(cursor, 50)
     ]
+
+
+class WaveConfiguration(Input):
+    campus: str = Field(min_length=1, max_length=80)
+    code: str = Field(pattern=r"^[A-Z]{3}$")
+    wave: str = Field(min_length=1, max_length=80)
+    number: int = Field(ge=0, le=999, strict=True)
+
+
+@router.get("/card-settings")
+def card_settings(request: Request):
+    state, _ = operator(request)
+    db = state.db
+    return dict(
+        campuses=[
+            dict(name=row["_id"], number=row["number"], code=row["code"])
+            for row in db.web_campuses.find().sort("number", 1)
+        ],
+        waves=list(
+            db.web_waves.find({}, {"_id": 0, "campus": 1, "wave": 1, "number": 1}).sort(
+                [("campus", 1), ("number", 1)]
+            )
+        ),
+        tribes=[
+            dict(
+                campus=row["campus"],
+                name=row["name"],
+                members=len(row.get("members", [])),
+            )
+            for row in db.web_tribes.find().sort([("campus", 1), ("name", 1)])
+        ],
+    )
+
+
+@router.post("/card-settings/waves")
+def configure_wave(payload: WaveConfiguration, request: Request):
+    state, actor = operator(request)
+    db = state.db
+    if not db.user.find_one(
+        {"campus.short_name": payload.campus, "wave_name": payload.wave}, {"_id": 1}
+    ):
+        raise HTTPException(
+            404, "Campus and wave not found in School 21 student records"
+        )
+    try:
+        cards.configure(db, payload.campus, payload.code, payload.wave, payload.number)
+    except ValueError:
+        raise HTTPException(409, "Campus already has a different code") from None
+    except DuplicateKeyError:
+        raise HTTPException(
+            409, "Campus code or wave number is already assigned"
+        ) from None
+    audit(state, actor, "cards.configure_wave", payload.campus, wave=payload.wave)
 
 
 @router.get("/audit")
@@ -311,39 +364,49 @@ def set_manager(state, actor, collection, row, payload):
 
 
 @router.get("/apps")
-def applications(request: Request):
-    state, actor = operator(request, required=False)
+def applications(request: Request, scope: Literal["assigned", "global"] | None = None):
+    state, actor = operator(request, required=scope == "global")
     db = state.db
     query = (
         {}
-        if global_role(state, actor)
+        if scope != "assigned" and global_role(state, actor)
         else {"$or": [{"owner": actor}, {"manager_ids": actor}]}
     )
-    result = []
-    for row in db.web_apps.find(query):
-        item = developers.present(db, row)
-        item.update(
-            managers=names(db, row.get("manager_ids", [])),
-            owner=actor == row.get("owner"),
-            change=row.get("change"),
-            activity=events(
-                db.audit.find(
-                    {
-                        "client_id": {
-                            "$in": [row["_id"], row.get("test_client_id") or row["_id"]]
-                        }
+    return [present_application(db, actor, row) for row in db.web_apps.find(query)]
+
+
+def present_application(db, actor, row):
+    item = developers.present(db, row)
+    item.update(
+        managers=names(db, row.get("manager_ids", [])),
+        owner=actor == row.get("owner"),
+        change=row.get("change"),
+        activity=events(
+            db.audit.find(
+                {
+                    "client_id": {
+                        "$in": [row["_id"], row.get("test_client_id") or row["_id"]]
                     }
-                ).sort("at", -1)
-            ),
-        )
-        result.append(item)
-    return result
+                }
+            ).sort("at", -1)
+        ),
+    )
+    return item
 
 
-def app_row(state, actor, key, owner=False):
+@router.get("/apps/{key}")
+def application(
+    key: UUID, request: Request, scope: Literal["assigned", "global"] | None = None
+):
+    state, actor = operator(request, required=scope == "global")
+    row = app_row(state, actor, key, assigned=scope == "assigned")
+    return present_application(state.db, actor, row)
+
+
+def app_row(state, actor, key, owner=False, *, assigned=False):
     row = state.db.web_apps.find_one({"_id": str(key)})
     if not row or not (
-        global_role(state, actor)
+        (not assigned and global_role(state, actor))
         or row.get("owner") == actor
         or (not owner and actor in row.get("manager_ids", []))
     ):

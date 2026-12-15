@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Globe, ShieldCheck, Contact, AppWindow, ChevronRight, CreditCard, Ellipsis, KeyRound, Laptop, Link2, ScanLine, UserRound } from 'lucide-react'
+import { Globe, ShieldCheck, Contact, AppWindow, ChevronRight, CreditCard, Ellipsis, KeyRound, Laptop, Link2, ScanLine, UserRound, Users } from 'lucide-react'
 import type { Student } from '../api'
 import { Avatar, Brand, Dialog } from './ui'
 
@@ -11,28 +11,27 @@ const mainLinks = [
 const moreLinks = [
   { href: '/public-profile', text: 'Public profile', icon: Globe },
   { href: '/physical', text: 'Physical card', icon: Contact },
-  { href: '/admin', text: 'Administration', icon: ShieldCheck },
   { href: '/devices', text: 'Devices', icon: Laptop },
   { href: '/accounts', text: 'Accounts', icon: Link2 },
   { href: '/access', text: 'Connected apps', icon: KeyRound },
   { href: '/apps', text: 'Student apps', icon: AppWindow },
+  { href: '/communities', text: 'My communities', icon: Users },
+  { href: '/apps/manage', text: 'My applications', icon: AppWindow },
 ]
 
-const desktopLinks = [
-  ...mainLinks,
-  ...moreLinks,
-]
+const adminLink = { href: '/admin', text: 'Administration', icon: ShieldCheck }
 
 export function AccountNavigation({ path, student }: { path: string; student: Student }) {
   const [moreOpen, setMoreOpen] = useState(false)
-  const active = path.startsWith('/apps/') ? '/apps' : path
-  const onMorePage = active === '/apps' || moreLinks.some(({ href }) => href === active)
+  const accountLinks = student.global_admin ? [...moreLinks, adminLink] : moreLinks
+  const active = [...accountLinks].reverse().find(({ href }) => path === href || path.startsWith(href + '/'))?.href ?? path
+  const onMorePage = accountLinks.some(({ href }) => href === active)
 
   return <>
     <aside className="sidebar">
       <a href="/" className="home-link"><Brand /></a>
       <nav className="sidebar-nav" aria-label="Student account">
-        {desktopLinks.map(({ href, text, icon: Icon }) => <a key={href} href={href} aria-current={href === active ? 'page' : undefined}><Icon size={19} aria-hidden />{text}</a>)}
+        {[...mainLinks, ...accountLinks].map(({ href, text, icon: Icon }) => <a key={href} href={href} aria-current={href === active ? 'page' : undefined}><Icon size={19} aria-hidden />{text}</a>)}
       </nav>
       <div className="sidebar-account"><Avatar url={student.photo_url} nickname={student.nickname} /><div><strong>{student.nickname}</strong><span>{student.campus}</span></div></div>
     </aside>
@@ -50,7 +49,7 @@ export function AccountNavigation({ path, student }: { path: string; student: St
     </nav>
     {moreOpen && <Dialog id="mobile-more" title="More" className="mobile-sheet glass" close={() => setMoreOpen(false)}>
       <nav className="mobile-more-links" aria-label="More account options">
-        {moreLinks.map(({ href, text, icon: Icon }) => <a key={href} href={href} aria-current={href === path ? 'page' : undefined}>
+        {accountLinks.map(({ href, text, icon: Icon }) => <a key={href} href={href} aria-current={href === active ? 'page' : undefined}>
           <span className="tile-icon"><Icon size={19} aria-hidden /></span><span>{text}</span><ChevronRight size={17} aria-hidden />
         </a>)}
       </nav>

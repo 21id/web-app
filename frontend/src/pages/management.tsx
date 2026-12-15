@@ -1,9 +1,10 @@
 import { useState, useEffect, useRef } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { AppWindow, ArrowRight, BadgeCheck, Contact, CreditCard, History, Plus, Send, Users } from 'lucide-react'
+import { AppWindow, ArrowRight, BadgeCheck, Contact, CreditCard, History, Plus, Send, Settings, ShieldCheck, Users } from 'lucide-react'
 import { api } from '../api'
 import type { Application, Student } from '../api'
-import { Avatar, Button, Checkbox, Dialog, ErrorMessage, Heading, Panel } from '../components/ui'
+import type { ManagementRoute } from '../management-routes'
+import { Avatar, Button, Checkbox, Dialog, Empty, ErrorMessage, Heading, Panel } from '../components/ui'
 import './management.css'
 
 type EventRow = {
@@ -180,9 +181,9 @@ type Details = {
 const base = '/admin/communities'
 const flags = ['is_public', 'is_configured', 'core_allowed', 'intensive_allowed'] as const
 const rules = ['anti_spam', 'anti_bots', 'delete_service_messages']
-function GroupDetail({ account, id }: { account: string; id: string }) {
+function GroupDetail({ account, id, admin }: { account: string; id: string; admin: boolean }) {
   const path = base + '/' + id
-  const { data, run, notice, busy } = usePanel<Details>(path, account)
+  const { data, run, notice, busy } = usePanel<Details>(path + '?scope=' + (admin ? 'global' : 'assigned'), account)
   const [audience, setAudience] = useState('current')
   const [action, setAction] = useState('warn')
   const [preview, setPreview] = useState<{ audience: string; confirmed_count: number; text: string }>()
@@ -192,7 +193,7 @@ function GroupDetail({ account, id }: { account: string; id: string }) {
   const count = audience === 'current' ? data.current : data.former
   return (
     <>
-      <a className="text-button" href="/admin">
+      <a className="text-button" href={admin ? base : '/communities'}>
         ← Communities
       </a>
       <Panel title={settings.title} action={<span className="chip">{data.role}</span>}>
@@ -345,8 +346,8 @@ function GroupDetail({ account, id }: { account: string; id: string }) {
   )
 }
 
-function Communities({ account }: { account: string }) {
-  const { data, run, notice, refresh } = usePanel<Groups>(base, account)
+function Communities({ account, admin }: { account: string; admin: boolean }) {
+  const { data, run, notice, refresh } = usePanel<Groups>(base + '?scope=' + (admin ? 'global' : 'assigned'), account)
   const [url, setUrl] = useState('')
   const creating = useRef(false)
   const [waiting, setWaiting] = useState(false)
@@ -369,15 +370,14 @@ function Communities({ account }: { account: string }) {
   return (
     <>
       {notice}
+      {data?.rows.length === 0 && (
+        <Panel><Empty icon={Users} title={admin ? 'No communities yet' : 'No communities to manage'} /></Panel>
+      )}
       {data?.rows.map((r) => (
-        <a className="manage-link" key={r.id} href={'/admin?community=' + r.id}>
-          <Users />
-          <strong>{r.title}</strong>
-          <span>{r.role}</span>
-          <ArrowRight size={18} />
-        </a>
+        <ResourceLink key={r.id} href={(admin ? base : '/communities') + '/' + encodeURIComponent(r.id)}
+          icon={Users} title={r.title} badge={r.role} />
       ))}
-      <Panel title="Connect a Telegram group">
+      {!admin && <Panel title="Connect a Telegram group">
         <Form submit={(f) => void create(base, { title: f.get('title') })}>
           <p className="muted">
             Create a community, then choose a group you own in Telegram. Review the bot’s permissions before adding
@@ -402,8 +402,8 @@ function Communities({ account }: { account: string }) {
             Attach {r.title}
           </Button>
         ))}
-      </Panel>
-      {data?.former.map((r) => (
+      </Panel>}
+      {!admin && data?.former.map((r) => (
         <Panel key={r.id} title={r.title}>
           <p>Announcements after leaving</p>
           <Button onClick={() => void run(base + '/' + r.id + '/subscription', { enabled: !r.opt_in })}>
@@ -547,118 +547,112 @@ function Directory({ account }: { account: string }) {
 }
 
 type ManagedApp = Application & { owner: boolean; managers: string[]; activity: EventRow[]; change?: Application }
-function AppManagement({ student }: { student: Student }) {
-  const { data, run, notice, busy } = usePanel<ManagedApp[]>('/admin/apps', student.id)
-  const [item, setItem] = useState('')
-  const admin = student.global_admin
+function AppManagement({ student, admin, id }: { student: Student; admin: boolean; id?: string }) {
+  const base = '/admin/apps'
+  const home = admin ? base : '/apps/manage'
+  const { data, run, notice, busy } = usePanel<ManagedApp[] | ManagedApp>(
+    base + (id ? '/' + id : '') + '?scope=' + (admin ? 'global' : 'assigned'), student.id,
+  )
+  if (!id) return (
+    <>
+      {!admin && <div><a className="button primary" href="/apps/new">Create an app</a></div>}
+      {notice}
+      {Array.isArray(data) && (data.length ? data.map((a) => (
+        <ResourceLink key={a.id} href={home + '/' + encodeURIComponent(a.id)} icon={AppWindow}
+          title={a.name} description={a.domain} badge={a.status} />
+      )) : <Panel><Empty icon={AppWindow} title={admin ? 'No applications yet' : 'No applications to manage'} /></Panel>)}
+    </>
+  )
+
+  const a = Array.isArray(data) ? undefined : data
+  if (!a) return <>{notice}<a className="text-button" href={home}>← Applications</a></>
+  const path = '/admin/apps/' + a.id
+  const actions =
+    a.status === 'pending'
+      ? ['approve', 'reject']
+      : a.status === 'suspended'
+        ? ['restore']
+        : a.status === 'approved'
+          ? ['suspend', 'reviewed', 'unreviewed', ...(a.change ? ['accept-change', 'reject-change'] : [])]
+          : a.status === 'approving'
+            ? ['approve']
+            : []
   return (
     <>
-      <a className="button primary" href="/apps/new">
-        Create an app
-      </a>
+      <a className="text-button" href={home}>← Applications</a>
       {notice}
-      {data?.map((a) => {
-        const path = '/admin/apps/' + a.id
-        const actions =
-          a.status === 'pending'
-            ? ['approve', 'reject']
-            : a.status === 'suspended'
-              ? ['restore']
-              : a.status === 'approved'
-                ? ['suspend', 'reviewed', 'unreviewed', ...(a.change ? ['accept-change', 'reject-change'] : [])]
-                : a.status === 'approving'
-                  ? ['approve']
-                  : []
-        return (
-          <Panel key={a.id}>
-            <button
-              className="manage-link"
-              aria-expanded={item === a.id}
-              onClick={() => setItem(item === a.id ? '' : a.id)}
-            >
-              <AppWindow />
-              <strong>
-                {a.name}
-                <small>{a.domain}</small>
-              </strong>
-              <span className="chip">{a.status}</span>
-              <ArrowRight size={18} />
-            </button>
-            {item === a.id && (
-              <div className="manage-block">
-                <p>{a.description}</p>
-                <p>Website · {a.url}</p>
-                <p>Callback · {a.redirect_uri}</p>
-                <p>{a.scopes?.join(' · ')}</p>
-                <p>
-                  {a.hosting ? 'Hosting requested. ' : ''}
-                  {a.subdomain && a.subdomain + '.21id.uz'}
+      <Panel title={a.name} action={<span className="chip">{a.status}</span>}>
+        <div className="manage-block">
+          <p>{a.description}</p>
+          <p>Website · {a.url}</p>
+          <p>Callback · {a.redirect_uri}</p>
+          <p>{a.scopes?.join(' · ')}</p>
+          <p>
+            {a.hosting ? 'Hosting requested. ' : ''}
+            {a.subdomain && a.subdomain + '.21id.uz'}
+          </p>
+          <p>
+            Public client ID · <code>{a.client_id || 'Pending'}</code>
+          </p>
+          <p className="muted">Uses authorization code with PKCE. No shared client secret is needed.</p>
+          {(a.owner || student.apps.some((s) => s.id === a.id)) && (
+            <a href={'/apps/' + a.id} className="button secondary">
+              Developer tools
+            </a>
+          )}
+          {a.change && (
+            <section className="manage-block">
+              <h3>Requested changes</h3>
+              {Object.entries(a.change).map(([k, v]) => (
+                <p key={k}>
+                  {k} · {String(v)}
                 </p>
-                <p>
-                  Public client ID · <code>{a.client_id || 'Pending'}</code>
-                </p>
-                <p className="muted">Uses authorization code with PKCE. No shared client secret is needed.</p>
-                {(a.owner || student.apps.some((s) => s.id === a.id)) && (
-                  <a href={'/apps/' + a.id} className="button secondary">
-                    Developer tools
-                  </a>
-                )}
-                {a.change && (
-                  <section className="manage-block">
-                    <h3>Requested changes</h3>
-                    {Object.entries(a.change).map(([k, v]) => (
-                      <p key={k}>
-                        {k} · {String(v)}
-                      </p>
-                    ))}
-                  </section>
-                )}
-                {admin && (
-                  <div className="manage-actions">
-                    {actions.map((action) => (
-                      <Button
-                        disabled={busy}
-                        key={action}
-                        onClick={() => {
-                          if (window.confirm(action + ' · ' + a.name + '?')) void run(path + '/' + action)
-                        }}
-                      >
-                        {action.replaceAll('-', ' ')}
-                      </Button>
-                    ))}
-                  </div>
-                )}
-                {(admin || a.owner) && <Managers names={a.managers} run={run} path={path + '/manager'} />}
-                {a.status === 'approved' && (
-                  <details>
-                    <summary>Request an edit</summary>
-                    <Form
-                      submit={(f) =>
-                        void run(path + '/change', {
-                          ...Object.fromEntries(f),
-                          scopes: String(f.get('scopes')).trim().split(/\s+/),
-                          hosting: a.hosting ?? false,
-                          subdomain: a.subdomain || '',
-                        })
-                      }
-                    >
-                      {(['name', 'description', 'url', 'domain', 'redirect_uri', 'scopes'] as const).map((k) => (
-                        <label key={k}>
-                          {k.replaceAll('_', ' ')}
-                          <input required name={k} defaultValue={k === 'scopes' ? a.scopes?.join(' ') : a[k]} />
-                        </label>
-                      ))}
-                      <Button type="submit">Submit for review</Button>
-                    </Form>
-                  </details>
-                )}
-                <h3>Recent authentications</h3>
-                <Log rows={a.activity} />
-              </div>
-            )}
-          </Panel>
-        )
-      })}
+              ))}
+            </section>
+          )}
+          {admin && (
+            <div className="manage-actions">
+              {actions.map((action) => (
+                <Button
+                  disabled={busy}
+                  key={action}
+                  onClick={() => {
+                    if (window.confirm(action + ' · ' + a.name + '?')) void run(path + '/' + action)
+                  }}
+                >
+                  {action.replaceAll('-', ' ')}
+                </Button>
+              ))}
+            </div>
+          )}
+          {(admin || a.owner) && <Managers names={a.managers} run={run} path={path + '/manager'} />}
+          {a.status === 'approved' && (
+            <details>
+              <summary>Request an edit</summary>
+              <Form
+                submit={(f) =>
+                  void run(path + '/change', {
+                    ...Object.fromEntries(f),
+                    scopes: String(f.get('scopes')).trim().split(/\s+/),
+                    hosting: a.hosting ?? false,
+                    subdomain: a.subdomain || '',
+                  })
+                }
+              >
+                {(['name', 'description', 'url', 'domain', 'redirect_uri', 'scopes'] as const).map((k) => (
+                  <label key={k}>
+                    {k.replaceAll('_', ' ')}
+                    <input required name={k} defaultValue={k === 'scopes' ? a.scopes?.join(' ') : a[k]} />
+                  </label>
+                ))}
+                <Button type="submit">Submit for review</Button>
+              </Form>
+            </details>
+          )}
+          <h3>Recent authentications</h3>
+          <Log rows={a.activity} />
+        </div>
+      </Panel>
     </>
   )
 }
@@ -837,48 +831,144 @@ function Audit({ account }: { account: string }) {
   )
 }
 
-export function Management({ student }: { student: Student }) {
-  const sections = [
-    { id: 'communities', name: 'Communities', Icon: Users },
-    { id: 'apps', name: 'Student apps', Icon: AppWindow },
-    ...(student.global_admin
-      ? [
-          { id: 'students', name: 'Students', Icon: Contact },
-          { id: 'cards', name: 'Student ID cards', Icon: CreditCard },
-          { id: 'audit', name: 'Audit', Icon: History },
-        ]
-      : []),
-  ]
-  const params = new URLSearchParams(location.search)
-  const active = sections.find((s) => s.id === params.get('section')) || sections[0]
-  const key = params.get('community')
+type Resource = {
+  href: string
+  title: string
+  icon: typeof Users
+  description?: string
+  badge?: string
+}
+
+function ResourceLink({ href, title, icon: Icon, description, badge }: Resource) {
+  return (
+    <a className="management-resource" href={href}>
+      <span className="tile-icon"><Icon size={20} aria-hidden /></span>
+      <span className="management-copy"><strong>{title}</strong>{description && <small>{description}</small>}</span>
+      {badge && <span className="chip">{badge}</span>}
+      <ArrowRight className="management-arrow" size={17} aria-hidden />
+    </a>
+  )
+}
+
+const sections = [
+  { href: '/admin/communities', title: 'Communities', icon: Users, description: 'Membership, moderation and Telegram group settings' },
+  { href: '/admin/apps', title: 'Applications', icon: AppWindow, description: 'OAuth registrations, changes and security reviews' },
+  { href: '/admin/settings', title: 'Settings', icon: Settings, description: 'Student directory and administrative audit' },
+  { href: '/admin/cards', title: 'Student ID cards', icon: CreditCard, description: 'Physical card registry and numbering settings' },
+]
+
+type CardConfiguration = {
+  campuses: { name: string; number: number; code: string }[]
+  waves: { campus: string; wave: string; number: number }[]
+  tribes: { campus: string; name: string; members: number }[]
+}
+
+function CardSettings({ account }: { account: string }) {
+  const { data, notice, run, busy } = usePanel<CardConfiguration>('/admin/card-settings', account)
   return (
     <>
-      <Heading
-        title="Administration"
-        subtitle={student.global_admin ? 'Global administrator' : 'Manage your communities and student apps.'}
-      />
-      <nav className="manage-tabs" aria-label="Administration">
-        {sections.map(({ id, name, Icon }) => (
-          <a key={id} aria-current={active.id === id ? 'page' : undefined} href={'/admin?section=' + id}>
-            <Icon size={16} />
-            {name}
-          </a>
-        ))}
-      </nav>
-      {active.id === 'students' ? (
-        <Directory account={student.id} />
-      ) : active.id === 'cards' ? (
-        <PhysicalCards account={student.id} admin />
-      ) : active.id === 'apps' ? (
-        <AppManagement student={student} />
-      ) : active.id === 'audit' ? (
-        <Audit account={student.id} />
-      ) : key ? (
-        <GroupDetail account={student.id} id={encodeURIComponent(key)} />
-      ) : (
-        <Communities account={student.id} />
-      )}
+      {notice}
+      {data && <>
+        <Panel title="Campuses and waves">
+          {data.campuses.length ? data.campuses.map(({ name, code, number }) => (
+            <div className="manage-block" key={name}>
+              <h3>{name} · {code} · {String(number).padStart(2, '0')}</h3>
+              <dl className="management-pairs">
+                {data.waves.filter((wave) => wave.campus === name).map((wave) => (
+                  <div key={wave.wave}><dt>{wave.wave}</dt><dd>{String(wave.number).padStart(3, '0')}</dd></div>
+                ))}
+              </dl>
+            </div>
+          )) : <p className="muted">No campuses configured.</p>}
+        </Panel>
+        <Panel title="Configure a wave">
+          <p className="muted">Use the campus and wave recorded by School 21. Campus codes and wave numbers are fixed once assigned.</p>
+          <Form submit={(form) => void run('/admin/card-settings/waves', {
+            campus: form.get('campus'),
+            code: form.get('code'),
+            wave: form.get('wave'),
+            number: Number(form.get('number')),
+          })}>
+            <label>Campus<input list="configured-campuses" name="campus" required maxLength={80} /></label>
+            <datalist id="configured-campuses">
+              {data.campuses.map(({ name }) => <option key={name} value={name} />)}
+            </datalist>
+            <label>Campus code<input name="code" required pattern="[A-Z]{3}" maxLength={3} placeholder="TAS" /></label>
+            <label>Wave<input name="wave" required maxLength={80} /></label>
+            <label>Wave number<input name="number" type="number" required min={0} max={999} /></label>
+            <Button type="submit" disabled={busy} icon={Plus} variant="primary">Save wave</Button>
+          </Form>
+        </Panel>
+        <Panel title="Tribes">
+          {data.tribes.length ? <dl className="management-pairs">
+            {data.tribes.map(({ campus, name, members }) => (
+              <div key={campus + '/' + name}><dt>{name} · {campus}</dt><dd>{members} students</dd></div>
+            ))}
+          </dl> : <p className="muted">No tribes configured.</p>}
+        </Panel>
+      </>}
     </>
+  )
+}
+
+export function Management({ student, route }: { student: Student; route: ManagementRoute }) {
+  const { area, page, id } = route
+  const admin = area === 'admin'
+  if (admin && !student.global_admin) return (
+    <div className="management-page">
+      <Heading title="Administration" />
+      <Panel><Empty icon={ShieldCheck} title="Administrator access required" /></Panel>
+    </div>
+  )
+
+  const headings = {
+    home: 'Administration',
+    communities: admin ? 'Communities' : 'My communities',
+    apps: admin ? 'Applications' : 'My applications',
+    students: 'Student directory',
+    settings: 'Settings',
+    audit: 'Audit history',
+    cards: 'Student ID cards',
+    'card-settings': 'ID card settings',
+    missing: 'Page unavailable',
+  }
+  const activeSection = page === 'students' || page === 'audit' ? 'settings' : page === 'card-settings' ? 'cards' : page
+  return (
+    <div className="management-page">
+      <Heading title={headings[page]} />
+      {admin && page !== 'home' && (
+        <nav className="manage-tabs" aria-label="Administration">
+          <a href="/admin"><ShieldCheck size={16} aria-hidden />Overview</a>
+          {sections.map(({ href, title, icon: Icon }) => (
+            <a key={href} aria-current={'/admin/' + activeSection === href ? 'page' : undefined} href={href}>
+              <Icon size={16} aria-hidden />{title}
+            </a>
+          ))}
+        </nav>
+      )}
+      {page === 'home' && (
+        <nav className="management-grid" aria-label="Administration">
+          {sections.map((section) => <ResourceLink key={section.href} {...section} />)}
+        </nav>
+      )}
+      {page === 'communities' && (id ? <GroupDetail account={student.id} id={id} admin={admin} /> : <Communities account={student.id} admin={admin} />)}
+      {page === 'apps' && <AppManagement student={student} admin={admin} id={id} />}
+      {page === 'students' && <Directory account={student.id} />}
+      {page === 'audit' && <Audit account={student.id} />}
+      {page === 'settings' && <>
+        <ResourceLink href="/admin/settings/students" title="Student directory" icon={Contact} description="Student records, verification and pending sign-ins" />
+        <ResourceLink href="/admin/settings/audit" title="Audit history" icon={History} description="Recent actions by administrators" />
+        <Panel title="Administrator access"><p>Global administrator access is assigned by the deployment configuration.</p></Panel>
+      </>}
+      {page === 'cards' && <>
+        <ResourceLink href="/admin/cards/settings" title="ID card settings" icon={Settings} description="Campus codes, student waves and tribes" />
+        <PhysicalCards account={student.id} admin />
+      </>}
+      {page === 'card-settings' && <>
+        <a className="text-button" href="/admin/cards">← Student ID cards</a>
+        <CardSettings account={student.id} />
+      </>}
+      {page === 'missing' && <a className="text-button" href="/admin">← Administration</a>}
+    </div>
   )
 }

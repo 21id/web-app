@@ -10,6 +10,7 @@ import { Applications } from './pages/apps'
 import { CardPage } from './pages/card'
 import { PublicProfile, PublicProfileManager } from './pages/public-profile'
 import { Management, PhysicalCards } from './pages/management'
+import { managementRoute } from './management-routes'
 import { HardwareDevices } from './pages/hardware'
 import { VerifyStudent } from './pages/verify'
 import { Profile } from './pages/profile'
@@ -116,6 +117,7 @@ function AccountApp() {
     setChoosingMethod(true)
   }} />
 
+  const management = managementRoute(route, params, student.global_admin)
   const active = route.startsWith('/apps/') ? '/apps' : route
   const settingsPage = route === '/accounts' || route === '/devices' || route === '/access' ? route as `/${SettingsPage}` : ''
   return <div className="shell">
@@ -124,7 +126,7 @@ function AccountApp() {
     <main id="main" className="main-content">
       <ErrorMessage>{error}</ErrorMessage>
       {route === '/devices' && config?.hardware && <HardwareDevices key={student.id} account={student.id}/>}
-      {route === '/admin' ? <Management key={student.id} student={student}/> : route === '/physical' ? <PhysicalCards key={student.id} account={student.id}/> : route === '/public-profile' ? <PublicProfileManager key={student.id} student={student}/> : route === '/card' ? <CardPage student={student} save={save} busy={busy} />
+      {management ? <Management key={student.id} student={student} route={management}/> : route === '/physical' ? <PhysicalCards key={student.id} account={student.id}/> : route === '/public-profile' ? <PublicProfileManager key={student.id} student={student}/> : route === '/card' ? <CardPage student={student} save={save} busy={busy} />
         : route === '/scan' ? <ScanPage hardware={config?.hardware} key={student.id} account={student.id} />
           : settingsPage ? <Settings key={`${settingsPage}-${student.id}`} page={settingsPage.slice(1) as SettingsPage} student={student} save={save} signIn={widgetLogin} busy={busy} error={error} />
           : active === '/apps' ? <Applications apps={student.apps} account={student.id} path={route} save={save} busy={busy} error={error} />

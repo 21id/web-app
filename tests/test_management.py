@@ -357,3 +357,72 @@ def test_phone_passkey_qr_requires_proof_and_original_browser(portal):
         c.post("/api/hardware/phone/poll", json={"poll": pair["poll"]}).json()["status"]
         == "expired"
     )
+
+
+def test_assigned_management_scope_and_global_authorization(portal):
+    c, state, me, other = portal
+    db = state.db
+    apps = "/api/admin/apps"
+    groups = "/api/admin/communities"
+    managed_app, unrelated_app = str(uuid4()), str(uuid4())
+    db.web_apps.insert_many(
+        [
+            dict(_id=managed_app, name="Assigned", owner=other, manager_ids=[me]),
+            dict(_id=unrelated_app, name="Unrelated", owner=other),
+        ]
+    )
+    db.chat.insert_many(
+        [
+            dict(community_id="assigned", owner_id=me),
+            dict(community_id="unrelated", owner_id=other),
+        ]
+    )
+    for path in (apps, groups, apps + "/" + managed_app, groups + "/assigned"):
+        assert c.get(path + "?scope=global").status_code == 403
+
+    def check_assigned():
+        scope = "?scope=assigned"
+        assert [a["id"] for a in c.get(apps + scope).json()] == [managed_app]
+        assert c.get(apps + "/" + managed_app + scope).status_code == 200
+        assert c.get(apps + "/" + unrelated_app + scope).status_code == 403
+        assert [g["id"] for g in c.get(groups + scope).json()["rows"]] == ["assigned"]
+        assert c.get(groups + "/assigned" + scope).json()["role"] == "owner"
+        assert c.get(groups + "/unrelated" + scope).status_code == 403
+
+    check_assigned()
+    state.settings.global_admin_ids = str(me)
+    check_assigned()
+    assert len(c.get(apps + "?scope=global").json()) == 2
+    assert len(c.get(groups + "?scope=global").json()["rows"]) == 2
+    assert c.get(apps + "/" + unrelated_app + "?scope=global").status_code == 200
+    assert c.get(groups + "/unrelated?scope=global").json()["role"] == "admin"
+
+
+def test_card_settings_require_admin_and_keep_issued_numbers(portal):
+    from web21.cards import indexes
+
+    c, state, me, _ = portal
+    db = state.db
+    indexes(db)
+    db.user.update_one({"_id": me}, {"$set": {"wave_name": "26_01_TAS"}})
+    path = "/api/admin/card-settings"
+    settings = dict(campus="TAS", code="TAS", wave="26_01_TAS", number=1)
+    assert c.get(path).status_code == 403
+    assert c.post(path + "/waves", json=settings).status_code == 403
+    state.settings.global_admin_ids = str(me)
+    assert c.post(path + "/waves", json=settings).status_code == 200
+    assert c.post(path + "/waves", json=settings).status_code == 200
+    assert c.get(path).json() == dict(
+        campuses=[dict(name="TAS", code="TAS", number=1)],
+        waves=[dict(campus="TAS", wave="26_01_TAS", number=1)],
+        tribes=[],
+    )
+    card = dict(_id=me, student_id="01 001 001", document="DTAS 000001")
+    db.web_cards.insert_one(card)
+    for change in (dict(code="NEW"), dict(number=2)):
+        assert c.post(path + "/waves", json={**settings, **change}).status_code == 409
+    assert (
+        c.post(path + "/waves", json={**settings, "wave": "unknown"}).status_code == 404
+    )
+    assert db.web_cards.find_one({"_id": me}) == card
+    assert db.admin_audit.find_one({"actor": me, "action": "cards.configure_wave"})

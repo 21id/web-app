@@ -26,8 +26,8 @@ from .sessions import now
 router = APIRouter(prefix="/api/admin/communities")
 
 
-def role(state, actor, row):
-    if global_role(state, actor):
+def role(state, actor, row, *, assigned=False):
+    if not assigned and global_role(state, actor):
         return "admin"
     if row.get("owner_id") == actor:
         return "owner"
@@ -38,10 +38,10 @@ def role(state, actor, row):
     return ""
 
 
-def get(request, key, owner=False):
-    state, actor = operator(request, required=False)
+def get(request, key, owner=False, *, scope=None):
+    state, actor = operator(request, required=scope == "global")
     row = state.db.chat.find_one({"community_id": key})
-    access = role(state, actor, row or {})
+    access = role(state, actor, row or {}, assigned=scope == "assigned")
     if not row or not access or (owner and access == "manager"):
         raise HTTPException(403, "Community permission required")
     return state, actor, row
@@ -99,12 +99,12 @@ def attach(key: str, request: Request):
 
 
 @router.get("")
-def listing(request: Request):
-    state, actor = operator(request, required=False)
+def listing(request: Request, scope: Literal["assigned", "global"] | None = None):
+    state, actor = operator(request, required=scope == "global")
     db = state.db
     query = (
         {}
-        if global_role(state, actor)
+        if scope != "assigned" and global_role(state, actor)
         else {
             "$or": [
                 {k: actor} for k in ("owner_id", "manager_ids", "telegram_manager_ids")
@@ -115,7 +115,7 @@ def listing(request: Request):
         {
             "id": r["community_id"],
             "title": r.get("title") or "Telegram group",
-            "role": role(state, actor, r),
+            "role": role(state, actor, r, assigned=scope == "assigned"),
         }
         for r in db.chat.find(query)
         if r.get("community_id")
@@ -182,8 +182,10 @@ class Policy(Draft):
 
 
 @router.get("/{key}")
-def detail(key: str, request: Request):
-    state, actor, row = get(request, key)
+def detail(
+    key: str, request: Request, scope: Literal["assigned", "global"] | None = None
+):
+    state, actor, row = get(request, key, scope=scope)
     db = state.db
     ids = db.community_membership.distinct(
         "user_id", {"community_id": key, "is_current": True}
@@ -207,7 +209,7 @@ def detail(key: str, request: Request):
                 event["target"] = ", ".join(names(db, [r["user_id"]]))
             history.append(event)
     return dict(
-        role=role(state, actor, row),
+        role=role(state, actor, row, assigned=scope == "assigned"),
         settings=Policy.model_validate(settings),
         managers=names(db, row.get("manager_ids", [])),
         automatic=names(db, row.get("telegram_manager_ids", [])),

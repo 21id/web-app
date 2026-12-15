@@ -175,3 +175,72 @@ a.manage-link {
 .manage-link small {
   overflow-wrap: anywhere;
 }
+
+.management-page {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.management-page .page-heading {
+  margin-bottom: 4px;
+}
+.management-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
+  gap: 12px;
+}
+.management-resource {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 76px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  color: var(--text);
+}
+.management-resource:has(.chip) {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+.management-resource:hover,
+.management-resource:focus-visible {
+  border-color: var(--accent);
+  background: var(--raised);
+}
+.management-copy {
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.management-copy small {
+  color: var(--muted);
+  font-size: 0.83rem;
+}
+.management-arrow {
+  color: var(--accent-text);
+}
+.management-pairs {
+  display: grid;
+  margin: 0;
+}
+.management-pairs > div {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.management-pairs dd {
+  margin: 0;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 440px) {
+  .management-resource {
+    gap: 8px;
+    padding-inline: 12px;
+  }
+}
