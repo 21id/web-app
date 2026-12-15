@@ -10,6 +10,16 @@ export interface Application {
   subdomain: string
   status: string
   client_id: string
+  test_client_id?: string
+  icon_url?: string
+  testers?: { nickname: string; status: string }[]
+}
+
+export interface Grant {
+  client_id: string
+  name: string
+  scopes: string[]
+  devices?: string[]
 }
 
 export interface Student {
@@ -29,8 +39,20 @@ export interface Student {
   accounts: { id: string; nickname: string; main: boolean }[]
   devices: { id: string; label: string; current: boolean; last_seen: string }[]
   grants_available: boolean
-  grants: { client_id: string; name: string; scopes: string[]; devices?: string[] }[]
+  grants: Grant[]
+  signed_in?: Grant[]
+  face_enrolled?: boolean
+  telegram_linked?: boolean
   apps: Application[]
+}
+
+export interface WebConfig {
+  bot_username: string
+  face_available?: boolean
+}
+
+export interface AuthStatus {
+  status: 'pending' | 'ready'
 }
 
 export interface QrPreview {
@@ -72,4 +94,14 @@ export async function api<T = unknown>(path: string, method: 'GET' | Method = 'G
     throw new RequestError(response.status, typeof detail === 'string' ? detail : 'Request failed. Please try again.')
   }
   return result
+}
+
+export const nicknamePattern = '[A-Za-z]{1,8}'
+
+export async function waitForSignIn(id: string, result: AuthStatus, signal: AbortSignal) {
+  for (let attempt = 0; result.status === 'pending' && !signal.aborted; attempt += 1) {
+    if (attempt === 60) throw new Error('The sign-in request expired. Start again for a new request.')
+    await new Promise(resolve => window.setTimeout(resolve, 1600))
+    if (!signal.aborted) result = await api<AuthStatus>('/email/status', 'POST', { id })
+  }
 }

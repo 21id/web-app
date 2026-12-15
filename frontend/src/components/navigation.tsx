@@ -12,14 +12,12 @@ const moreLinks = [
   { href: '/devices', text: 'Devices', icon: Laptop },
   { href: '/accounts', text: 'Accounts', icon: Link2 },
   { href: '/access', text: 'Connected apps', icon: KeyRound },
-  { href: '/apps/new', text: 'Create an app', icon: AppWindow },
+  { href: '/apps', text: 'Student apps', icon: AppWindow },
 ]
 
 const desktopLinks = [
   ...mainLinks,
-  ...moreLinks.slice(0, 3),
-  { href: '/apps', text: 'Student apps', icon: AppWindow },
-  { href: '/scan', text: 'Scan sign-in QR', icon: ScanLine },
+  ...moreLinks,
 ]
 
 export function AccountNavigation({ path, student }: { path: string; student: Student }) {
@@ -29,13 +27,16 @@ export function AccountNavigation({ path, student }: { path: string; student: St
 
   return <>
     <aside className="sidebar">
-      <a href="/" className="home-link"><Brand /><span>Student account</span></a>
+      <a href="/" className="home-link"><Brand /></a>
       <nav className="sidebar-nav" aria-label="Student account">
         {desktopLinks.map(({ href, text, icon: Icon }) => <a key={href} href={href} aria-current={href === active ? 'page' : undefined}><Icon size={19} aria-hidden />{text}</a>)}
       </nav>
       <div className="sidebar-account"><Avatar url={student.photo_url} nickname={student.nickname} /><div><strong>{student.nickname}</strong><span>{student.campus}</span></div></div>
-      <a href="/scan" className="icon-button mobile-scan" aria-label="Scan sign-in QR" aria-current={active === '/scan' ? 'page' : undefined}><ScanLine size={22} aria-hidden /></a>
     </aside>
+    <header className="mobile-header glass">
+      <a href="/" className="home-link"><Brand /></a>
+      <a href="/scan" className="icon-button mobile-scan" aria-label="Scan sign-in QR" aria-current={active === '/scan' ? 'page' : undefined}><ScanLine size={22} aria-hidden /></a>
+    </header>
     <nav className="mobile-nav glass" aria-label="Student account">
       {mainLinks.map(({ href, text, icon: Icon }) => <a key={href} className="mobile-nav-item" href={href} aria-current={href === active ? 'page' : undefined}>
         <span className="mobile-nav-icon"><Icon size={20} aria-hidden /></span>{text}
