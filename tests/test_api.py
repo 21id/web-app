@@ -221,7 +221,9 @@ def test_approval_devices_are_scoped_to_student(client):
         transport=httpx.MockTransport(respond), base_url="https://hydra"
     )
     assert client.get("/api/me").json()["grants"][0]["devices"] == ["Firefox on macOS"]
+    assert client.get("/api/me").json()["signed_in"][0]["client_id"] == "abc"
     assert client.delete("/api/grants/abc").is_success
+    assert client.get("/api/me").json()["signed_in"] == []
 
 
 def test_private_photo_replacement(client):
@@ -316,3 +318,175 @@ def test_review_flag_preserves_existing_metadata():
         change = hydra.patch.call_args.kwargs["json"][0]
         assert change["path"] == "/metadata"
         assert change["value"] == {"room": "Lab", "security_reviewed": state}
+
+
+@pytest.fixture
+def demo(client, monkeypatch):
+    monkeypatch.setattr(app.state, "synthetic_demo", True, raising=False)
+    monkeypatch.setattr(app.state, "otp_secret", b"x" * 32, raising=False)
+    return client
+
+
+def test_email_identity_and_link(demo):
+    from web21.onboarding import digest
+
+    start = demo.post("/api/email/start", json={"nickname": "Fresh"}).json()
+    body = {"id": start["id"], "code": start["demo_code"]}
+    other = TestClient(app, base_url="https://test", headers={"X-21ID": "1"})
+    assert other.post("/api/email/verify", json=body).status_code == 400
+    assert demo.post("/api/email/verify", json=body).json() == {"status": "ready"}
+    assert demo.post("/api/email/verify", json=body).status_code == 400
+    me = demo.get("/api/me").json()
+    assert me["nickname"] == "fresh" and not me["telegram_linked"]
+    link = demo.post("/api/telegram-link").json()
+    assert link["url"].startswith("https://t.me/id_21bot?start=link_")
+    secret = link["url"].split("link_")[1]
+    assert app.state.db.web_links.find_one({"_id": digest(secret)})[
+        "subject"
+    ] == ObjectId(me["id"])
+
+
+def test_email_limit(demo):
+    start = demo.post("/api/email/start", json={"nickname": "student"}).json()
+    body = {
+        "id": start["id"],
+        "code": str((int(start["demo_code"]) + 1) % 1000000).zfill(6),
+    }
+    for _ in range(5):
+        assert demo.post("/api/email/verify", json=body).status_code == 400
+    body["code"] = start["demo_code"]
+    assert demo.post("/api/email/verify", json=body).status_code == 400
+
+
+def test_face_consent_and_match(demo, monkeypatch):
+    demo.post("/api/login", json=signed())
+    body = {"nickname": "student", "consent": True, "enroll": True}
+    assert demo.post("/api/face/start", json=body).status_code == 503
+    cfg = app.state.settings
+    cfg.face_endpoint = "https://provider.invalid"
+    cfg.face_key = "key"
+    cfg.face_threshold = 0.9
+    assert (
+        demo.post("/api/face/start", json={**body, "consent": False}).status_code == 400
+    )
+
+    def capture(**changes):
+        start = demo.post("/api/face/start", json=body).json()
+        evidence = dict(
+            challenge=start["id"],
+            directions=start["directions"],
+            nickname="student",
+            live=True,
+            single_face=True,
+            reference=[1.0] * 128,
+            capture=[1.0] * 128,
+        )
+        evidence.update(changes)
+        result = Mock()
+        result.raise_for_status.return_value.json.return_value = evidence
+        monkeypatch.setattr(httpx, "post", lambda *a, **kw: result)
+
+        def finish():
+            return demo.post(
+                "/api/face/finish",
+                data={"id": start["id"]},
+                files={"video": ("a.webm", b"sample", "video/webm")},
+            )
+
+        status = finish().status_code
+        assert finish().status_code == 410
+        return status
+
+    assert capture(live=False) == 403
+    assert capture(directions=[]) == 403
+    assert capture(capture=[-1.0] * 128) == 403
+    assert capture() == 200
+    assert demo.get("/api/me").json()["face_enrolled"]
+    body["enroll"] = False
+    assert capture() == 200
+    assert demo.delete("/api/face").is_success
+    assert demo.get("/api/me").status_code == 401
+    assert capture() == 403
+
+
+def test_single_use_verification(client):
+    client.post("/api/login", json=signed())
+    db = app.state.db
+    assert client.post("/api/verification").status_code == 409
+    configure(db, "TAS", "TSH", "Alpha", 2)
+    issue(db, db.user.find_one(), None)
+
+    def create():
+        return {"token": client.post("/api/verification").json()["url"].split("#")[1]}
+
+    first, second = create(), create()
+    assert client.post("/api/verify", json=first).status_code == 410
+    assert client.post("/api/verify", json=second).json()["nickname"] == "student"
+    assert client.post("/api/verify", json=second).status_code == 410
+
+
+def test_sandbox(demo):
+    demo.post("/api/login", json=signed())
+    data = dict(
+        name="Atlas",
+        url="https://example.org",
+        domain="example.org",
+        redirect_uri="https://example.org/callback",
+        scopes=["openid", "profile"],
+        description="Login",
+    )
+    app_data = demo.post("/api/apps", json=data).json()
+    path = "/api/apps/" + app_data["id"]
+    assert app_data["test_client_id"] and app_data["status"] == "pending"
+
+    def issue_token():
+        return {
+            "Authorization": "Bearer " + demo.post(path + "/test-token").json()["token"]
+        }
+
+    old, new = issue_token(), issue_token()
+    assert demo.post("/api/test/userinfo", headers=old).status_code == 401
+    info = demo.post("/api/test/userinfo", headers=new).json()
+    assert (
+        info["sandbox"] and info["login"] == "testuser" and "personal_email" not in info
+    )
+    app.state.db.user.insert_one(
+        dict(nickname="peer", telegram_id=999, is_verified=True)
+    )
+    assert demo.post(path + "/testers", json={"nickname": "peer"}).is_success
+    assert demo.post(path + "/testers", json={"nickname": "peer"}).status_code == 409
+    assert app.state.db.web_test_invites.find_one()["status"] == "pending"
+
+
+def test_new_email_waits_for_school(client, monkeypatch):
+    from web21 import onboarding
+
+    cfg = app.state.settings
+    cfg.smtp_host = cfg.smtp_sender = cfg.smtp_login = cfg.smtp_password = "test"
+    cfg.otp_key = "a" * 32
+    monkeypatch.setattr(app.state, "otp_secret", cfg.otp_key.encode(), raising=False)
+    redis = Mock()
+    monkeypatch.setattr(app.state, "redis", redis, raising=False)
+    send = Mock()
+    monkeypatch.setattr(onboarding, "send_email", send)
+    start = client.post("/api/email/start", json={"nickname": "newbie"}).json()
+    assert list(start) == ["id"]
+    assert send.call_args.args[1] == "newbie"
+    body = {**start, "code": send.call_args.args[2]}
+    assert client.post("/api/email/verify", json=body).json() == {"status": "pending"}
+    assert client.get("/api/me").status_code == 401
+    db = app.state.db
+    subject = db.user.insert_one(
+        dict(nickname="newbie", is_verified=True, campus={"short_name": "TAS"})
+    ).inserted_id
+    db.web_onboarding.update_one(
+        {"_id": start["id"]}, {"$set": {"subject": subject, "status": "ready"}}
+    )
+    assert client.post("/api/email/status", json=start).json() == {"status": "ready"}
+    assert client.post("/api/email/status", json=start).status_code == 410
+    assert client.get("/api/me").json()["id"] == str(subject)
+    redis.set.return_value = False
+    assert (
+        client.post("/api/email/start", json={"nickname": "newbie"}).status_code == 429
+    )
+    send.assert_called_once()
