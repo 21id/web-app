@@ -91,7 +91,7 @@ The portal sends a six-digit code only to the nickname's school mailbox. Redis l
 
 Enrollment and replacement require a fresh school email or Telegram sign-in. The randomized head movements are a basic motion challenge, **not a validated presentation-attack detector**; recordings, masks, or other sophisticated attacks may defeat it. Model accuracy, thresholds, motion directions, accessibility, bias, and deployment security require independent validation before use. The service fails closed if the models, checksums, key or dependencies are missing. Email and Telegram remain available.
 
-Captures are processed locally and discarded. The portal stores an encrypted reference embedding with the enrollment consent time. Revocation removes the reference, face-authenticated device memberships, and pending face handoffs. Disable request body logging across the deployment.
+Captures are processed locally and discarded. To reject identical uploads across challenges, the portal retains a keyed digest of each capture indefinitely; rotating the face encryption key also resets this replay protection. Re-encoded or newly recorded video can bypass this check. The portal stores an encrypted reference embedding with the enrollment consent time. Revocation removes the reference, face-authenticated device memberships, and pending face handoffs. Disable request body logging across the deployment.
 
 ### Verification and development
 

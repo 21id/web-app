@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Reject exact face capture replays across challenges and expand randomized motion sequences.
+
 - Add authenticated School 21 campus and self-data gateway with a local wave catalog.
 
 - Split owner and administrator management routes and add administrator-only ID card numbering settings.

@@ -368,6 +368,7 @@ def test_face_requires_local_verifier_and_fresh_proof(demo, monkeypatch):
     monkeypatch.setattr(face_engine, "encrypt", lambda cfg, value: "encrypted")
     monkeypatch.setattr(face_engine, "decrypt", lambda cfg, value: [1.0, 0.0])
     app.state.settings.face_threshold = 0.9
+    app.state.settings.face_encryption_key = "test-key"
     start = demo.post("/api/face/start", json=body)
     assert start.status_code == 200
     capture = {
@@ -377,14 +378,34 @@ def test_face_requires_local_verifier_and_fresh_proof(demo, monkeypatch):
     assert demo.post("/api/face/finish", **capture).status_code == 200
     assert demo.post("/api/face/finish", **capture).status_code == 410
     assert demo.get("/api/me").json()["face_enrolled"]
-    assert demo.post("/api/face/start", json=body).status_code == 403
+    assert demo.post("/api/face/start", json=body).status_code == 428
     body["enroll"] = False
     login = demo.post("/api/face/start", json=body)
     assert login.status_code == 200
     capture["data"] = {"id": login.json()["id"]}
+    assert demo.post("/api/face/finish", **capture).status_code == 403
+    login = demo.post("/api/face/start", json=body)
+    capture["data"] = {"id": login.json()["id"]}
+    capture["files"] = {"video": ("a.webm", b"new capture", "video/webm")}
     assert demo.post("/api/face/finish", **capture).status_code == 200
     assert demo.delete("/api/face").is_success
     assert demo.post("/api/face/start", json=body).status_code == 403
+
+
+def test_face_rate_limit_preserves_enrollment_proof(demo, monkeypatch):
+    from web21 import face, face_engine
+
+    demo.post("/api/login", json=signed())
+    monkeypatch.setattr(face_engine, "available", lambda cfg: True)
+    body = {"nickname": "student", "consent": True, "enroll": True}
+
+    def blocked(*args):
+        raise HTTPException(429, "Please wait")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(face, "limited", blocked)
+        assert demo.post("/api/face/start", json=body).status_code == 429
+    assert demo.post("/api/face/start", json=body).status_code == 200
 
 
 def test_face_revocation_invalidates_inflight_enrollment(demo, monkeypatch):
@@ -393,6 +414,7 @@ def test_face_revocation_invalidates_inflight_enrollment(demo, monkeypatch):
     demo.post("/api/login", json=signed())
     monkeypatch.setattr(face_engine, "available", lambda cfg: True)
     monkeypatch.setattr(face_engine, "encrypt", lambda cfg, value: "encrypted")
+    app.state.settings.face_encryption_key = "test-key"
     start = demo.post(
         "/api/face/start", json={"nickname": "student", "enroll": True, "consent": True}
     ).json()

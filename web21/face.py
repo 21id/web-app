@@ -1,10 +1,13 @@
 """Local face capture and comparison against an enrolled reference."""
 
+import hashlib
+import hmac
 import secrets
 from datetime import timedelta
 
 from fastapi import APIRouter, Form, HTTPException, Request, Response, UploadFile
 from pydantic import StrictBool
+from pymongo.errors import DuplicateKeyError
 
 from . import face_engine
 from .onboarding import Nickname, begin, complete, limited, match
@@ -38,17 +41,21 @@ def start(payload: Start, request: Request, response: Response):
         if user["nickname"] != nick:
             raise HTTPException(403, "Choose your own account")
         subject = user["_id"]
-        grant = state.db.web_devices.update_one(
-            {
-                "_id": device["_id"],
-                "face_reauth.subject": subject,
-                "face_reauth.at": {"$gt": now() - timedelta(minutes=5)},
-            },
-            {"$unset": {"face_reauth": ""}},
-        )
-        if not grant.modified_count:
+        grant_query = {
+            "_id": device["_id"],
+            "face_reauth.subject": subject,
+            "face_reauth.at": {"$gt": now() - timedelta(minutes=5)},
+        }
+        if not state.db.web_devices.find_one(grant_query):
             raise HTTPException(
-                403, "Sign in again with school email or Telegram before enrolling"
+                428, "Sign in again with school email or Telegram before enrolling"
+            )
+        limited(state, "face:" + nick, 30)
+        if not state.db.web_devices.update_one(
+            grant_query, {"$unset": {"face_reauth": ""}}
+        ).modified_count:
+            raise HTTPException(
+                428, "Sign in again with school email or Telegram before enrolling"
             )
     else:
         user = state.db.user.find_one({"nickname": nick, "is_verified": True})
@@ -57,13 +64,20 @@ def start(payload: Start, request: Request, response: Response):
         ):
             raise HTTPException(403, "Face ID is not enrolled")
         subject = user["_id"]
+        limited(state, "face:" + nick, 30)
     state.db.web_profiles.update_one(
         {"_id": subject}, {"$setOnInsert": {"face_generation": 0}}, upsert=True
     )
     profile = state.db.web_profiles.find_one({"_id": subject})
     generation = profile.get("face_generation", 0)
-    limited(state, "face:" + nick, 30)
-    directions = secrets.SystemRandom().sample(["left", "right", "up", "down"], 4)
+    choices = ["left", "right", "up", "down"]
+    directions = []
+    for _ in range(4):
+        directions.append(
+            secrets.choice(
+                [d for d in choices if not directions or d != directions[-1]]
+            )
+        )
     row = begin(
         request,
         response,
@@ -103,6 +117,13 @@ def finish(
         or (video.content_type or "").split(";")[0] not in ("video/mp4", "video/webm")
     ):
         raise HTTPException(422, "Capture a WebM or MP4 video up to 12 MiB")
+    digest = hmac.new(
+        state.settings.face_encryption_key.encode(), raw, hashlib.sha256
+    ).hexdigest()
+    try:
+        state.db.web_face_captures.insert_one({"_id": digest})
+    except DuplicateKeyError:
+        raise HTTPException(403, "Could not verify this capture") from None
     try:
         embedding = face_engine.inspect(state.settings, raw, row["directions"])
         if embedding is None or row["expires_at"] <= now():
