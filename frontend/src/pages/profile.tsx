@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { BadgeCheck, Camera, CreditCard, ImagePlus, MapPin, Pencil, ScanFace, Send, Users, Waves } from 'lucide-react'
 import type { Save, Student } from '../api'
-import { TelegramLink } from '../auth'
+import { EmailSignIn, TelegramLink } from '../auth'
 import { CameraCapture } from '../components/camera'
 import { FaceCapture, FaceIntro, FacePractice } from '../components/face'
 import { PhotoCrop } from '../components/photo-crop'
@@ -25,7 +25,7 @@ export function Profile({ student, save, reload, faceAvailable, facePractice, bu
   const [cameraOpen, setCameraOpen] = useState(false)
   const [photo, setPhoto] = useState<File>()
   const [fromCamera, setFromCamera] = useState(false)
-  const [faceDialog, setFaceDialog] = useState<'intro' | 'capture' | 'practice' | 'remove' | ''>(() => student.face_enrolled || !faceAvailable || facePromptSeen(student.id) ? '' : 'intro')
+  const [faceDialog, setFaceDialog] = useState<'intro' | 'capture' | 'reauthenticate' | 'practice' | 'remove' | ''>(() => student.face_enrolled || !faceAvailable || facePromptSeen(student.id) ? '' : 'intro')
   const upload = useRef<HTMLInputElement>(null)
   const camera = useRef<HTMLInputElement>(null)
   const fullName = [student.name, student.surname].filter(Boolean).join(' ')
@@ -113,7 +113,8 @@ export function Profile({ student, save, reload, faceAvailable, facePractice, bu
     </div>
     {faceDialog === 'intro' && <FaceIntro available={faceAvailable} practice={facePractice} tryCamera={()=>setFaceDialog('practice')} nickname={student.nickname} photo={student.photo_url} start={() => setFaceDialog(faceAvailable ? 'capture' : 'practice')} close={closeFace} />}
     {faceDialog === 'practice' && facePractice && <FacePractice close={closeFace} />}
-    {faceDialog === 'capture' && faceAvailable && <Dialog title="Set up Face ID" close={closeFace}><FaceCapture nickname={student.nickname} enroll account={student.id} cancel={closeFace} complete={async () => { await reload(); closeFace() }} /></Dialog>}
+    {faceDialog === 'capture' && faceAvailable && <Dialog title="Set up Face ID" close={closeFace}><FaceCapture nickname={student.nickname} enroll account={student.id} cancel={closeFace} reauthenticate={() => setFaceDialog('reauthenticate')} complete={async () => { await reload(); closeFace() }} /></Dialog>}
+    {faceDialog === 'reauthenticate' && faceAvailable && <Dialog title="Verify school email for Face ID" close={closeFace}><EmailSignIn nickname={student.nickname} complete={async () => setFaceDialog('capture')} /></Dialog>}
     {faceDialog === 'remove' && <Dialog title="Remove Face ID?" close={closeFace}><p className="muted">You’ll need to set up Face ID again before you can sign in with your camera.</p><ErrorMessage>{error}</ErrorMessage><div className="dialog-actions"><Button onClick={closeFace}>Cancel</Button><Button variant="danger" disabled={busy} onClick={async () => { if (await save('/face', 'DELETE')) closeFace() }}>{busy ? 'Removing…' : 'Remove Face ID'}</Button></div></Dialog>}
     {editing && <Dialog title="Edit profile" close={() => setEditing(false)}><form className="form" onSubmit={update}>
       <div className="field-grid"><label>Given name<input name="name" autoComplete="given-name" maxLength={80} defaultValue={student.name} /></label><label>Surname<input name="surname" autoComplete="family-name" maxLength={80} defaultValue={student.surname} /></label></div>

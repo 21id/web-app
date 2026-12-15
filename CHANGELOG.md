@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Let students verify their school email again from Face ID setup after their authorization expires or a capture fails.
+
 - Reject exact face capture replays across challenges and expand randomized motion sequences.
 
 - Add authenticated School 21 campus and self-data gateway with a local wave catalog.

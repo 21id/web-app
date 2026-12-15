@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Camera, ScanFace, ShieldCheck, UserRound, LockKeyhole } from 'lucide-react'
-import { api, waitForSignIn } from '../api'
+import { api, RequestError, waitForSignIn } from '../api'
 import type { AuthStatus } from '../api'
 import { Avatar, Button, Dialog, ErrorMessage } from './ui'
 import './face.css'
@@ -35,12 +35,15 @@ function FaceSlider({ activate, practice = false }: { activate: () => void; prac
   </div>
 }
 
-export function FaceIntro({ available, practice, nickname, photo, close, start, tryCamera }: {
-  available?: boolean; practice?: boolean; nickname?: string; photo?: string; tryCamera?: () => void; close: () => void; start: () => void
+export function FaceIntro({ available, practice, signingIn, nickname, photo, close, start, tryCamera }: {
+  available?: boolean; practice?: boolean; signingIn?: boolean; nickname?: string; photo?: string; tryCamera?: () => void; close: () => void; start: () => void
 }) {
-  return <Dialog title={available ? 'Set up 21ID Face ID' : practice ? 'Face ID camera practice' : '21ID Face ID'} close={close}>
+  return <Dialog title={available ? signingIn ? 'Sign in with 21ID Face ID' : 'Set up 21ID Face ID' : practice ? 'Face ID camera practice' : '21ID Face ID'} close={close}>
     <div className="face-illustration" aria-hidden><div className="face-orbit" /><div className="face-emblem"><Avatar url={photo} nickname={nickname ?? ''} /><ScanFace size={113} strokeWidth={1.1} /></div><span><ShieldCheck size={23} /></span></div>
-    {available ? <>
+    {available && signingIn ? <div className="face-intro-actions">
+      <p className="muted" id="face-consent-note">By sliding to agree, you consent to 21ID comparing this camera capture with your enrolled face reference.</p>
+      <FaceSlider activate={start} />
+    </div> : available ? <>
       <ul className="face-benefits">
         <li><span className="tile-icon"><ScanFace size={21} aria-hidden /></span><div><strong>Sign in with your face</strong><p>Enrollment captures an encrypted face reference. Sign in again with school email or Telegram before setup or replacement.</p></div></li>
         <li><span className="tile-icon"><ShieldCheck size={21} aria-hidden /></span><div><strong>Confirm you’re present</strong><p>Follow a short series of head movements. This check may not stop sophisticated impersonation.</p></div></li>
@@ -120,8 +123,8 @@ export function FacePractice({ close }: { close: () => void }) {
   </Dialog>
 }
 
-export function FaceCapture({ nickname, enroll = false, account, consent = true, complete, cancel }: {
-  nickname: string; enroll?: boolean; account?: string; consent?: boolean; complete: () => Promise<void>; cancel: () => void
+export function FaceCapture({ nickname, enroll = false, account, consent = true, complete, cancel, reauthenticate }: {
+  nickname: string; enroll?: boolean; account?: string; consent?: boolean; complete: () => Promise<void>; cancel: () => void; reauthenticate?: () => void
 }) {
   const video = useRef<HTMLVideoElement>(null)
   const operation = useRef<AbortController>(null)
@@ -129,6 +132,7 @@ export function FaceCapture({ nickname, enroll = false, account, consent = true,
   const [phase, setPhase] = useState<'idle' | 'starting' | 'recording' | 'checking'>('idle')
   const [step, setStep] = useState({ current: 0, length: 0, pose: 'center' as Pose })
   const [error, setError] = useState('')
+  const [needsProof, setNeedsProof] = useState(false)
   const cameraError = useFaceCamera(video, true)
   useEffect(() => () => operation.current?.abort(), [])
 
@@ -140,8 +144,10 @@ export function FaceCapture({ nickname, enroll = false, account, consent = true,
     operation.current = controller
     setError('')
     setPhase('starting')
+    let started = false
     try {
       const challenge = await api<Challenge>('/face/start', 'POST', { nickname, enroll, consent }, account)
+      started = true
       if (signal.aborted) return
       const directions: Pose[] = ['center', ...challenge.directions]
       if (directions.length < 2 || directions.some(direction => !Object.hasOwn(poses, direction))) throw new Error('The camera instructions are unavailable. Try again.')
@@ -177,7 +183,10 @@ export function FaceCapture({ nickname, enroll = false, account, consent = true,
       await waitForSignIn(challenge.id, result, signal)
       if (!signal.aborted) await complete()
     } catch (error) {
-      if (!signal.aborted) setError(error instanceof Error ? error.message : 'Face verification failed. Try again.')
+      if (!signal.aborted) {
+        setError(error instanceof Error ? error.message : 'Face verification failed. Try again.')
+        setNeedsProof(enroll && (started || error instanceof RequestError && error.status === 428))
+      }
     } finally {
       controller.abort()
       operation.current = null
@@ -194,6 +203,8 @@ export function FaceCapture({ nickname, enroll = false, account, consent = true,
       {phase === 'recording' && <span className="face-recording">Recording</span>}
     </div>}
     <ErrorMessage>{cameraError || error}</ErrorMessage>
-    <div className="dialog-actions"><Button onClick={cancel}>Cancel</Button>{!cameraError && <Button icon={Camera} variant="primary" disabled={!ready || phase !== 'idle'} onClick={() => { void record() }}>{phase === 'starting' ? 'Starting…' : phase === 'checking' ? 'Checking…' : 'Start camera check'}</Button>}</div>
+    <div className="dialog-actions"><Button onClick={cancel}>Cancel</Button>{needsProof && reauthenticate
+      ? <Button variant="primary" onClick={reauthenticate}>Verify school email again</Button>
+      : !cameraError && <Button icon={Camera} variant="primary" disabled={!ready || phase !== 'idle'} onClick={() => { void record() }}>{phase === 'starting' ? 'Starting…' : phase === 'checking' ? 'Checking…' : 'Start camera check'}</Button>}</div>
   </div>
 }

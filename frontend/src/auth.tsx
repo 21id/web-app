@@ -89,7 +89,7 @@ export function TelegramLink({ account }: { account: string }) {
   </div>
 }
 
-function EmailSignIn({ nickname, complete }: { nickname: string; complete: () => Promise<void> }) {
+export function EmailSignIn({ nickname, complete }: { nickname: string; complete: () => Promise<void> }) {
   const [challenge, setChallenge] = useState<{ id: string; demo_code?: string }>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -169,7 +169,7 @@ export function SignIn({ signIn, complete, error, waiting, retry, scan = false, 
         {faceAvailable && <Button icon={ScanFace} onClick={() => select('face')}>Continue with Face ID</Button>}
         <Button icon={Send} onClick={() => select('telegram')}>Continue with Telegram</Button>
       </div>}
-    {method === 'face' && identified && !faceConsent && <FaceIntro available={faceAvailable} start={() => setFaceConsent(true)} close={() => select()} />}
+    {method === 'face' && identified && !faceConsent && <FaceIntro available={faceAvailable} signingIn start={() => setFaceConsent(true)} close={() => select()} />}
     {!waiting && method && <Button className="signin-back" icon={ArrowLeft} onClick={() => select()}>Other sign-in methods</Button>}
   </div></main>
 }
