@@ -39,6 +39,7 @@ jobs:
       security-events: write
       actions: read
     strategy:
+      fail-fast: false
       matrix:
         language: [python, javascript-typescript]
     steps:
@@ -63,7 +64,7 @@ jobs:
                 .locations[0].physicalLocation.artifactLocation.uri == "web21/keys.py" and
                 (.locations[0].physicalLocation.region.startLine == 11 or
                  .locations[0].physicalLocation.region.startLine == 12)) | not)
-            ] | if length == 0 then true else error(map(.ruleId) | join(", ")) end
+            ] | if length == 0 then true else error("CodeQL findings:\n" + (map("\(.ruleId) \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine // "?") \(.message.text)") | join("\n"))) end
           ' reports/*.sarif
   images:
     runs-on: ubuntu-latest

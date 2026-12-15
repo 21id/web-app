@@ -19,7 +19,7 @@ from .test_login import signed
     not os.getenv("TEST_MONGO_URI"), reason="Requires a Mongo replica set"
 )
 def test_parallel_issuance():
-    with MongoClient(os.environ["TEST_MONGO_URI"]) as client:
+    with MongoClient(os.environ["TEST_MONGO_URI"], tz_aware=True) as client:
         db = client["issuance_test_" + uuid4().hex]
         try:
             indexes(db)
@@ -70,7 +70,7 @@ def test_student_http_card_and_physical_application(client, monkeypatch):
             store.get_object.side_effect = lambda **kw: {"Body": BytesIO(b"photo")}
             store.generate_presigned_url.return_value = "https://example.org/image"
             monkeypatch.setattr(state, "s3", store, raising=False)
-            monkeypatch.setattr(state.settings, "s3_bucket", "test")
+            monkeypatch.setattr(state.settings, "s3_bucket", "test", raising=False)
 
             assert client.post("/api/login", json=signed()).is_success
             assert client.post("/api/card").is_success
