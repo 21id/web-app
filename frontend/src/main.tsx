@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/manrope'
 import { api, RequestError } from './api'
-import type { Save, Student } from './api'
-import { SignIn } from './auth'
+import type { Save, Student, WebConfig } from './api'
+import { SignIn, SignInHandoff } from './auth'
 import { AccountNavigation } from './components/navigation'
 import { Brand, ErrorMessage } from './components/ui'
 import { Applications } from './pages/apps'
 import { CardPage, PublicProfile } from './pages/card'
+import { VerifyStudent } from './pages/verify'
 import { Profile } from './pages/profile'
 import { ScanPage } from './pages/scan'
 import { Settings } from './pages/settings'
@@ -15,6 +16,10 @@ import type { SettingsPage } from './pages/settings'
 import './style.css'
 
 const route = location.pathname.replace(/\/$/, '') || '/'
+const params = new URLSearchParams(location.search)
+const challenge = route === '/signin' ? params.get('challenge') || '' : ''
+const requested = params.get('method')
+const requestedMethod = requested === 'email' || requested === 'face' || requested === 'telegram' ? requested : undefined
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.'
@@ -22,12 +27,21 @@ function errorMessage(error: unknown) {
 
 function AccountApp() {
   const [student, setStudent] = useState<Student>()
+  const [config, setConfig] = useState<WebConfig>()
+  const [appName, setAppName] = useState('')
+  const [choosingMethod, setChoosingMethod] = useState(Boolean(challenge && requestedMethod))
+  const [usedMethodHint, setUsedMethodHint] = useState(false)
+  const [loginInfoError, setLoginInfoError] = useState('')
   const [starting, setStarting] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const operation = useRef(false)
 
   const reload = useCallback(async () => setStudent(await api<Student>('/me')), [])
+  const completeLogin = useCallback(async () => {
+    await reload()
+    setChoosingMethod(false)
+  }, [reload])
   const login = useCallback(async (data: { init_data: string } | { telegram: Record<string, unknown> }) => {
     if (operation.current) return
     operation.current = true
@@ -35,19 +49,24 @@ function AccountApp() {
     setError('')
     try {
       await api('/login', 'POST', data)
-      await reload()
+      await completeLogin()
     } catch (error) {
       setError(errorMessage(error))
     } finally {
       operation.current = false
       setBusy(false)
     }
-  }, [reload])
+  }, [completeLogin])
   const widgetLogin = useCallback((user: Record<string, unknown>) => login({ telegram: user }), [login])
   const miniAppLogin = useCallback(async () => {
     const data = window.Telegram?.WebApp?.initData
     if (data) await login({ init_data: data })
   }, [login])
+
+  useEffect(() => {
+    void api<WebConfig>('/config').then(setConfig).catch(() => undefined)
+    if (challenge) void api<{ name: string }>(`/login-info?challenge=${encodeURIComponent(challenge)}`).then(result => setAppName(result.name)).catch(error => setLoginInfoError(errorMessage(error)))
+  }, [])
 
   useEffect(() => {
     const telegram = window.Telegram?.WebApp
@@ -58,7 +77,9 @@ function AccountApp() {
       telegram.setBackgroundColor?.('#161616')
     }
     void reload().catch(async (error: unknown) => {
-      if (error instanceof RequestError && error.status === 401) await miniAppLogin()
+      if (error instanceof RequestError && error.status === 401) {
+        if (!challenge) await miniAppLogin()
+      }
       else setError(errorMessage(error))
     }).finally(() => setStarting(false))
   }, [miniAppLogin, reload])
@@ -82,8 +103,15 @@ function AccountApp() {
     }
   }
 
-  if (starting) return <main className="standalone"><div className="standalone-card"><Brand /><p role="status">Loading your account…</p></div></main>
-  if (!student) return <SignIn signIn={widgetLogin} error={error} waiting={busy} retry={() => { void miniAppLogin() }} scan={route === '/scan'} />
+  if (starting || (challenge && !appName && !loginInfoError)) return <main className="standalone"><div className="standalone-card"><Brand /><p role="status">Loading your account…</p></div></main>
+  if (loginInfoError) return <main className="standalone"><div className="standalone-card"><Brand /><h1>Sign-in request unavailable</h1><ErrorMessage>{loginInfoError}</ErrorMessage><a className="button" href="/">Open 21ID</a></div></main>
+  if (!student || choosingMethod) return <SignIn signIn={widgetLogin} complete={completeLogin} error={error}
+    waiting={busy} retry={() => { void miniAppLogin() }} scan={route === '/scan'} appName={appName}
+    initialMethod={usedMethodHint ? undefined : requestedMethod} faceAvailable={config?.face_available} />
+  if (challenge) return <SignInHandoff student={student} challenge={challenge} appName={appName} chooseAccount={params.get('switch') === '1' && !usedMethodHint} switchAccount={() => {
+    setUsedMethodHint(true)
+    setChoosingMethod(true)
+  }} />
 
   const active = route.startsWith('/apps/') ? '/apps' : route
   const settingsPage = route === '/accounts' || route === '/devices' || route === '/access' ? route as `/${SettingsPage}` : ''
@@ -95,12 +123,12 @@ function AccountApp() {
       {route === '/card' ? <CardPage student={student} save={save} busy={busy} />
         : route === '/scan' ? <ScanPage key={student.id} account={student.id} />
           : settingsPage ? <Settings key={`${settingsPage}-${student.id}`} page={settingsPage.slice(1) as SettingsPage} student={student} save={save} signIn={widgetLogin} busy={busy} error={error} />
-          : active === '/apps' ? <Applications apps={student.apps} path={route} save={save} busy={busy} error={error} />
-            : <Profile key={student.id} student={student} save={save} busy={busy} error={error} />}
+          : active === '/apps' ? <Applications apps={student.apps} account={student.id} path={route} save={save} busy={busy} error={error} />
+            : <Profile key={student.id} student={student} save={save} reload={reload} faceAvailable={config?.face_available} busy={busy} error={error} />}
     </main>
   </div>
 }
 
 const publicId = /^\/p\/([a-f0-9]{24})$/i.exec(route)?.[1]
 const mount = document.getElementById('root')
-if (mount) createRoot(mount).render(route.startsWith('/p/') ? <PublicProfile id={publicId ?? ''} /> : <AccountApp />)
+if (mount) createRoot(mount).render(route.startsWith('/p/') ? <PublicProfile id={publicId ?? ''} /> : route === '/verify' ? <VerifyStudent /> : <AccountApp />)

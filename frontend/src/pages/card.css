@@ -1,15 +1,26 @@
+@font-face {
+  font-family: '21ID OCR-B';
+  src: url('../assets/ocr-b.otf') format('opentype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
 .id-card-stage { width: min(100%, 760px); }
-.id-card-viewport { width: 100%; aspect-ratio: 8560 / 5398; perspective: 1800px; }
+.id-card-viewport { position: relative; width: 100%; aspect-ratio: 8560 / 5398; perspective: 1800px; }
 .id-card-rotor { position: relative; height: 100%; transform-style: preserve-3d; transition: transform 620ms cubic-bezier(.22, .72, .22, 1); }
-.id-card-rotor.is-flipped { transform: rotateY(180deg); }
+.id-card-rotor.is-dragging { transition: none; }
 .id-card-face { position: absolute; inset: 0; overflow: hidden; border-radius: 3.7383% / 5.9281%; box-shadow: 0 14px 34px #0005; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
 .id-card-front { transform: rotateY(0); }
 .id-card-back { transform: rotateY(180deg); }
 .id-card-artwork { display: block; width: 100%; height: 100%; isolation: isolate; }
-.id-card-value, .id-card-machine-text { font-family: ui-monospace, monospace; font-weight: 500; }
+.id-card-value { font-family: Consolas, "Cascadia Mono", "SF Mono", ui-monospace, monospace; font-weight: 400; }
 .id-card-value { fill: #000; }
 .id-card-campus-label { fill: #2f6f50; font-size: 164px; font-weight: 750; }
-.id-card-machine-text { fill: #0e472b; font-size: 350px; font-weight: 700; }
+.id-card-machine-text { font-family: "21ID OCR-B", "OCR-B", Consolas, ui-monospace, monospace; fill: #0e472b; font-size: 290px; font-weight: 400; }
+.id-card-flip { position: absolute; inset: 0; border-radius: 3.7383% / 5.9281%; border: 0; background: transparent; touch-action: pan-y; }
+.id-card-flip:not(:disabled) { cursor: grab; }
+.id-card-flip:active:not(:disabled) { cursor: grabbing; }
 .id-card-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 21px; }
 
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
@@ -19,4 +30,19 @@
 
 @media (prefers-reduced-motion: reduce) {
   .id-card-rotor { transition: none; }
+  .id-card-rotor.is-dragging:not(.is-flipped) { transform: none !important; }
+  .id-card-rotor.is-dragging.is-flipped { transform: rotateY(180deg) !important; }
 }
+
+.verification-panel { margin-top: 24px; }
+.verification-layout { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; }
+.verification-copy { display: grid; flex: 1 1 180px; gap: 8px; }
+.verification-copy .notice { margin: 0; }
+.verification-code { position: relative; isolation: isolate; flex: none; display: grid; place-items: center; width: min(216px, 100%); aspect-ratio: 1; border-radius: 13px; background: #fff; overflow: hidden; }
+.verification-code > svg { width: 100%; height: 100%; }
+.verification-code:not(.is-active) > svg { filter: blur(7px); opacity: .48; }
+.verification-timer, .verification-activate { position: absolute; display: inline-flex; align-items: center; justify-content: center; gap: 4px; border: 0; background: #161616; color: #fff; }
+.verification-timer { min-width: 41px; border-radius: 6px; padding: 4px; font-size: .67rem; font-weight: 850; font-variant-numeric: tabular-nums; }
+.verification-timer svg { width: 11px; height: 11px; }
+.verification-activate { gap: 7px; padding: 11px 13px; border-radius: 10px; font-weight: 750; }
+.verified-card { text-align: start; width: 100%; }

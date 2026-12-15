@@ -10,7 +10,7 @@ export const scopes = [
   ['offline_access', 'Access while signed out'],
 ] as const
 
-export type ApplicationInput = Omit<Application, 'id' | 'status' | 'client_id'>
+export type ApplicationInput = Omit<Application, 'id' | 'status' | 'client_id' | 'test_client_id' | 'icon_url' | 'testers'>
 
 const dnsLabel = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
 const domainPattern = new RegExp(`^(?:${dnsLabel}\\.)+[a-z]{2,63}$`)

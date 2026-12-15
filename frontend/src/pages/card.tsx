@@ -1,8 +1,9 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
-import { BadgeCheck, CreditCard, Globe2, MapPin, RotateCw } from 'lucide-react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { BadgeCheck, CreditCard, Globe2, MapPin, RotateCw, ScanLine } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { api } from '../api'
 import type { Save, Student } from '../api'
+import { VerificationCode } from './verify'
 import { Avatar, Brand, Button, Empty, ErrorMessage, Heading, Panel } from '../components/ui'
 import './card.css'
 
@@ -21,7 +22,7 @@ type IssuedCard = NonNullable<Student['card']>
 
 function CardValue({ x, y, width, value }: { x: number; y: number; width: number; value?: string }) {
   const text = value || missing
-  const fontSize = Math.min(290, width / (Array.from(text).length * 0.62))
+  const fontSize = Math.min(340, width / (Array.from(text).length * 0.57))
   return <text className="id-card-value" x={x} y={y} fontSize={fontSize}>{text}</text>
 }
 
@@ -58,14 +59,13 @@ function PersonalNumberBarcode({ number }: { number: string }) {
   let x = 10
   let bars = ''
   Array.from(widths, digit => Number(digit)).forEach((width, index) => {
-    if (index % 2 === 0) bars += `M${x} 0h${width}v36h-${width}z`
+    if (index % 2 === 0) bars += `M${x} 0h${width}v50h-${width}z`
     x += width
   })
 
   return <svg x="4651" y="312" width="1321" height="409" viewBox={`0 0 ${x + 10} 50`} preserveAspectRatio="none">
     <rect width={x + 10} height="50" fill="white" />
     <path d={bars} fill="black" shapeRendering="crispEdges" />
-    <text x={(x + 10) / 2} y="48" textAnchor="middle" fontFamily="Arial, sans-serif" fontSize="12" fill="black">{digits}</text>
   </svg>
 }
 
@@ -114,7 +114,7 @@ function CardBack({ student, card, active }: { student: Student; card: IssuedCar
         {student.tribe_logo && <image id="image1_368_2648" href={student.tribe_logo} width="640" height="640" style={{ filter: 'brightness(0) saturate(100%) invert(26%) sepia(23%) saturate(1055%) hue-rotate(56deg)' }} />}
       </defs>
       <CardArtwork side="back" />
-      <QRCodeSVG value={publicUrl} x={200} y={1276} size={1772} marginSize={4} level="M" title="Link to public student profile" />
+      <QRCodeSVG value={publicUrl} x={200} y={1276} size={1735} marginSize={0} bgColor="transparent" level="M" title="Link to public student profile" />
       <PersonalNumberBarcode number={card.student_id} />
       <CardValue x={2615} y={623} width={1980} value={card.student_id} />
       <CardValue x={2375} y={1690} width={2210} value={student.nickname} />
@@ -125,28 +125,72 @@ function CardBack({ student, card, active }: { student: Student; card: IssuedCar
       <CardValue x={4657} y={2391} width={3100} value={student.isic} />
       <CardValue x={4657} y={2762} width={3100} />
       {machineReadableLines(student, card).map((line, index) =>
-        <text className="id-card-machine-text" key={index} x="350" y={3825 + 580 * index} textLength="7890" lengthAdjust="spacing">{line}</text>,
+        <text className="id-card-machine-text" key={index} x="310" y={3818 + 580 * index} textLength="7939" lengthAdjust="spacing">{line}</text>,
       )}
     </svg>
   </div>
 }
 
 export function CardPage({ student, save, busy }: { student: Student; save: Save; busy: boolean }) {
-  const [back, setBack] = useState(false)
+  const [turn, setTurn] = useState(0)
+  const [dragAngle, setDragAngle] = useState<number>()
+  const drag = useRef<{ x: number; pointer: number; moved: boolean }>(null)
+  const suppressClick = useRef(false)
+  const back = Math.abs(turn % 2) === 1
+  const angle = turn * 180 + (dragAngle ?? 0)
+  function flip() {
+    setTurn(previous => previous + 1)
+  }
   return <><Heading title="Student card" subtitle="Your digital Intercampus Student Identity Card." />
     {student.card ? <div className="id-card-stage">
       <div className="id-card-viewport" id="student-card">
         <Suspense fallback={<p role="status">Loading card artwork…</p>}>
-          <div className={back ? 'id-card-rotor is-flipped' : 'id-card-rotor'}>
+          <div className={`id-card-rotor${back ? ' is-flipped' : ''}${dragAngle === undefined ? '' : ' is-dragging'}`} style={{ transform: `rotateY(${angle}deg)` }}>
             <CardFront student={student} card={student.card} active={!back} />
             <CardBack student={student} card={student.card} active={back} />
           </div>
         </Suspense>
+        <button className="id-card-flip" type="button" aria-label={back ? 'Flip card to the front' : 'Flip card to the back'}
+          onPointerDown={event => {
+            if (!event.isPrimary || event.button !== 0) return
+            suppressClick.current = false
+            drag.current = { x: event.clientX, pointer: event.pointerId, moved: false }
+            event.currentTarget.setPointerCapture(event.pointerId)
+          }}
+          onPointerMove={event => {
+            const start = drag.current
+            if (!start || event.pointerId !== start.pointer) return
+            const delta = event.clientX - start.x
+            if (!start.moved && Math.abs(delta) < 7) return
+            start.moved = true
+            const rotation = delta / event.currentTarget.clientWidth * 300
+            setDragAngle(Math.max(-175, Math.min(175, rotation)))
+          }}
+          onPointerUp={event => {
+            const start = drag.current
+            if (!start || start.pointer !== event.pointerId) return
+            drag.current = null
+            suppressClick.current = start.moved
+            const delta = event.clientX - start.x
+            if (start.moved && Math.abs(delta) > 32) setTurn(previous => previous + Math.sign(delta))
+            setDragAngle(undefined)
+          }}
+          onLostPointerCapture={() => {
+            drag.current = null
+            setDragAngle(undefined)
+          }}
+          onClick={() => {
+            if (!suppressClick.current) flip()
+            suppressClick.current = false
+          }} />
       </div>
       <div className="id-card-actions">
-        <Button icon={RotateCw} variant="primary" aria-controls="student-card" onClick={() => setBack(previous => !previous)}>{back ? 'Show front' : 'Show back & QR'}</Button>
+        <Button icon={RotateCw} variant="primary" aria-controls="student-card" onClick={flip}>{back ? 'Show front' : 'Show back & QR'}</Button>
         <a className="button secondary" href={`/p/${encodeURIComponent(student.id)}`} target="_blank" rel="noreferrer"><Globe2 size={17} aria-hidden />Public profile</a>
       </div>
+      <Panel className="verification-panel" title="Single-use verification" action={<span className="tile-icon"><ScanLine size={21} aria-hidden /></span>}>
+        <VerificationCode account={student.id} />
+      </Panel>
     </div> : <Panel className="center-panel"><Empty icon={CreditCard} title="Your digital card is ready to issue">Use your card to verify your School 21 student identity.</Empty><Button icon={CreditCard} variant="primary" disabled={busy} onClick={() => { void save('/card', 'POST', {}) }}>{busy ? 'Issuing…' : 'Issue my student card'}</Button></Panel>}
   </>
 }
