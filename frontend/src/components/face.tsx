@@ -35,30 +35,12 @@ function FaceSlider({ activate, practice = false }: { activate: () => void; prac
   </div>
 }
 
-export function FaceIntro({ available, practice, nickname, photo, close, start, register, tryCamera }: {
-  available?: boolean; practice?: boolean; nickname?: string; photo?: string; register?: () => Promise<void>; tryCamera?: () => void; close: () => void; start: () => void
+export function FaceIntro({ available, practice, nickname, photo, close, start, tryCamera }: {
+  available?: boolean; practice?: boolean; nickname?: string; photo?: string; tryCamera?: () => void; close: () => void; start: () => void
 }) {
-  const [busy,setBusy]=useState(false)
-  const [error,setError]=useState('')
-  async function setup() {
-    if (!register || busy) return
-    setError('')
-    setBusy(true)
-    try { await register(); close() } catch(e) { setError((e as Error).message) } finally { setBusy(false) }
-  }
-  return <Dialog title={register ? 'Use Face ID or device unlock?' : available ? 'Set up 21ID Face ID' : practice ? 'Face ID camera practice' : '21ID Face ID'} close={close}>
+  return <Dialog title={available ? 'Set up 21ID Face ID' : practice ? 'Face ID camera practice' : '21ID Face ID'} close={close}>
     <div className="face-illustration" aria-hidden><div className="face-orbit" /><div className="face-emblem"><Avatar url={photo} nickname={nickname ?? ''} /><ScanFace size={113} strokeWidth={1.1} /></div><span><ShieldCheck size={23} /></span></div>
-    {register ? <>
-      <ul className="face-benefits">
-        <li><span className="tile-icon"><ScanFace size={21}/></span><div><strong>Sign in with a passkey</strong><p>Confirm with Face ID, a fingerprint or your usual screen lock.</p></div></li>
-        <li><span className="tile-icon"><LockKeyhole size={21}/></span><div><strong>Keep your biometrics private</strong><p>Your device handles verification. 21ID receives a signed response.</p></div></li>
-        <li><span className="tile-icon"><ShieldCheck size={21}/></span><div><strong>You stay in control</strong><p>Revoke a passkey at any time in Devices.</p></div></li>
-      </ul>
-      <p id="face-consent-note" className="muted">Slide to agree to register a passkey for this 21ID account.</p>
-      {busy ? <p role="status">Confirm on your device…</p> : <FaceSlider activate={()=>void setup()}/>}
-      <ErrorMessage>{error}</ErrorMessage>
-      {practice && tryCamera && <button type="button" className="text-button" onClick={tryCamera}>Try camera practice</button>}
-    </> : available ? <>
+    {available ? <>
       <ul className="face-benefits">
         <li><span className="tile-icon"><ScanFace size={21} aria-hidden /></span><div><strong>Sign in with your face</strong><p>Your camera check uses the trusted photo on your School 21 account.</p></div></li>
         <li><span className="tile-icon"><ShieldCheck size={21} aria-hidden /></span><div><strong>Confirm you’re present</strong><p>Follow a short series of head movements so 21ID can check that you’re there.</p></div></li>
@@ -66,6 +48,7 @@ export function FaceIntro({ available, practice, nickname, photo, close, start, 
       </ul>
       <p className="muted face-consent-note" id="face-consent-note">By sliding to agree, you consent to 21ID using your biometric face data for sign-in.</p>
       <FaceSlider activate={start} />
+      {practice && tryCamera && <button type="button" className="text-button" onClick={tryCamera}>Try camera practice</button>}
     </> : practice ? <div className="face-intro-actions">
       <p className="muted" id="face-consent-note">Try the camera prompts in this demo. Your video stays on this device. Practice does not verify your identity or enable Face ID.</p>
       <FaceSlider activate={start} practice />
@@ -73,7 +56,7 @@ export function FaceIntro({ available, practice, nickname, photo, close, start, 
       <p className="muted">Face ID is unavailable. Set up a passkey in Devices to sign in with your device’s screen unlock.</p>
       <a href="/devices" className="button primary"><LockKeyhole size={17} aria-hidden />Open Devices</a>
     </div>}
-    <button className="text-button" type="button" onClick={close}>{available || register ? 'Don’t use Face ID' : 'Close'}</button>
+    <button className="text-button" type="button" onClick={close}>{available ? 'Don’t use Face ID' : 'Close'}</button>
   </Dialog>
 }
 

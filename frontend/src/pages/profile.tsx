@@ -2,7 +2,6 @@ import { useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { BadgeCheck, Camera, CreditCard, ImagePlus, MapPin, Pencil, ScanFace, Send, Users, Waves } from 'lucide-react'
 import type { Save, Student } from '../api'
-import { authorize } from './hardware'
 import { TelegramLink } from '../auth'
 import { CameraCapture } from '../components/camera'
 import { FaceCapture, FaceIntro, FacePractice } from '../components/face'
@@ -17,7 +16,7 @@ function facePromptSeen(id: string) {
   }
 }
 
-export function Profile({ student, save, reload, hardware, faceAvailable, facePractice, busy, error }: {
+export function Profile({ student, save, reload, faceAvailable, facePractice, busy, error }: {
   student: Student; save: Save; reload: () => Promise<void>; faceAvailable?: boolean; facePractice?: boolean; hardware?: boolean; busy: boolean; error: string
 }) {
   const [editing, setEditing] = useState(false)
@@ -26,7 +25,7 @@ export function Profile({ student, save, reload, hardware, faceAvailable, facePr
   const [cameraOpen, setCameraOpen] = useState(false)
   const [photo, setPhoto] = useState<File>()
   const [fromCamera, setFromCamera] = useState(false)
-  const [faceDialog, setFaceDialog] = useState<'intro' | 'capture' | 'practice' | 'remove' | ''>(() => student.face_enrolled || (!faceAvailable && !hardware) || facePromptSeen(student.id) ? '' : 'intro')
+  const [faceDialog, setFaceDialog] = useState<'intro' | 'capture' | 'practice' | 'remove' | ''>(() => student.face_enrolled || !faceAvailable || facePromptSeen(student.id) ? '' : 'intro')
   const upload = useRef<HTMLInputElement>(null)
   const camera = useRef<HTMLInputElement>(null)
   const fullName = [student.name, student.surname].filter(Boolean).join(' ')
@@ -52,7 +51,7 @@ export function Profile({ student, save, reload, hardware, faceAvailable, facePr
     form.append('file', image, 'profile.jpg')
     if (await save('/photo', 'POST', form)) {
       closePhoto()
-      if ((faceAvailable || hardware || facePractice) && !student.face_enrolled && !facePromptSeen(student.id)) setFaceDialog('intro')
+      if ((faceAvailable || facePractice) && !student.face_enrolled && !facePromptSeen(student.id)) setFaceDialog('intro')
     }
   }
 
@@ -106,14 +105,14 @@ export function Profile({ student, save, reload, hardware, faceAvailable, facePr
       </Panel>
       <Panel title="Sign-in methods" className="profile-signin">
         <div className="list-row"><span className="tile-icon"><ScanFace size={19} aria-hidden /></span>
-          <div className="row-copy"><strong>21ID Face ID</strong><span>{student.face_enrolled && faceAvailable ? 'Enabled for sign-in' : hardware ? 'Passkeys and device unlock' : faceAvailable ? 'Camera-based sign-in' : facePractice ? 'Camera practice' : 'Unavailable'}</span></div>
-          {student.face_enrolled && faceAvailable ? <Button onClick={() => setFaceDialog('remove')} disabled={busy}>Remove</Button> : <Button onClick={() => setFaceDialog('intro')}>{hardware || faceAvailable ? 'Set up' : facePractice ? 'Try practice' : 'View options'}</Button>}
+          <div className="row-copy"><strong>21ID Face ID</strong><span>{student.face_enrolled ? (faceAvailable ? 'Enabled for sign-in' : 'Enrolled; sign-in unavailable') : faceAvailable ? 'Camera-based sign-in' : facePractice ? 'Camera practice' : 'Unavailable'}</span></div>
+          {student.face_enrolled ? <Button onClick={() => setFaceDialog('remove')} disabled={busy}>Remove</Button> : <Button onClick={() => setFaceDialog('intro')}>{faceAvailable ? 'Set up' : facePractice ? 'Try practice' : 'View options'}</Button>}
         </div>
         {student.telegram_linked === false && <div className="list-row"><span className="tile-icon"><Send size={19} aria-hidden /></span><div className="row-copy"><strong>Telegram</strong><span>Link your Telegram account to sign in with the bot.</span></div><TelegramLink account={student.id} /></div>}
       </Panel>
     </div>
-    {faceDialog === 'intro' && <FaceIntro available={faceAvailable} practice={facePractice} register={hardware ? () => authorize('register',student.id,'My device') : undefined} tryCamera={()=>setFaceDialog('practice')} nickname={student.nickname} photo={student.photo_url} start={() => setFaceDialog(faceAvailable ? 'capture' : 'practice')} close={closeFace} />}
-    {faceDialog === 'practice' && facePractice && !faceAvailable && <FacePractice close={closeFace} />}
+    {faceDialog === 'intro' && <FaceIntro available={faceAvailable} practice={facePractice} tryCamera={()=>setFaceDialog('practice')} nickname={student.nickname} photo={student.photo_url} start={() => setFaceDialog(faceAvailable ? 'capture' : 'practice')} close={closeFace} />}
+    {faceDialog === 'practice' && facePractice && <FacePractice close={closeFace} />}
     {faceDialog === 'capture' && faceAvailable && <Dialog title="Set up Face ID" close={closeFace}><FaceCapture nickname={student.nickname} enroll account={student.id} cancel={closeFace} complete={async () => { await reload(); closeFace() }} /></Dialog>}
     {faceDialog === 'remove' && <Dialog title="Remove Face ID?" close={closeFace}><p className="muted">You’ll need to set up Face ID again before you can sign in with your camera.</p><ErrorMessage>{error}</ErrorMessage><div className="dialog-actions"><Button onClick={closeFace}>Cancel</Button><Button variant="danger" disabled={busy} onClick={async () => { if (await save('/face', 'DELETE')) closeFace() }}>{busy ? 'Removing…' : 'Remove Face ID'}</Button></div></Dialog>}
     {editing && <Dialog title="Edit profile" close={() => setEditing(false)}><form className="form" onSubmit={update}>
