@@ -62,7 +62,7 @@ jobs:
           sessions=$(sha256sum web21/sessions.py | cut -d ' ' -f 1)
           jq -es --arg digest "$digest" --arg hardware "$hardware" --arg sessions "$sessions" '
             [.[].runs[].results[] |
-              select((.ruleId == "py/weak-sensitive-data-hashing" and
+              select(((.ruleId == "py/weak-sensitive-data-hashing" and
                 $digest == "c0a1db03f82bf6afb8ae8f303932af09b73a3b7921fa29df8b5920a9df69211e" and
                 .locations[0].physicalLocation.artifactLocation.uri == "web21/keys.py" and
                 (.locations[0].physicalLocation.region.startLine == 11 or
