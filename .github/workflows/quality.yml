@@ -65,3 +65,12 @@ jobs:
                  .locations[0].physicalLocation.region.startLine == 12)) | not)
             ] | if length == 0 then true else error(map(.ruleId) | join(", ")) end
           ' reports/*.sarif
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: docker build --pull --file Dockerfile --tag 21id-api:ci .
+      - run: docker build --pull --file Dockerfile.ui --tag 21id-ui:ci .

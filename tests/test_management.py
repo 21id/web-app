@@ -426,3 +426,45 @@ def test_card_settings_require_admin_and_keep_issued_numbers(portal):
     )
     assert db.web_cards.find_one({"_id": me}) == card
     assert db.admin_audit.find_one({"actor": me, "action": "cards.configure_wave"})
+
+
+def test_physical_application_edge_cases(portal, monkeypatch):
+    c, state, me, _ = portal
+    db = state.db
+    store = Mock()
+    store.get_object.side_effect = lambda **kw: {"Body": BytesIO(b"photo")}
+    store.generate_presigned_url.return_value = "https://example.org/image"
+    monkeypatch.setattr(state, "s3", store, raising=False)
+    state.settings.s3_bucket = "test"
+    db.web_profiles.insert_one(dict(_id=me, photo="first", name="A", surname="B"))
+    db.web_cards.insert_one(
+        dict(_id=me, student_id="01 001 001", document="DTAS 000001")
+    )
+    path = "/api/physical"
+    payload = dict(
+        version=c.get(path).json()["version"], approve=True, card_type="21ID Original"
+    )
+    assert c.post(path, json=payload).status_code == 409  # campus not configured
+    assert db.physical_cards.count_documents({}) == 0
+    db.web_campuses.insert_one({"_id": "TAS", "number": 1, "code": "TAS"})
+    assert c.post(path, json={**payload, "card_type": "Other"}).status_code == 422
+    assert c.post(path, json=payload).is_success
+    key = str(db.physical_cards.find_one()["_id"])
+    state.settings.global_admin_ids = str(me)
+
+    def act(action, **kw):
+        return c.post(path + "/" + key, json=dict(action=action, **kw)).status_code
+
+    assert act("replace") == 409  # nothing to revoke before approval
+    assert act("reject") == 200
+    assert act("approve") == 409  # terminal
+    assert "open_subject" not in db.physical_cards.find_one()
+    payload["version"] = c.get(path).json()["version"]
+    assert c.post(path, json=payload).is_success  # may reapply after rejection
+    row = db.physical_cards.find_one({"status": "submitted"})
+    key = str(row["_id"])
+    assert row["document"] == "CTAS 000002"
+    assert act("approve") == 200
+    assert act("produce") == 422  # UID required
+    assert act("produce", uid="05" + "0" * 12) == 422  # wrong prefix
+    assert act("produce", uid="0412345678ABCD") == 200

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Add container image builds to CI and offline Telegram key rotation and card workflow documentation.
+
 - Let students verify their school email again from Face ID setup after their authorization expires or a capture fails.
 
 - Reject exact face capture replays across challenges and expand randomized motion sequences.
