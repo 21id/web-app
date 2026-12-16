@@ -1,6 +1,6 @@
 export type ManagementRoute =
   | { area: 'owner'; page: 'communities' | 'apps'; id?: string }
-  | { area: 'admin'; page: 'home' | 'communities' | 'apps' | 'settings' | 'students' | 'audit' | 'cards' | 'card-settings' | 'missing'; id?: string }
+  | { area: 'admin'; page: 'home' | 'communities' | 'apps' | 'settings' | 'students' | 'audit' | 'cards' | 'card-settings' | 'legacy-cards' | 'missing'; id?: string }
 
 export function managementRoute(path: string, params: URLSearchParams, globalAdmin = false): ManagementRoute | undefined {
   const community = /^\/communities(?:\/([^/]+))?$/.exec(path)
@@ -28,6 +28,7 @@ export function managementRoute(path: string, params: URLSearchParams, globalAdm
     '/admin/settings/audit': 'audit',
     '/admin/cards': 'cards',
     '/admin/cards/settings': 'card-settings',
+    '/admin/cards/legacy': 'legacy-cards',
   } as const
   return { area: 'admin', page: page[path as keyof typeof page] || 'missing' }
 }

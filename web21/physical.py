@@ -1,6 +1,5 @@
 """Physical issuance is independent of the digital identity card."""
 
-import re
 from typing import Literal
 from uuid import uuid4
 
@@ -9,7 +8,6 @@ from pydantic import Field
 from pymongo.errors import DuplicateKeyError
 
 from .administration import Input, audit, events, oid, operator, photo
-from .cards import display_document, next_number
 from .hardware import call
 from .sessions import now
 
@@ -21,50 +19,15 @@ def snapshot(state, uid):
     db = state.db
     user = db.user.find_one({"_id": uid, "is_verified": True}) or {}
     profile = db.web_profiles.find_one({"_id": uid}) or {}
-    card = db.web_cards.find_one({"_id": uid}) or {}
     return {
-        "name": profile.get("name") or user.get("name", ""),
-        "surname": profile.get("surname") or user.get("surname", ""),
-        "photo": profile.get("photo", ""),
+        "name": " ".join((profile.get("name") or user.get("name", "")).split()),
+        "surname": " ".join(
+            (profile.get("surname") or user.get("surname", "")).split()
+        ),
+        "photo": (profile.get("photo") or "").strip(),
         "nickname": user.get("nickname", ""),
-        "student_id": card.get("student_id", ""),
-        "document": display_document(card.get("document", "")),
         "campus": (user.get("campus") or {}).get("short_name", ""),
     }
-
-
-def backfill_document(db, row):
-    if row.get("document"):
-        return row["document"]
-    details = row.get("details", {})
-    match = re.fullmatch(r"[ASD]([A-Z]{3}) ?([0-9]{6})", details.get("document", ""))
-    if not match:
-        return None
-    code, serial = match.groups()
-    campus = details.get("campus")
-    if not campus:
-        return None
-    counter = f"physical:{campus}"
-    # Reserve the legacy serial before publishing it, so new applications cannot reuse it.
-    try:
-        db.web_counters.update_one(
-            {"_id": counter}, {"$max": {"value": int(serial)}}, upsert=True
-        )
-    except DuplicateKeyError:
-        db.web_counters.update_one({"_id": counter}, {"$max": {"value": int(serial)}})
-    document = f"C{code} {serial}"
-    while True:
-        try:
-            updated = db.physical_cards.update_one(
-                {"_id": row["_id"], "document": {"$exists": False}},
-                {"$set": {"document": document}},
-            )
-            if updated.matched_count:
-                return document
-            current = db.physical_cards.find_one({"_id": row["_id"]})
-            return current.get("document") if current else None
-        except DuplicateKeyError:
-            document = f"C{code} {next_number(db, counter, 999999):06}"
 
 
 def preview(state, data):
@@ -96,7 +59,6 @@ def cards(request: Request, admin: bool = False):
                 "uid",
             )
         }
-        item["document"] = backfill_document(db, row)
         item.update(
             id=str(row["_id"]),
             details=preview(state, row["details"]),
@@ -133,34 +95,25 @@ def apply(payload: Apply, request: Request):
     state, actor = operator(request, required=False)
     db = state.db
     data = snapshot(state, actor)
-    if not all(data.values()) or version(data) != payload.version:
+    if (
+        not db.user.find_one({"_id": actor, "is_verified": True})
+        or not all(data.get(k) for k in ("name", "photo"))
+        or version(data) != payload.version
+    ):
         raise HTTPException(
             409,
             "Complete your profile, upload a photo and review the latest card details",
         )
     if db.physical_cards.find_one({"open_subject": actor}):
         raise HTTPException(409, "An application or card already exists")
-    site = db.web_campuses.find_one({"_id": data["campus"]})
-    if not site:
-        raise HTTPException(409, "Campus not configured")
-    serial = next_number(db, f"physical:{data['campus']}", 999999)
-    document = f"C{site['code']} {serial:06}"
-    key = f"profiles/print/{uuid4()}.jpg"
+    key = copy_portrait(state, data["photo"])
     bucket = state.settings.s3_bucket
-    stream = state.s3.get_object(Bucket=bucket, Key=data["photo"])["Body"]
-    try:
-        state.s3.put_object(
-            Bucket=bucket, Key=key, Body=stream.read(), ContentType="image/jpeg"
-        )
-    finally:
-        stream.close()
     try:
         result = db.physical_cards.insert_one(
             dict(
                 subject=actor,
                 open_subject=actor,
-                details={**data, "photo": key, "document": document},
-                document=document,
+                details={**data, "photo": key},
                 approved_details_at=now(),
                 card_type=payload.card_type,
                 technology=TYPES[payload.card_type],
@@ -171,6 +124,154 @@ def apply(payload: Apply, request: Request):
         state.s3.delete_object(Bucket=bucket, Key=key)
         raise HTTPException(409, "An application already exists") from None
     audit(state, actor, "card.applied", result.inserted_id)
+
+
+def copy_portrait(state, source):
+    key = f"profiles/print/{uuid4()}.jpg"
+    bucket = state.settings.s3_bucket
+    stream = state.s3.get_object(Bucket=bucket, Key=source)["Body"]
+    try:
+        state.s3.put_object(
+            Bucket=bucket, Key=key, Body=stream.read(), ContentType="image/jpeg"
+        )
+    finally:
+        stream.close()
+    return key
+
+
+@router.patch("/{key}")
+def refresh_details(key: str, payload: Apply, request: Request):
+    state, actor = operator(request, required=False)
+    db = state.db
+    row = db.physical_cards.find_one({"_id": oid(key), "subject": actor})
+    if not row:
+        raise HTTPException(404, "Unknown application")
+    data = snapshot(state, actor)
+    if (
+        not db.user.find_one({"_id": actor, "is_verified": True})
+        or not all(data.get(k) for k in ("name", "photo"))
+        or version(data) != payload.version
+    ):
+        raise HTTPException(409, "Review your latest name and uploaded photo")
+    if row["card_type"] != payload.card_type:
+        raise HTTPException(409, "Card type cannot be changed")
+    portrait = copy_portrait(state, data["photo"])
+    from .issuance import transaction
+
+    def commit(session):
+        current = db.physical_cards.find_one(
+            {"_id": row["_id"], "subject": actor}, session=session
+        )
+        if not current or current["status"] not in (
+            "submitted",
+            "approved",
+            "production",
+        ):
+            raise HTTPException(409, "Card details can no longer be changed")
+        orders = list(
+            db.web_card_orders.find(
+                {"application_id": str(row["_id"])}, session=session
+            )
+        )
+        stamp = now()
+        for order in orders:
+            if order.get("printed_at") or order["status"] in ("printed", "delivered"):
+                raise HTTPException(409, "Card has already been printed")
+            series = db.web_issuance_series.find_one(
+                {"_id": order["series_id"]}, session=session
+            )
+            if not series or series["details_deadline"] <= stamp:
+                raise HTTPException(409, "Photo and name deadline has passed")
+            # Serialize against checkout/fulfillment transactions on this order.
+            db.web_card_orders.update_one(
+                {"_id": order["_id"]},
+                {"$set": {"details_updated_at": stamp}},
+                session=session,
+            )
+        if current.get("printed_at"):
+            raise HTTPException(409, "Card has already been printed")
+        details = {**current["details"], **data, "photo": portrait}
+        db.physical_cards.update_one(
+            {"_id": row["_id"], "subject": actor},
+            {"$set": {"details": details, "approved_details_at": stamp}},
+            session=session,
+        )
+
+    try:
+        transaction(db, commit)
+    except Exception:
+        state.s3.delete_object(Bucket=state.settings.s3_bucket, Key=portrait)
+        raise
+    audit(state, actor, "card.details.refreshed", key)
+
+
+LEGACY_PROTECTED = (
+    "uid",
+    "key_ref",
+    "settled_at",
+    "paid_at",
+    "paid_application",
+    "payment_id",
+    "settlement_id",
+    "order_id",
+)
+
+
+def legacy_unpaid_filter():
+    return {
+        "status": "production",
+        **{field: {"$exists": False} for field in LEGACY_PROTECTED},
+    }
+
+
+def legacy_unpaid_numbers(db, *, keys=None, session=None):
+    """Read-only proposal; retain even ambiguous payment/order associations."""
+    query = legacy_unpaid_filter()
+    if keys is not None:
+        query["_id"] = {"$in": [oid(key) for key in keys]}
+    candidates = []
+    for row in db.physical_cards.find(query, session=session):
+        if db.web_card_orders.find_one(
+            {"application_id": {"$in": [str(row["_id"]), row["_id"]]}},
+            session=session,
+        ):
+            continue
+        fields = [
+            field for field in ("document", "student_id", "number") if field in row
+        ]
+        fields.extend(
+            "details." + field
+            for field in ("document", "student_id", "number")
+            if field in row.get("details", {})
+        )
+        if fields:
+            candidates.append({"id": str(row["_id"]), "unset": fields})
+    return candidates
+
+
+def unset_legacy_numbers(db, keys: list[str], *, dry_run: bool = True):
+    """Explicit reviewed IDs only; never called by startup or an HTTP endpoint.
+
+    Return eligible count in dry-run mode, modified count on explicit execution.
+    Counters, records, credentials and all non-number fields remain untouched.
+    """
+    if dry_run:
+        return len(legacy_unpaid_numbers(db, keys=keys))
+    from .issuance import transaction
+
+    def commit(session):
+        count = 0
+        # Recheck order association inside the same transaction as each guarded write.
+        for candidate in legacy_unpaid_numbers(db, keys=keys, session=session):
+            query = {**legacy_unpaid_filter(), "_id": oid(candidate["id"])}
+            count += db.physical_cards.update_one(
+                query,
+                {"$unset": {field: "" for field in candidate["unset"]}},
+                session=session,
+            ).modified_count
+        return count
+
+    return transaction(db, commit)
 
 
 class Transition(Input):
@@ -198,6 +299,32 @@ def transition(key: str, payload: Transition, request: Request):
     action = payload.action
     query = {"_id": row["_id"], "status": status}
     audit(state, actor, "card.request." + action, key)
+    orders = list(
+        state.db.web_card_orders.find({"application_id": {"$in": [key, row["_id"]]}})
+    )
+    if action in ("reject", "revoke", "replace"):
+        query["issuance_order_id"] = (
+            row["issuance_order_id"]
+            if "issuance_order_id" in row
+            else {"$exists": False}
+        )
+        if any(
+            order.get("status") != "delivered"
+            and (
+                order.get("status") != "cancelled"
+                or order.get("payment_status") == "paid"
+            )
+            for order in orders
+        ):
+            raise HTTPException(409, "Deliver or resolve the reserved paid order first")
+    if payload.uid and row.get("uid") and payload.uid.upper() != row["uid"].upper():
+        raise HTTPException(409, "Card UID cannot be changed")
+    if action in ("produce", "provision") and (orders or not row.get("uid")):
+        raise HTTPException(409, "Use paid issuance to produce and provision this card")
+    if action in ("issue", "activate") and any(
+        order.get("status") != "delivered" for order in orders
+    ):
+        raise HTTPException(409, "Deliver the paid order before issuing or activating")
     if action == "provision" and status == "production" and not row.get("key_ref"):
         call(
             state,
@@ -228,9 +355,7 @@ def transition(key: str, payload: Transition, request: Request):
     values = {"status": target, target + "_at": now()}
     update = {"$set": values}
     if target == "production":
-        if not payload.uid:
-            raise HTTPException(422, "Enter the seven-byte card UID")
-        values["uid"] = payload.uid.upper()
+        query["uid"] = row["uid"]
     if target in ("issued", "active") and not row.get("key_ref"):
         raise HTTPException(
             409, "Provision the card through the authentication service first"

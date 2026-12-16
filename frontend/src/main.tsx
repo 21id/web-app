@@ -9,7 +9,8 @@ import { Brand, ErrorMessage } from './components/ui'
 import { Applications } from './pages/apps'
 import { CardPage } from './pages/card'
 import { PublicProfile, PublicProfileManager } from './pages/public-profile'
-import { Management, PhysicalCards } from './pages/management'
+import { Management } from './pages/management'
+import { PhysicalIssuance } from './pages/issuance'
 import { managementRoute } from './management-routes'
 import { HardwareDevices } from './pages/hardware'
 import { VerifyStudent } from './pages/verify'
@@ -130,7 +131,7 @@ function AccountApp() {
     <main id="main" className="main-content">
       <ErrorMessage>{error}</ErrorMessage>
       {route === '/devices' && config?.hardware && <HardwareDevices key={student.id} account={student.id}/>}
-      {management ? <Management key={student.id} student={student} route={management}/> : route === '/physical' ? <PhysicalCards key={student.id} account={student.id}/> : route === '/public-profile' ? <PublicProfileManager key={student.id} student={student}/> : route === '/card' ? <CardPage student={student} save={save} busy={busy} />
+      {management ? <Management key={student.id} student={student} route={management}/> : route === '/physical' ? <PhysicalIssuance key={student.id} account={student.id}/> : route === '/public-profile' ? <PublicProfileManager key={student.id} student={student}/> : route === '/card' ? <CardPage student={student} save={save} busy={busy} />
         : route === '/peers' ? <Peers key={student.id} account={student.id} />
         : route === '/scan' ? <ScanPage hardware={config?.hardware} key={student.id} account={student.id} />
           : settingsPage ? <Settings key={`${settingsPage}-${student.id}`} page={settingsPage.slice(1) as SettingsPage} student={student} save={save} signIn={widgetLogin} busy={busy} error={error} />

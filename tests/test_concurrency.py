@@ -91,7 +91,14 @@ def test_student_http_card_and_physical_application(client, monkeypatch):
             assert row is not None
             assert row["status"] == "submitted"
             assert row["details"]["photo"].startswith("profiles/print/")
-            assert row["document"] == "CTAS 000001"
+            assert "document" not in row and "document" not in row["details"]
+            assert row["details"]["name"] == "Test"
+            assert row["details"]["surname"] == "Student"
+            counters = list(db.web_counters.find())
+            for _ in range(2):
+                assert client.get(path).json()["rows"][0]["document"] is None
+            assert db.physical_cards.find_one() == row
+            assert list(db.web_counters.find()) == counters
             assert client.post(path, json=payload).status_code == 409
             assert db.physical_cards.count_documents({}) == 1
         finally:

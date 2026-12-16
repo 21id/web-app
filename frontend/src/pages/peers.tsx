@@ -4,6 +4,7 @@ import { MessageCircle, Search, Users } from 'lucide-react'
 import { api } from '../api'
 import { Button, Checkbox, ErrorMessage, Heading, Panel } from '../components/ui'
 import './peers.css'
+import { Directory } from './directory'
 
 interface Peer { nickname: string; profile_url: string | null }
 interface Chat { id: string; title: string; joined_at?: string | null; url?: string | null }
@@ -102,5 +103,6 @@ export function Peers({ account }: { account: string }) {
         {categories && <><div className="peer-chips" aria-label="Chat categories"><button className="chip" type="button" aria-pressed={!category} onClick={() => setCategory('')}>All</button>{categories.map(group => <button className="chip" type="button" key={group.category} aria-pressed={category === group.category} onClick={() => setCategory(group.category)}>{group.category}</button>)}</div>{!categories.length && <p className="muted">No useful chats available yet.</p>}{categories.filter(group => !category || category === group.category).map(group => <section className="peer-group" key={group.category}><h3>{group.category}</h3><UsefulChats chats={group.chats} /></section>)}</>}
       </Panel>
     </div>
+    <Directory key={account} account={account} />
   </>
 }

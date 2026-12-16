@@ -6,6 +6,7 @@ import type { Application, Save } from '../api'
 import { integrationSnippet, scopes, validateApplication } from '../applications'
 import type { ApplicationInput } from '../applications'
 import { Button, Checkbox, Empty, ErrorMessage, Heading, Panel } from '../components/ui'
+import { AppNotificationSettings } from './app-notification-settings'
 
 const statusNames: Record<string, string> = { pending: 'Pending review', approving: 'Approving', approved: 'Approved', rejected: 'Rejected' }
 
@@ -249,6 +250,7 @@ export function Applications({ apps, account, path, save, busy, error }: { apps:
       </dl>
       {!!app.scopes?.length && <div className="app-scopes">{app.scopes.map(scope => <span className="chip" key={scope}>{scope}</span>)}</div>}
     </Panel>{app.status === 'approved' && app.client_id && app.redirect_uri && <Integration app={app} />}
+    {app.status === 'approved' && <AppNotificationSettings key={`notifications-${account}-${app.id}`} appId={app.id} account={account} />}
     {app.test_client_id && <Sandbox key={app.id} app={app} account={account} save={save} busy={busy} error={error} />}</div>
   </>
   if (path !== '/apps') return <>{back}<PublishedApp path={path} account={account} save={save} busy={busy} error={error}/></>

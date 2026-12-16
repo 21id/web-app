@@ -172,7 +172,13 @@ def test_physical_print_snapshot_and_lifecycle(portal, monkeypatch):
     assert c.post(path, json=payload).status_code == 409
     row = db.physical_cards.find_one()
     assert row["details"]["photo"].startswith("profiles/print/")
-    assert row["document"] == row["details"]["document"] == "CTAS 000001"
+    assert "document" not in row and "document" not in row["details"]
+    assert row["details"]["name"] == "A" and row["details"]["surname"] == "B"
+    counters = list(db.web_counters.find())
+    for _ in range(2):
+        assert c.get(path).json()["rows"][0]["document"] is None
+    assert db.physical_cards.find_one() == row
+    assert list(db.web_counters.find()) == counters
     key = str(row["_id"])
 
     def act(action, **kw):
@@ -182,6 +188,24 @@ def test_physical_print_snapshot_and_lifecycle(portal, monkeypatch):
     state.settings.global_admin_ids = str(me)
     assert act("activate") == 409
     assert act("approve") == 200
+    unpaid = db.physical_cards.find_one({"_id": row["_id"]})
+    assert act("produce", uid="0412345678ABCD") == 409
+    assert act("provision") == 409
+    assert db.physical_cards.find_one({"_id": row["_id"]}) == unpaid
+    # A historical print number alone does not authorize new inventory.
+    db.physical_cards.update_one(
+        {"_id": row["_id"]},
+        {"$set": {"document": "CTAS 000001", "details.document": "CTAS 000001"}},
+    )
+    number_only = db.physical_cards.find_one({"_id": row["_id"]})
+    assert act("produce") == 409
+    assert act("produce", uid="0412345678ABCD") == 409
+    assert db.physical_cards.find_one({"_id": row["_id"]}) == number_only
+    # Historical inventory already has a bound chip.
+    db.physical_cards.update_one(
+        {"_id": row["_id"]}, {"$set": {"uid": "0412345678ABCD"}}
+    )
+    assert act("produce", uid="0412345678ABCE") == 409
     assert act("produce", uid="0412345678ABCD") == 200
     assert act("issue") == 409
     assert act("provision") == 503
@@ -195,9 +219,8 @@ def test_physical_print_snapshot_and_lifecycle(portal, monkeypatch):
     payload["version"] = c.get(path).json()["version"]
     store.get_object.return_value = {"Body": BytesIO(b"photo")}
     assert c.post(path, json=payload).is_success
-    assert (
-        db.physical_cards.find_one({"status": "submitted"})["document"] == "CTAS 000002"
-    )
+    replacement = db.physical_cards.find_one({"status": "submitted"})
+    assert "document" not in replacement and "document" not in replacement["details"]
 
 
 def test_hardware_browser_binding_and_revoked_session(portal, monkeypatch):
@@ -294,28 +317,19 @@ def test_hardware_qr_binds_account_and_scan(portal, monkeypatch):
     assert c.post(base + "finish", json={**data, "scan": token}).status_code == 410
 
 
-def test_legacy_physical_numbers_are_backfilled_without_changing_snapshot(portal):
-    from web21.cards import indexes
-    from web21.physical import backfill_document
-
-    _, state, me, _ = portal
+def test_reading_legacy_physical_cards_does_not_mint_numbers(portal):
+    c, state, me, _ = portal
     db = state.db
-    indexes(db)
-    details = {"campus": "TAS", "document": "STAS000042"}
-    first = db.physical_cards.insert_one(
-        {"subject": me, "details": details}
+    details = {"campus": "TAS", "document": "STAS000042", "photo": ""}
+    key = db.physical_cards.insert_one(
+        {"subject": me, "details": details, "status": "production"}
     ).inserted_id
-    second = db.physical_cards.insert_one(
-        {"subject": me, "details": details}
-    ).inserted_id
-    row = db.physical_cards.find_one({"_id": first})
-    assert backfill_document(db, row) == "CTAS 000042"
-    assert backfill_document(db, row) == "CTAS 000042"
-    assert (
-        backfill_document(db, db.physical_cards.find_one({"_id": second}))
-        == "CTAS 000043"
-    )
-    assert db.physical_cards.find_one({"_id": first})["details"] == details
+    original = db.physical_cards.find_one({"_id": key})
+    counters = list(db.web_counters.find())
+    for _ in range(2):
+        assert c.get("/api/physical").status_code == 200
+    assert db.physical_cards.find_one({"_id": key}) == original
+    assert list(db.web_counters.find()) == counters
 
 
 def test_phone_passkey_qr_requires_proof_and_original_browser(portal):
@@ -444,9 +458,8 @@ def test_physical_application_edge_cases(portal, monkeypatch):
     payload = dict(
         version=c.get(path).json()["version"], approve=True, card_type="21ID Original"
     )
-    assert c.post(path, json=payload).status_code == 409  # campus not configured
-    assert db.physical_cards.count_documents({}) == 0
-    db.web_campuses.insert_one({"_id": "TAS", "number": 1, "code": "TAS"})
+    # A verified name and photo suffice; applying does not require numbering setup.
+    assert db.web_campuses.count_documents({}) == 0
     assert c.post(path, json={**payload, "card_type": "Other"}).status_code == 422
     assert c.post(path, json=payload).is_success
     key = str(db.physical_cards.find_one()["_id"])
@@ -463,8 +476,24 @@ def test_physical_application_edge_cases(portal, monkeypatch):
     assert c.post(path, json=payload).is_success  # may reapply after rejection
     row = db.physical_cards.find_one({"status": "submitted"})
     key = str(row["_id"])
-    assert row["document"] == "CTAS 000002"
+    assert "document" not in row and "document" not in row["details"]
     assert act("approve") == 200
-    assert act("produce") == 422  # UID required
+    unpaid = db.physical_cards.find_one({"_id": row["_id"]})
+    assert act("produce", uid="0412345678ABCD") == 409
+    assert act("provision") == 409
+    assert db.physical_cards.find_one({"_id": row["_id"]}) == unpaid
+    # A legacy number without a bound chip is still unpaid new inventory.
+    db.physical_cards.update_one(
+        {"_id": row["_id"]},
+        {"$set": {"document": "CTAS 000002", "details.document": "CTAS 000002"}},
+    )
+    number_only = db.physical_cards.find_one({"_id": row["_id"]})
+    assert act("produce") == 409
+    assert act("produce", uid="0412345678ABCD") == 409
+    assert db.physical_cards.find_one({"_id": row["_id"]}) == number_only
+    db.physical_cards.update_one(
+        {"_id": row["_id"]}, {"$set": {"uid": "0412345678ABCD"}}
+    )
     assert act("produce", uid="05" + "0" * 12) == 422  # wrong prefix
+    assert act("produce", uid="0412345678ABCE") == 409  # bound UID is immutable
     assert act("produce", uid="0412345678ABCD") == 200

@@ -43,6 +43,16 @@ def indexes(db):
     db.web_community_join_link_jobs.create_index(
         [("community_id", 1), ("created_at", -1)]
     )
+    from . import app_notifications, issuance
+
+    issuance.indexes(db)
+    app_notifications.indexes(db)
+    db.web_card_orders.create_index([("application_id", 1), ("created_at", -1)])
+    db.web_directory.create_index([("visible", 1), ("nickname_key", 1), ("_id", 1)])
+    for field in ("campus", "tribe"):
+        db.web_directory.create_index(
+            [("visible", 1), ("stats." + field, 1), ("nickname_key", 1), ("_id", 1)]
+        )
 
 
 def configure(db, campus, code, wave, number):

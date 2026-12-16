@@ -1,15 +1,24 @@
 """Operator-only campus configuration and application review."""
 
 import argparse
+import json
 import re
 from uuid import UUID
 
 import httpx
+from bson import ObjectId
 from pymongo import MongoClient
 
+from . import physical
 from .apps import approve, set_security_review
 from .cards import configure, indexes
 from .config import Settings
+
+
+def _reviewed_object_id(value):
+    if not ObjectId.is_valid(value):
+        raise argparse.ArgumentTypeError("Expected a Mongo ObjectId")
+    return str(ObjectId(value))
 
 
 def main():
@@ -33,10 +42,38 @@ def main():
     tribe.add_argument("nicknames", nargs="+")
     administrator = commands.add_parser("adm")
     administrator.add_argument("nickname")
+    legacy = commands.add_parser("legacy-physical-numbers")
+    legacy.add_argument(
+        "--ids", nargs="+", type=_reviewed_object_id, help="Explicit reviewed ObjectIds"
+    )
+    legacy.add_argument("--apply", action="store_true")
+    legacy.add_argument("--confirm", choices=("UNSET_LEGACY_NUMBERS",))
     args = parser.parse_args()
+    if args.command == "legacy-physical-numbers":
+        if args.apply and not args.confirm:
+            parser.error("--apply requires --ids and --confirm UNSET_LEGACY_NUMBERS")
+        if args.confirm and not args.apply:
+            parser.error("--confirm requires --apply")
     cfg = Settings()
-    with MongoClient(cfg.mongo_uri) as client:
+    with MongoClient(cfg.mongo_uri, tz_aware=True) as client:
         db = client[cfg.mongo_db]
+        if args.command == "legacy-physical-numbers":
+            keys = list(dict.fromkeys(args.ids)) if args.ids else None
+            candidates = physical.legacy_unpaid_numbers(db, keys=keys)
+            report = {
+                "eligible": len(candidates),
+                "candidate_ids": [candidate["id"] for candidate in candidates],
+            }
+            if args.apply:
+                if keys is None:
+                    parser.error(
+                        "--apply requires --ids and --confirm UNSET_LEGACY_NUMBERS"
+                    )
+                report["modified"] = physical.unset_legacy_numbers(
+                    db, keys, dry_run=False
+                )
+            print(json.dumps(report))
+            return
         indexes(db)
         match args.command:
             case "wave":

@@ -32,5 +32,13 @@ class Settings(BaseSettings):
     face_threshold: float | None = Field(default=None, gt=0, le=1)
     global_admin_ids: str = ""
     hardware_portal_token: str = ""
+    issuance_portal_token: str = ""
+    multicard_live_enabled: bool = False
+    multicard_store_uuid: str = ""
+    multicard_store_id: int = Field(default=0, ge=0)
+    issuance_fiscal_name: str = ""
+    issuance_fiscal_mxik: str = ""
+    issuance_fiscal_package_code: str = ""
+    issuance_fiscal_vat_percent: int = Field(default=0, ge=0, le=100)
     school_api_token: str = ""
     school_privileged_reads: bool = False

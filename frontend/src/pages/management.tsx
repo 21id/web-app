@@ -6,6 +6,8 @@ import type { Application, Student } from '../api'
 import type { ManagementRoute } from '../management-routes'
 import { Avatar, Button, Checkbox, Dialog, Empty, ErrorMessage, Heading, Panel } from '../components/ui'
 import { CampusTribes, CommunityGroupings, CommunityJoinLinks } from './management-sections'
+import { IssuanceAdmin } from './issuance-admin'
+import { AppNotificationReview } from './app-notification-settings'
 import './management.css'
 
 type EventRow = {
@@ -867,7 +869,7 @@ const sections = [
   { href: '/admin/communities', title: 'Communities', icon: Users, description: 'Membership, moderation and Telegram group settings' },
   { href: '/admin/apps', title: 'Applications', icon: AppWindow, description: 'OAuth registrations, changes and security reviews' },
   { href: '/admin/settings', title: 'Settings', icon: Settings, description: 'Student directory and administrative audit' },
-  { href: '/admin/cards', title: 'Student ID cards', icon: CreditCard, description: 'Physical card registry and numbering settings' },
+  { href: '/admin/cards', title: 'Student ID cards', icon: CreditCard, description: 'Applications, digital cards, paid series and physical fulfillment' },
 ]
 
 type CardConfiguration = {
@@ -943,9 +945,10 @@ export function Management({ student, route }: { student: Student; route: Manage
     audit: 'Audit history',
     cards: 'Student ID cards',
     'card-settings': 'ID card settings',
+    'legacy-cards': 'Legacy card production',
     missing: 'Page unavailable',
   }
-  const activeSection = page === 'students' || page === 'audit' ? 'settings' : page === 'card-settings' ? 'cards' : page
+  const activeSection = page === 'students' || page === 'audit' ? 'settings' : page === 'card-settings' || page === 'legacy-cards' ? 'cards' : page
   return (
     <div className="management-page">
       <Heading title={headings[page]} />
@@ -975,11 +978,14 @@ export function Management({ student, route }: { student: Student; route: Manage
         <ResourceLink href="/admin/settings/students" title="Student directory" icon={Contact} description="Student records, verification and pending sign-ins" />
         <ResourceLink href="/admin/settings/audit" title="Audit history" icon={History} description="Recent actions by administrators" />
         <Panel title="Administrator access"><p>Global administrator access is assigned by the deployment configuration.</p></Panel>
+        {admin && <AppNotificationReview key={student.id} account={student.id} />}
       </>}
       {page === 'cards' && <>
         <ResourceLink href="/admin/cards/settings" title="ID card settings" icon={Settings} description="Campus codes, student waves and tribes" />
-        <PhysicalCards account={student.id} admin />
+        <ResourceLink href="/admin/cards/legacy" title="Legacy card production" icon={CreditCard} description="Existing card registry and hardware provisioning" />
+        <IssuanceAdmin account={student.id} />
       </>}
+      {page === 'legacy-cards' && <PhysicalCards account={student.id} admin />}
       {page === 'card-settings' && <>
         <a className="text-button" href="/admin/cards">← Student ID cards</a>
         <CardSettings account={student.id} />

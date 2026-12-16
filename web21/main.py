@@ -1,3 +1,5 @@
+import asyncio
+import logging
 from contextlib import asynccontextmanager
 from uuid import UUID, uuid4
 
@@ -12,11 +14,16 @@ from redis import Redis
 
 from . import (
     administration,
+    app_notifications,
+    card_registry,
     communities,
     community_groups,
     developers,
+    directory,
     face,
     hardware,
+    issuance,
+    issuance_keys,
     join_links,
     onboarding,
     peers,
@@ -29,9 +36,21 @@ from . import (
 from .apps import CONSENTS, Application, grants
 from .cards import display_card, indexes, issue
 from .config import Settings
+from .multicard import Multicard
 from .photos import upload
 from .qr import router as qr_router
 from .sessions import current, login, now
+
+
+async def reconcile_issuance(state, stopped):
+    while not stopped.is_set():
+        try:
+            await asyncio.wait_for(stopped.wait(), timeout=60)
+        except TimeoutError:
+            try:
+                await asyncio.to_thread(issuance.reconcile_pending, state)
+            except Exception:
+                logging.getLogger(__name__).exception("Issuance reconciliation failed")
 
 
 @asynccontextmanager
@@ -41,6 +60,7 @@ async def lifespan(app: FastAPI):
     with (
         MongoClient(config.mongo_uri, tz_aware=True) as client,
         httpx.Client(base_url=config.hydra_admin, timeout=4) as hydra,
+        httpx.Client(timeout=10) as payment_http,
     ):
         state.db = client[config.mongo_db]
         state.redis = Redis.from_url(config.redis_url, socket_timeout=3)
@@ -50,15 +70,55 @@ async def lifespan(app: FastAPI):
         state.s3 = boto3.client(
             "s3", endpoint_url=config.s3_endpoint, region_name=config.s3_region
         )
-        yield
-        state.s3.close()
-        state.redis.close()
+        state.multicard = (
+            Multicard(
+                config.multicard_store_uuid, config.multicard_store_id, payment_http
+            )
+            if config.multicard_live_enabled
+            else None
+        )
+        state.issuance_ofd = (
+            {
+                "name": config.issuance_fiscal_name,
+                "mxik": config.issuance_fiscal_mxik,
+                "package_code": config.issuance_fiscal_package_code,
+            }
+            if all(
+                (
+                    config.issuance_fiscal_name,
+                    config.issuance_fiscal_mxik,
+                    config.issuance_fiscal_package_code,
+                )
+            )
+            else None
+        )
+        stopped = asyncio.Event()
+        reconciliation = (
+            asyncio.create_task(reconcile_issuance(state, stopped))
+            if config.multicard_live_enabled
+            else None
+        )
+        try:
+            yield
+        finally:
+            stopped.set()
+            if reconciliation is not None:
+                await reconciliation
+            state.s3.close()
+            state.redis.close()
 
 
-app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(
+    lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url="/api/openapi.json"
+)
 app.include_router(qr_router)
 for module in (
     developers,
+    app_notifications,
+    card_registry,
+    directory,
+    issuance,
+    issuance_keys,
     face,
     onboarding,
     verification,
@@ -80,7 +140,8 @@ app.post("/api/login")(login)
 @app.middleware("http")
 async def guard(request: Request, call_next):
     if (
-        request.url.path not in ("/api/test/userinfo", "/api/verify")
+        request.url.path
+        not in ("/api/test/userinfo", "/api/verify", "/api/app-notifications/send")
         and request.method != "GET"
         and request.headers.get("X-21ID") != "1"
     ):
