@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from typing import Literal
 from uuid import UUID, uuid4
 
 import boto3
@@ -178,6 +179,11 @@ class Profile(BaseModel):
     isic: str = Field(pattern=r"^[A-Za-z0-9 -]{0,32}$")
 
 
+class LanguagePreference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    language: Literal["ru", "en", "uz"]
+
+
 @app.get("/api/me")
 def me(request: Request):
     state = app.state
@@ -254,6 +260,7 @@ def me(request: Request):
         "id": key,
         "global_admin": administration.global_role(state, uid),
         "nickname": user["nickname"],
+        "language": user.get("language") or "en",
         "campus": campus,
         "wave": user.get("wave_name") or "",
         "tribe_name": tribe.get("name", "") if tribe else "",
@@ -288,6 +295,12 @@ def update(profile: Profile, request: Request):
     app.state.db.web_profiles.update_one(
         {"_id": uid}, {"$set": profile.model_dump()}, upsert=True
     )
+
+
+@app.patch("/api/me/language")
+def update_language(preference: LanguagePreference, request: Request):
+    uid = current(request)[2]["_id"]
+    app.state.db.user.update_one({"_id": uid}, {"$set": preference.model_dump()})
 
 
 @app.post("/api/photo")

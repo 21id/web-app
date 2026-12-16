@@ -73,6 +73,23 @@ def test_session(client):
     assert client.get("/api/me").status_code == 401
 
 
+def test_language_shared_with_bot(client):
+    db = app.state.db
+    client.post("/api/login", json=signed())
+    assert client.get("/api/me").json()["language"] == "en"
+    assert client.patch("/api/me/language", json={"language": "uz"}).is_success
+    assert db.user.find_one()["language"] == "uz"
+    assert client.get("/api/me").json()["language"] == "uz"
+    assert "language" not in (db.web_profiles.find_one() or {})
+    for bad in ({"language": "de"}, {"language": "ru", "x": 1}, {}):
+        assert client.patch("/api/me/language", json=bad).status_code == 422
+    db.user.update_one({}, {"$set": {"language": "ru"}})
+    assert client.get("/api/me").json()["language"] == "ru"
+    client.cookies.clear()
+    assert client.patch("/api/me/language", json={"language": "en"}).status_code == 401
+    assert db.user.find_one()["language"] == "ru"
+
+
 def test_devices(client):
     client.post("/api/login", json=signed())
     db = app.state.db

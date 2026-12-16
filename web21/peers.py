@@ -37,6 +37,7 @@ class Chat(BaseModel):
     id: str
     title: str
     url: str | None = None
+    campuses: list[str] | None = None
 
 
 class Membership(BaseModel):
@@ -135,11 +136,14 @@ def useful(request: Request):
     current(request)
     db = request.app.state.db
     memberships = {}
+    campuses = {}
     for group in db.web_community_groups.find():
         name = group.get("name")
         if isinstance(name, str) and name.strip():
             for key in group.get("community_ids", []):
                 memberships.setdefault(key, set()).add(name)
+                if group.get("kind") == "campus":
+                    campuses.setdefault(key, set()).add(name)
     groups = {}
     for row in db.chat.find(
         {"listed": True},
@@ -158,6 +162,7 @@ def useful(request: Request):
             id=key,
             title=row.get("title") or "Telegram group",
             url=public_permalink(row.get("public_url")),
+            campuses=sorted(campuses[key]) if key in campuses else None,
         )
         for category in categories:
             groups.setdefault(category, []).append(chat)

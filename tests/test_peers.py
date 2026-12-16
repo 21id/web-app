@@ -190,13 +190,25 @@ def test_useful_groups_publish_only_listed_public_permalinks(peers):
                 "kind": "project",
                 "community_ids": ["grouped"],
             },
+            {
+                "_id": "synthetic-c",
+                "name": "Second campus",
+                "kind": "campus",
+                "community_ids": ["grouped", "private"],
+            },
         ]
     )
-    chat = {"id": "grouped", "title": "Grouped", "url": "https://t.me/synthetic_public"}
+    chat = {
+        "id": "grouped",
+        "title": "Grouped",
+        "url": "https://t.me/synthetic_public",
+        "campuses": ["Campus", "Second campus"],
+    }
     assert c.get("/api/peers/useful").json() == [
         {"category": "Campus", "chats": [chat]},
         {"category": "Fallback", "chats": [{"id": "legacy", "title": "Legacy"}]},
         {"category": "Projects", "chats": [chat]},
+        {"category": "Second campus", "chats": [chat]},
     ]
     for unsafe in (
         "https://t.me/+secret",
@@ -210,4 +222,11 @@ def test_useful_groups_publish_only_listed_public_permalinks(peers):
             {"community_id": "grouped"}, {"$set": {"public_url": unsafe}}
         )
         result = c.get("/api/peers/useful").json()
-        assert result[0]["chats"] == [{"id": "grouped", "title": "Grouped"}]
+        assert result[0]["chats"] == [
+            {
+                "id": "grouped",
+                "title": "Grouped",
+                "campuses": ["Campus", "Second campus"],
+            }
+        ]
+        assert "private" not in str(result)
