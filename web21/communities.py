@@ -7,7 +7,7 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from .administration import (
     Input,
@@ -21,6 +21,7 @@ from .administration import (
     set_manager,
 )
 from .onboarding import digest, limited
+from .peers import public_permalink
 from .sessions import now
 
 router = APIRouter(prefix="/api/admin/communities")
@@ -178,7 +179,17 @@ class Policy(Draft):
     core_allowed: bool = True
     is_configured: bool = True
     is_public: bool = False
+    listed: bool = False
+    category: str = Field("", max_length=80)
+    public_url: str | None = None
     moderation: Rules = Rules()
+
+    @field_validator("public_url")
+    @classmethod
+    def validate_public_url(cls, value):
+        if value is not None and public_permalink(value) is None:
+            raise ValueError("Use a public Telegram username permalink")
+        return value
 
 
 @router.get("/{key}")
@@ -195,6 +206,7 @@ def detail(
         for u in db.user.find({"$or": [{"_id": {"$in": ids}}, {"communities": key}]})
     )
     settings = {k: row[k] for k in Policy.model_fields if row.get(k) is not None}
+    settings["public_url"] = public_permalink(settings.get("public_url"))
     settings.setdefault("title", "Telegram group")
     history = []
     for col in [
@@ -230,8 +242,14 @@ def manager(key: str, payload: Manager, request: Request):
 def configure(key: str, payload: Policy, request: Request):
     state, actor, row = get(request, key)
     values = payload.model_dump()
+    if "public_url" not in payload.model_fields_set:
+        values.pop("public_url", None)
     if role(state, actor, row) == "manager":
         values = {"moderation": values["moderation"]}
+    if not global_role(state, actor):
+        values.pop("listed", None)
+        values.pop("category", None)
+        values.pop("public_url", None)
     state.db.chat.update_one({"_id": row["_id"]}, {"$set": values})
     audit(state, actor, "community.settings", key)
 

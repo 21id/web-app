@@ -178,16 +178,25 @@ def own_item(request: Request, resource: Literal["projects", "courses"], item_id
 
 @router.get("/tribes")
 def tribes(request: Request):
+    from .tribes import resolve
+
     user = current(request)[2]
     campus = user["campus"]["short_name"]
+    membership = resolve(request, user)
     rows = request.app.state.db.web_tribes.find(
-        {"campus": campus}, {"name": 1, "logo": 1}
+        {"campus": campus}, {"name": 1, "logo": 1, "color": 1, "svg": 1}
     )
     return {
         "source": "21id",
         "campus": campus,
+        "membership": (
+            {"id": membership["tribe_id"], "name": membership["tribe_name"]}
+            if membership
+            else None
+        ),
         "tribes": [
-            {"name": row.get("name", ""), "logo": row.get("logo", "")} for row in rows
+            {key: row.get(key, "") for key in ("name", "logo", "color", "svg")}
+            for row in rows
         ],
     }
 

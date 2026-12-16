@@ -88,6 +88,7 @@ def test_student_http_card_and_physical_application(client, monkeypatch):
             assert client.post(path, json=payload).is_success
             row = db.physical_cards.find_one()
             assert db.physical_cards.count_documents({}) == 1
+            assert row is not None
             assert row["status"] == "submitted"
             assert row["details"]["photo"].startswith("profiles/print/")
             assert row["document"] == "CTAS 000001"

@@ -13,13 +13,17 @@ from redis import Redis
 from . import (
     administration,
     communities,
+    community_groups,
     developers,
     face,
     hardware,
+    join_links,
     onboarding,
+    peers,
     physical,
     public_profile,
     school,
+    tribes,
     verification,
 )
 from .apps import CONSENTS, Application, grants
@@ -60,9 +64,13 @@ for module in (
     verification,
     administration,
     communities,
+    community_groups,
+    join_links,
+    tribes,
     physical,
     hardware,
     public_profile,
+    peers,
     school,
 ):
     app.include_router(module.router)

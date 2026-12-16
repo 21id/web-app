@@ -34,6 +34,15 @@ def indexes(db):
     db.web_apps.create_index("test_client_id", unique=True, sparse=True)
     db.web_verifications.create_index("hash", unique=True)
     db.web_test_tokens.create_index("hash", unique=True)
+    for field in ("nickname", "telegram_username", "campus.short_name"):
+        db.user.create_index([("is_verified", 1), (field, 1)])
+    db.community_membership.create_index([("user_id", 1), ("is_current", 1)])
+    db.chat.create_index([("listed", 1), ("category", 1)])
+    db.web_tribes.create_index([("campus", 1), ("name", 1)], unique=True)
+    db.web_school_tribe_memberships.create_index("expires_at", expireAfterSeconds=0)
+    db.web_community_join_link_jobs.create_index(
+        [("community_id", 1), ("created_at", -1)]
+    )
 
 
 def configure(db, campus, code, wave, number):
