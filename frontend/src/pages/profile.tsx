@@ -1,12 +1,14 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { BadgeCheck, Camera, CreditCard, ImagePlus, MapPin, Pencil, ScanFace, Send, Users, Waves } from 'lucide-react'
+import { api } from '../api'
 import type { Save, Student } from '../api'
 import { EmailSignIn, TelegramLink } from '../auth'
 import { CameraCapture } from '../components/camera'
 import { FaceCapture, FaceIntro, FacePractice } from '../components/face'
 import { PhotoCrop } from '../components/photo-crop'
 import { Avatar, Button, Dialog, ErrorMessage, Heading, Jump, Panel } from '../components/ui'
+import { PeerProfile } from './peers'
 
 function facePromptSeen(id: string) {
   try {
@@ -29,6 +31,16 @@ export function Profile({ student, save, reload, faceAvailable, facePractice, bu
   const upload = useRef<HTMLInputElement>(null)
   const camera = useRef<HTMLInputElement>(null)
   const fullName = [student.name, student.surname].filter(Boolean).join(' ')
+  const [tribe, setTribe] = useState<{ account: string; name: string | null }>()
+  const tribeName = tribe?.account === student.id ? tribe.name : student.tribe_name
+
+  useEffect(() => {
+    let active = true
+    void api<{ membership: { id: string; name: string } | null }>('/school/tribes', 'GET', undefined, student.id)
+      .then(result => { if (active) setTribe({ account: student.id, name: result.membership?.name ?? null }) })
+      .catch(() => { /* Tribe lookup must not block the profile. */ })
+    return () => { active = false }
+  }, [student.id])
 
   function previewPhoto(file?: File, captured = false) {
     if (!file) return
@@ -96,6 +108,7 @@ export function Profile({ student, save, reload, faceAvailable, facePractice, bu
         <dl className="facts">
           <div><dt>Given name</dt><dd>{student.name || '—'}</dd></div>
           <div><dt>Surname</dt><dd>{student.surname || '—'}</dd></div>
+          <div><dt>Tribe</dt><dd>{tribeName || '—'}</dd></div>
           <div><dt>Phone number</dt><dd>{student.phone_number || '—'}</dd></div>
           <div><dt>ISIC number</dt><dd>{student.isic || '—'}</dd></div>
         </dl>
@@ -103,6 +116,7 @@ export function Profile({ student, save, reload, faceAvailable, facePractice, bu
       <Panel title="Communities">
         {student.communities.length ? <ul className="community-list">{student.communities.map((community, index) => <li key={`${community}-${index}`}><Users size={17} aria-hidden />{community}</li>)}</ul> : <p className="muted">No communities to display.</p>}
       </Panel>
+      <PeerProfile key={student.id} account={student.id} />
       <Panel title="Sign-in methods" className="profile-signin">
         <div className="list-row"><span className="tile-icon"><ScanFace size={19} aria-hidden /></span>
           <div className="row-copy"><strong>21ID Face ID</strong><span>{student.face_enrolled ? (faceAvailable ? 'Enabled for sign-in' : 'Enrolled; sign-in unavailable') : faceAvailable ? 'Camera-based sign-in' : facePractice ? 'Camera practice' : 'Unavailable'}</span></div>

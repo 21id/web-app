@@ -6,6 +6,7 @@ import { Avatar, Brand, Dialog } from './ui'
 const mainLinks = [
   { href: '/', text: 'Profile', icon: UserRound },
   { href: '/card', text: 'Student card', icon: CreditCard },
+  { href: '/peers', text: 'Peers', icon: Users },
 ]
 
 const moreLinks = [
@@ -39,7 +40,7 @@ export function AccountNavigation({ path, student }: { path: string; student: St
       <a href="/" className="home-link"><Brand /></a>
       <a href="/scan" className="icon-button mobile-scan" aria-label="Scan sign-in QR" aria-current={active === '/scan' ? 'page' : undefined}><ScanLine size={22} aria-hidden /></a>
     </header>
-    <nav className="mobile-nav glass" aria-label="Student account">
+    <nav className="mobile-nav glass" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }} aria-label="Student account">
       {mainLinks.map(({ href, text, icon: Icon }) => <a key={href} className="mobile-nav-item" href={href} aria-current={href === active ? 'page' : undefined}>
         <span className="mobile-nav-icon"><Icon size={20} aria-hidden /></span>{text}
       </a>)}

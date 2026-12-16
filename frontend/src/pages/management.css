@@ -12,6 +12,30 @@
 .manage-actions {
   gap: 6px;
 }
+
+.manage-community-options {
+  display: grid;
+  gap: 10px;
+  max-height: 280px;
+  overflow: auto;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+}
+.manage-invite {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.manage-tribe-art {
+  width: 80px;
+  height: 80px;
+  object-fit: contain;
+}
+.management-page textarea {
+  max-width: 100%;
+  resize: vertical;
+}
 .manage-tabs a,
 .manage-actions button {
   display: inline-flex;

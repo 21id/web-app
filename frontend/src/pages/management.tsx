@@ -5,6 +5,7 @@ import { api } from '../api'
 import type { Application, Student } from '../api'
 import type { ManagementRoute } from '../management-routes'
 import { Avatar, Button, Checkbox, Dialog, Empty, ErrorMessage, Heading, Panel } from '../components/ui'
+import { CampusTribes, CommunityGroupings, CommunityJoinLinks } from './management-sections'
 import './management.css'
 
 type EventRow = {
@@ -165,6 +166,9 @@ type Policy = {
   core_allowed: boolean
   intensive_allowed: boolean
   is_configured: boolean
+  listed?: boolean
+  category?: string
+  public_url?: string
   id_topic_id?: number
   moderation: Record<string, boolean>
 }
@@ -184,6 +188,7 @@ const rules = ['anti_spam', 'anti_bots', 'delete_service_messages']
 function GroupDetail({ account, id, admin }: { account: string; id: string; admin: boolean }) {
   const path = base + '/' + id
   const { data, run, notice, busy } = usePanel<Details>(path + '?scope=' + (admin ? 'global' : 'assigned'), account)
+  const { data: assigned } = usePanel<Details>(admin ? path + '?scope=assigned' : '', account)
   const [audience, setAudience] = useState('current')
   const [action, setAction] = useState('warn')
   const [preview, setPreview] = useState<{ audience: string; confirmed_count: number; text: string }>()
@@ -217,7 +222,6 @@ function GroupDetail({ account, id, admin }: { account: string; id: string; admi
         <Form
           submit={(f) =>
             void run(path + '/settings', {
-              ...settings,
               ...(owner
                 ? {
                     title: f.get('title'),
@@ -226,6 +230,7 @@ function GroupDetail({ account, id, admin }: { account: string; id: string; admi
                     ...Object.fromEntries(flags.map((k) => [k, f.has(k)])),
                   }
                 : {}),
+              ...(admin ? { listed: f.has('listed'), category: f.get('category'), public_url: f.get('public_url') } : {}),
               moderation: Object.fromEntries(rules.map((k) => [k, f.has(k)])),
             })
           }
@@ -251,6 +256,13 @@ function GroupDetail({ account, id, admin }: { account: string; id: string; admi
               ))}
             </>
           )}
+          {admin && <>
+            <h3>Useful links publication</h3>
+            <Checkbox name="listed" defaultChecked={settings.listed}>Publish in useful links</Checkbox>
+            <label>Category<input name="category" defaultValue={settings.category || ''} maxLength={80} /></label>
+            <label>Public Telegram URL<input name="public_url" type="url" pattern="https://t\.me/[A-Za-z][A-Za-z0-9_]{3,31}" defaultValue={settings.public_url || ''} placeholder="https://t.me/community" /></label>
+            <p className="muted">Only public Telegram usernames are supported. Never publish private invitation links.</p>
+          </>}
           {rules.map((k) => (
             <Checkbox key={k} name={k} defaultChecked={settings.moderation[k]}>
               {k.replaceAll('_', ' ')}
@@ -263,6 +275,7 @@ function GroupDetail({ account, id, admin }: { account: string; id: string; admi
         {owner && <Managers names={data.managers} run={run} path={path + '/manager'} />}
         {data.automatic.length > 0 && <p>Telegram administrators · {data.automatic.join(', ')}</p>}
       </Panel>
+      {(admin ? assigned?.role : data.role) === 'owner' && <CommunityJoinLinks key={account + '/' + id} account={account} community={id} />}
       <Panel title="Moderation">
         <Form
           submit={(f) =>
@@ -951,7 +964,10 @@ export function Management({ student, route }: { student: Student; route: Manage
           {sections.map((section) => <ResourceLink key={section.href} {...section} />)}
         </nav>
       )}
-      {page === 'communities' && (id ? <GroupDetail account={student.id} id={id} admin={admin} /> : <Communities account={student.id} admin={admin} />)}
+      {page === 'communities' && (id ? <GroupDetail key={student.id + '/' + id + '/' + admin} account={student.id} id={id} admin={admin} /> : <>
+        <Communities account={student.id} admin={admin} />
+        {admin && <CommunityGroupings account={student.id} />}
+      </>)}
       {page === 'apps' && <AppManagement student={student} admin={admin} id={id} />}
       {page === 'students' && <Directory account={student.id} />}
       {page === 'audit' && <Audit account={student.id} />}
@@ -967,6 +983,7 @@ export function Management({ student, route }: { student: Student; route: Manage
       {page === 'card-settings' && <>
         <a className="text-button" href="/admin/cards">← Student ID cards</a>
         <CardSettings account={student.id} />
+        <CampusTribes account={student.id} />
       </>}
       {page === 'missing' && <a className="text-button" href="/admin">← Administration</a>}
     </div>
