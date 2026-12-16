@@ -2,7 +2,8 @@
 .directory-consent { margin: 1.25rem 0; padding: 1rem; border: 1px solid var(--line); border-radius: .75rem; min-width: 0; }
 .directory-consent legend { padding: 0 .4rem; font-weight: 600; }
 .directory-fields, .directory-actions { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; margin-top: 1rem; }
-.directory-search { display: grid; gap: .75rem; margin: 1.5rem 0 1rem; }
+.directory-search { display: grid; gap: .75rem; margin: 0 0 1rem; }
+.directory-settings { max-height: calc(100dvh - 2rem); overflow-y: auto; }
 .directory-searchbar { display: flex; align-items: center; gap: .6rem; padding: .35rem .35rem .35rem 1rem; border-radius: 999px; background: #14161b; color: #f3f4f6; border: 1px solid var(--line); }
 .directory-searchbar:focus-within { outline: 2px solid var(--accent-line, currentColor); }
 .directory-searchbar input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; padding: .55rem 0; }

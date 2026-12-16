@@ -5,7 +5,7 @@ import { api } from '../api'
 import type { Application, Student } from '../api'
 import type { ManagementRoute } from '../management-routes'
 import { Avatar, Button, Checkbox, Dialog, Empty, ErrorMessage, Heading, Panel } from '../components/ui'
-import { CampusTribes, CommunityGroupings, CommunityJoinLinks } from './management-sections'
+import { CampusTribes, CommunityGroupAssignments, CommunityGroupings, CommunityJoinLinks } from './management-sections'
 import { IssuanceAdmin } from './issuance-admin'
 import { AppNotificationReview } from './app-notification-settings'
 import { useT } from '../i18n'
@@ -281,6 +281,7 @@ function GroupDetail({ account, id, admin }: { account: string; id: string; admi
             {t('Save settings')}
           </Button>
         </Form>
+        <CommunityGroupAssignments key={account + '/' + id + '/' + admin} account={account} community={id} scope={admin ? 'global' : 'assigned'} />
         {owner && <Managers names={data.managers} run={run} path={path + '/manager'} />}
         {data.automatic.length > 0 && <p>{t('Telegram administrators')} · {data.automatic.join(', ')}</p>}
       </Panel>

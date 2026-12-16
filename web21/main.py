@@ -58,6 +58,7 @@ async def reconcile_issuance(state, stopped):
 async def lifespan(app: FastAPI):
     state = app.state
     config = state.settings = Settings()
+    await asyncio.to_thread(face.initialize, config)
     with (
         MongoClient(config.mongo_uri, tz_aware=True) as client,
         httpx.Client(base_url=config.hydra_admin, timeout=4) as hydra,

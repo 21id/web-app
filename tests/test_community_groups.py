@@ -1,3 +1,5 @@
+from web21 import community_groups
+
 from .test_management import client as client
 from .test_management import portal as portal
 
@@ -23,7 +25,7 @@ def test_group_admin_boundary_and_assigned_access(portal):
     created = c.post(BASE, json=payload)
     assert created.status_code == 201
     group = created.json()
-    assert group == dict(id=group["id"], **payload)
+    assert group == dict(id=group["id"], names={}, **payload)
     assert c.get(BASE).json() == [group]
     assert [
         r["id"] for r in c.get("/api/admin/communities?scope=assigned").json()["rows"]
@@ -55,7 +57,7 @@ def test_group_order_partial_edit_delete_and_validation(portal):
     path = BASE + "/" + key
     updated = c.patch(path, json={"name": "Renamed"})
     assert updated.status_code == 200
-    assert updated.json() == dict(id=key, **{**payload, "name": "Renamed"})
+    assert updated.json() == dict(id=key, names={}, **{**payload, "name": "Renamed"})
     assert c.patch(
         path, json={"community_ids": ["synthetic-owned", "synthetic-private"]}
     ).json()["community_ids"] == ["synthetic-owned", "synthetic-private"]
@@ -66,6 +68,11 @@ def test_group_order_partial_edit_delete_and_validation(portal):
         {"community_ids": None},
         {"name": " "},
         {"name": None},
+        {"names": None},
+        {"names": {"de": "Unsupported"}},
+        {"names": {"en": ""}},
+        {"names": {"ru": " "}},
+        {"names": {"uz": "x" * 101}},
         {"kind": "unknown"},
         {"kind": None},
         {"owner_id": str(other)},
@@ -86,6 +93,171 @@ def test_group_order_partial_edit_delete_and_validation(portal):
     assert state.db.admin_audit.find_one(
         {"actor": me, "action": "community_group.delete", "target": key}
     )
+
+
+def test_localized_names_and_legacy_groups(portal):
+    c, state, me, other = portal
+    seed(state, me, other)
+    state.settings.global_admin_ids = str(me)
+    groups = state.db.web_community_groups
+    groups.insert_one(
+        dict(_id="synthetic-legacy", name="Legacy", kind="other", community_ids=[])
+    )
+    assert c.get(BASE).json()[0]["names"] == {}
+    response = c.patch(BASE + "/synthetic-legacy", json={"names": {"ru": " Название "}})
+    assert response.status_code == 200
+    assert response.json()["names"] == {"ru": "Название"}
+    assert response.json()["name"] == "Legacy"
+    assert c.patch(BASE + "/synthetic-legacy", json={"name": "Default"}).json()[
+        "names"
+    ] == {"ru": "Название"}
+    created = c.post(
+        BASE,
+        json=dict(
+            name="Default",
+            names={"en": "English", "uz": "O‘zbek"},
+            kind="project",
+            community_ids=[],
+        ),
+    )
+    assert created.status_code == 201
+    assert created.json()["names"] == {"en": "English", "uz": "O‘zbek"}
+
+
+def test_assignment_roles_validation_and_independent_communities(portal, monkeypatch):
+    # Mongomock executes the callback without a session; this fixture does not
+    # simulate replica-set transaction atomicity.
+    monkeypatch.setattr(
+        community_groups, "transaction", lambda db, operation: operation(None)
+    )
+    c, state, me, other = portal
+    seed(state, me, other)
+    groups = state.db.web_community_groups
+    groups.insert_many(
+        [
+            dict(
+                _id="synthetic-a",
+                name="A",
+                names={"en": "Alpha"},
+                kind="project",
+                community_ids=["synthetic-private"],
+            ),
+            dict(_id="synthetic-b", name="B", kind="campus", community_ids=[]),
+        ]
+    )
+    path = "/api/admin/communities/synthetic-owned/groups"
+    expected = dict(
+        groups=[
+            dict(id="synthetic-a", name="A", names={"en": "Alpha"}, kind="project"),
+            dict(id="synthetic-b", name="B", names={}, kind="campus"),
+        ],
+        selected=[],
+    )
+    assert c.get(path).json() == expected
+    assert c.patch(path, json={"group_ids": ["synthetic-a"]}).json() == {
+        **expected,
+        "selected": ["synthetic-a"],
+    }
+    for invalid in (
+        ["missing"],
+        ["synthetic-a", "missing"],
+        ["synthetic-a", "synthetic-a"],
+        [""],
+        ["synthetic-a"] * 1001,
+        None,
+    ):
+        assert c.patch(path, json={"group_ids": invalid}).status_code == 422
+        assert c.get(path).json()["selected"] == ["synthetic-a"]
+    assert c.patch(path, json={"group_ids": ["synthetic-b"]}).json()["selected"] == [
+        "synthetic-b"
+    ]
+    assert groups.find_one({"_id": "synthetic-a"})["community_ids"] == [
+        "synthetic-private"
+    ]
+    assert c.get("/api/admin/communities/synthetic-private/groups").status_code == 403
+    assert (
+        c.patch(
+            "/api/admin/communities/synthetic-private/groups", json={"group_ids": []}
+        ).status_code
+        == 403
+    )
+    state.db.chat.update_one(
+        {"community_id": "synthetic-private"}, {"$set": {"manager_ids": [me]}}
+    )
+    assert (
+        c.patch(
+            "/api/admin/communities/synthetic-private/groups", json={"group_ids": []}
+        ).json()["selected"]
+        == []
+    )
+    assert (
+        c.post(BASE, json=dict(name="No", kind="other", community_ids=[])).status_code
+        == 403
+    )
+    assert c.delete(BASE + "/synthetic-a").status_code == 403
+    assert c.get(path, headers={"X-21ID-Account": str(other)}).status_code == 409
+    assert c.patch(path, json={"group_ids": []}).json()["selected"] == []
+    groups.update_one(
+        {"_id": "synthetic-b"},
+        {"$set": {"community_ids": [f"synthetic-full-{i}" for i in range(1000)]}},
+    )
+    assert c.patch(path, json={"group_ids": ["synthetic-b"]}).status_code == 422
+    assert c.get(path).json()["selected"] == []
+    state.settings.global_admin_ids = str(me)
+    assert (
+        c.get(
+            "/api/admin/communities/synthetic-private/groups?scope=assigned"
+        ).status_code
+        == 200
+    )
+    state.db.chat.update_one(
+        {"community_id": "synthetic-private"}, {"$set": {"manager_ids": []}}
+    )
+    assert (
+        c.get(
+            "/api/admin/communities/synthetic-private/groups?scope=assigned"
+        ).status_code
+        == 403
+    )
+    assert c.get("/api/admin/communities/synthetic-private/groups").status_code == 200
+
+
+def test_assignment_rechecks_authority_inside_transaction(portal, monkeypatch):
+    c, state, me, other = portal
+    seed(state, me, other)
+    query = {"community_id": "synthetic-private"}
+    path = "/api/admin/communities/synthetic-private/groups"
+    state.db.web_community_groups.insert_one(
+        dict(
+            _id="synthetic-authority", name="Authority", kind="other", community_ids=[]
+        )
+    )
+
+    def revoke_before_transaction(db, operation):
+        db.chat.update_one(
+            query,
+            {
+                "$set": {
+                    "owner_id": other,
+                    "manager_ids": [],
+                    "telegram_manager_ids": [],
+                }
+            },
+        )
+        return operation(None)
+
+    monkeypatch.setattr(community_groups, "transaction", revoke_before_transaction)
+    for authority in (
+        {"owner_id": me},
+        {"manager_ids": [me]},
+        {"telegram_manager_ids": [me]},
+    ):
+        state.db.chat.update_one(query, {"$set": authority})
+        response = c.patch(path, json={"group_ids": ["synthetic-authority"]})
+        assert response.status_code == 403
+        assert state.db.web_community_groups.find_one()["community_ids"] == []
+        assert "community_groups_revision" not in state.db.chat.find_one(query)
+    assert state.db.admin_audit.count_documents({"action": "community.groups"}) == 0
 
 
 def test_publication_is_explicit_and_global_admin_only(portal):

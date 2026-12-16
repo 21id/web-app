@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api } from '../api'
 import type { Method } from '../api'
-import { useT } from '../i18n'
+import { locales, useLocale, useT } from '../i18n'
 import { Button, Checkbox, ErrorMessage, Panel } from '../components/ui'
 
-type Grouping = { id: string; name: string; kind: string; community_ids: string[] }
+type GroupNames = Partial<Record<'en' | 'ru' | 'uz', string>>
+type Grouping = { id: string; name: string; names?: GroupNames; kind: string; community_ids: string[] }
+type CommunityGroups = { groups: Omit<Grouping, 'community_ids'>[]; selected: string[] }
 type LinkRules = { campuses: string[]; tribes: string[]; waves: string[]; student_ids: string[] }
 type Link = { id: string; label: string; invite_link: string; enabled: boolean; rules: LinkRules }
 type Job = { id: string; label: string; status: string; created_at: string; rules: LinkRules }
@@ -46,10 +48,12 @@ export function GroupEditor({ row, communities, busy, save }: { row?: Grouping; 
   const path = '/admin/community-groups'
   return <form className="form manage-block" onSubmit={(event) => {
     const form = values(event)
-    void save(path + (row ? '/' + encodeURIComponent(row.id) : ''), row ? 'PATCH' : 'POST', { name: form.get('name'), kind: form.get('kind'), community_ids: form.getAll('community_ids') })
+    const names = Object.fromEntries(locales.map((locale) => [locale, String(form.get('name_' + locale) || '').trim()]).filter(([, name]) => name))
+    void save(path + (row ? '/' + encodeURIComponent(row.id) : ''), row ? 'PATCH' : 'POST', { name: form.get('name'), names, kind: form.get('kind'), community_ids: form.getAll('community_ids') })
   }}>
     <h3>{row ? row.name : t('New grouping')}</h3>
     <label>{t('Name')}<input name="name" required maxLength={100} defaultValue={row?.name} /></label>
+    {locales.map((locale) => <label key={locale}>{t({ en: 'Name (English)', ru: 'Name (Russian)', uz: 'Name (Uzbek)' }[locale])}<input name={'name_' + locale} maxLength={100} defaultValue={row?.names?.[locale]} /></label>)}
     <label>{t('Type')}<select name="kind" defaultValue={row?.kind || 'project'}>{['project', 'campus', 'tribe', 'other'].map((kind) => <option key={kind} value={kind}>{t(kind)}</option>)}</select></label>
     <fieldset className="manage-community-options"><legend>{t('Communities')}</legend>{communities.length ? communities.map((community) => <Checkbox key={community.id} name="community_ids" value={community.id} defaultChecked={row?.community_ids.includes(community.id)}>{community.title}</Checkbox>) : <p className="muted">{t('No communities available.')}</p>}</fieldset>
     <div className="manage-actions"><Button type="submit" disabled={busy}>{t('Save grouping')}</Button>{row && <Button disabled={busy} onClick={() => { if (window.confirm(t('Delete grouping “{name}”? Communities will not be deleted.', { name: row.name }))) void save(path + '/' + encodeURIComponent(row.id), 'DELETE') }}>{t('Delete grouping')}</Button>}</div>
@@ -60,6 +64,27 @@ export function CommunityGroupings({ account }: { account: string }) {
   const state = useSection<Grouping[]>('/admin/community-groups', account)
   const communities = useSection<{ rows: { id: string; title: string }[] }>('/admin/communities?scope=global', account)
   return <Panel title={t('Community groupings')}><p className="muted">{t('Organize communities by project, campus or tribe. Groupings do not grant access.')}</p>{state.notice}{communities.notice}{state.data && communities.data && <>{state.data.length === 0 && <p className="muted">{t('No groupings yet.')}</p>}{state.data.map((row) => <GroupEditor key={JSON.stringify(row)} row={row} communities={communities.data!.rows} busy={state.busy} save={state.save} />)}<GroupEditor communities={communities.data.rows} busy={state.busy} save={state.save} /></>}</Panel>
+}
+export function CommunityGroupAssignments({ account, community, scope }: { account: string; community: string; scope: 'global' | 'assigned' }) {
+  const t = useT()
+  const { locale } = useLocale()
+  const path = '/admin/communities/' + encodeURIComponent(community) + '/groups?scope=' + scope
+  const state = useSection<CommunityGroups>(path, account)
+  return <section className="manage-block">
+    <h3>{t('Community groupings')}</h3>
+    <p className="muted">{t('Select precreated groupings for this community. Groupings do not grant access.')}</p>
+    {state.notice}
+    {state.data && <form key={JSON.stringify(state.data)} className="form" onSubmit={(event) => {
+      const form = values(event)
+      void state.save(path, 'PATCH', { group_ids: form.getAll('group_ids') })
+    }}>
+      <fieldset className="manage-community-options" disabled={state.busy}>
+        <legend>{t('Community groupings')}</legend>
+        {state.data.groups.length ? state.data.groups.map((group) => <Checkbox key={group.id} name="group_ids" value={group.id} defaultChecked={state.data!.selected.includes(group.id)}>{group.names?.[locale] || group.name} · {t(group.kind)}</Checkbox>) : <p className="muted">{t('No groupings yet.')}</p>}
+      </fieldset>
+      <Button type="submit" disabled={state.busy}>{t('Save group assignments')}</Button>
+    </form>}
+  </section>
 }
 const ruleFields = [ ['campuses', 'Campus names'], ['tribes', 'School API tribe IDs (not tribe names)'], ['waves', 'Wave names'], ['student_ids', 'Student record IDs'] ] as const
 function RuleFields({ rules }: { rules?: LinkRules }) {

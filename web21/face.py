@@ -4,10 +4,14 @@ import hashlib
 import hmac
 import secrets
 from datetime import timedelta
+from threading import Lock
 
 from fastapi import APIRouter, Form, HTTPException, Request, Response, UploadFile
+from fastapi.routing import APIRoute
 from pydantic import StrictBool
 from pymongo.errors import DuplicateKeyError
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.formparsers import MultiPartException
 
 from . import face_engine
 from .onboarding import Nickname, begin, complete, limited, match
@@ -15,10 +19,54 @@ from .sessions import current, now
 
 router = APIRouter(prefix="/api/face")
 
+_capture_slot = Lock()
+_MAX_REQUEST_BYTES = face_engine.MAX_CAPTURE_BYTES + 64 * 1024
+_CAPTURE_SIZE_DETAIL = "Capture a WebM or MP4 video up to 12 MiB"
+
+
+class CaptureRoute(APIRoute):
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def capture(request: Request):
+            # FastAPI normally parses multipart before calling the endpoint.
+            if not available(request.app.state.settings):
+                raise HTTPException(503, "Face ID is unavailable")
+            if not _capture_slot.acquire(blocking=False):
+                raise HTTPException(503, "Face verification is busy. Try again.")
+            received = 0
+            oversized = False
+
+            async def receive():
+                nonlocal received, oversized
+                message = await request.receive()
+                if message["type"] == "http.request":
+                    received += len(message.get("body", b""))
+                    if received > _MAX_REQUEST_BYTES:
+                        oversized = True
+                        # Use the parser's error path so it closes partial upload files.
+                        raise MultiPartException(_CAPTURE_SIZE_DETAIL)
+                return message
+
+            try:
+                return await handle(Request(request.scope, receive=receive))
+            except StarletteHTTPException:
+                if oversized:
+                    raise HTTPException(422, _CAPTURE_SIZE_DETAIL) from None
+                raise
+            finally:
+                _capture_slot.release()
+
+        return capture
+
 
 class Start(Nickname):
     enroll: StrictBool
     consent: StrictBool
+
+
+def initialize(settings):
+    face_engine.initialize(settings)
 
 
 def available(settings):
@@ -93,7 +141,6 @@ def start(payload: Start, request: Request, response: Response):
     return {"id": row["_id"], "directions": directions, "expires_at": row["expires_at"]}
 
 
-@router.post("/finish")
 def finish(
     request: Request,
     response: Response,
@@ -110,13 +157,11 @@ def finish(
         raise HTTPException(410, "Capture expired. Start again.")
     if row["enroll"] and current(request)[2]["_id"] != row["subject"]:
         raise HTTPException(403, "Account changed")
-    raw = video.file.read(12 * 1024 * 1024 + 1)
-    if (
-        not raw
-        or len(raw) > 12 * 1024 * 1024
-        or (video.content_type or "").split(";")[0] not in ("video/mp4", "video/webm")
-    ):
-        raise HTTPException(422, "Capture a WebM or MP4 video up to 12 MiB")
+    if (video.content_type or "").split(";")[0] not in ("video/mp4", "video/webm"):
+        raise HTTPException(422, _CAPTURE_SIZE_DETAIL)
+    raw = video.file.read(face_engine.MAX_CAPTURE_BYTES + 1)
+    if not raw or len(raw) > face_engine.MAX_CAPTURE_BYTES:
+        raise HTTPException(422, _CAPTURE_SIZE_DETAIL)
     digest = hmac.new(
         state.settings.face_encryption_key.encode(), raw, hashlib.sha256
     ).hexdigest()
@@ -164,6 +209,11 @@ def finish(
             503, "Face verification unavailable. Use school email."
         ) from None
     return complete(request, response, row)
+
+
+router.add_api_route(
+    "/finish", finish, methods=["POST"], route_class_override=CaptureRoute
+)
 
 
 @router.delete("")

@@ -49,6 +49,34 @@ class Membership(BaseModel):
 class Category(BaseModel):
     category: str
     chats: list[Chat]
+    group_id: str | None = None
+    names: dict[str, str] | None = None
+    kind: str | None = None
+
+
+OTHER = Category(
+    category="Other communities",
+    chats=[],
+    group_id="other-communities",
+    kind="other",
+    names={
+        "en": "Other communities",
+        "ru": "Другие сообщества",
+        "uz": "Boshqa hamjamiyatlar",
+    },
+)
+
+
+def translations(group):
+    value = group.get("names")
+    if not isinstance(value, dict):
+        return None
+    result = {
+        lang: value[lang].strip()
+        for lang in ("en", "ru", "uz")
+        if isinstance(value.get(lang), str) and value[lang].strip()
+    }
+    return result or None
 
 
 @router.get("/visibility", response_model=Visibility)
@@ -133,37 +161,67 @@ def chats(request: Request):
 
 @router.get("/useful", response_model=list[Category], response_model_exclude_none=True)
 def useful(request: Request):
-    current(request)
+    uid = current(request)[2]["_id"]
     db = request.app.state.db
+    mine = {
+        m.get("community_id")
+        for m in db.community_membership.find({"user_id": uid, "is_current": True})
+    }
     memberships = {}
     campuses = {}
+    definitions = {}
     for group in db.web_community_groups.find():
         name = group.get("name")
-        if isinstance(name, str) and name.strip():
-            for key in group.get("community_ids", []):
-                memberships.setdefault(key, set()).add(name)
-                if group.get("kind") == "campus":
-                    campuses.setdefault(key, set()).add(name)
+        if not (isinstance(name, str) and name.strip()):
+            continue
+        gid = str(group["_id"])
+        kind = group.get("kind")
+        definitions[gid] = Category(
+            category=name,
+            chats=[],
+            group_id=gid,
+            names=translations(group),
+            kind=kind if isinstance(kind, str) else None,
+        )
+        for key in group.get("community_ids", []):
+            memberships.setdefault(key, set()).add(gid)
+            if kind == "campus":
+                campuses.setdefault(key, set()).add(name)
     groups = {}
     for row in db.chat.find(
-        {"listed": True},
-        {"community_id": 1, "title": 1, "category": 1, "public_url": 1},
+        {"listed": {"$ne": False}},
+        {
+            "community_id": 1,
+            "title": 1,
+            "category": 1,
+            "public_url": 1,
+            "listed": 1,
+        },
     ):
         key = row.get("community_id")
-        if not key:
+        url = public_permalink(row.get("public_url"))
+        listed = row.get("listed")
+        if not key or not (listed is True or (listed is None and (url or key in mine))):
             continue
-        categories = memberships.get(key)
-        if not categories:
-            category = row.get("category")
-            if not isinstance(category, str) or not category.strip():
-                continue
-            categories = (category,)
         chat = Chat(
             id=key,
             title=row.get("title") or "Telegram group",
-            url=public_permalink(row.get("public_url")),
+            url=url,
             campuses=sorted(campuses[key]) if key in campuses else None,
         )
-        for category in categories:
-            groups.setdefault(category, []).append(chat)
-    return [Category(category=key, chats=groups[key]) for key in sorted(groups)]
+        if key in memberships:
+            targets = [(gid, definitions[gid]) for gid in memberships[key]]
+        else:
+            category = row.get("category")
+            if isinstance(category, str) and category.strip():
+                targets = [(None, Category(category=category, chats=[]))]
+            else:
+                targets = [(OTHER.group_id, OTHER)]
+        for gid, definition in targets:
+            groups.setdefault((definition.category, gid or ""), (definition, []))[
+                1
+            ].append(chat)
+    return [
+        definition.model_copy(update={"chats": chats})
+        for _, (definition, chats) in sorted(groups.items(), key=lambda item: item[0])
+    ]

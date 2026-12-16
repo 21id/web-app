@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
 
+from . import face_engine
 from .sessions import attach, current, now, session
 
 router = APIRouter(prefix="/api")
@@ -264,12 +265,16 @@ def login_info(challenge: str, request: Request):
 @router.post("/handoff")
 def handoff(payload: Challenge, request: Request):
     device, _, user = current(request)
-    login_info(payload.challenge, request)
-    token = secrets.token_urlsafe(32)
     member = device["members"][str(user["_id"])]
     method, _, credential_id = (
         member.partition(":") if isinstance(member, str) else ("telegram", "", "")
     )
+    if method == "face" and not face_engine.available(request.app.state.settings):
+        raise HTTPException(
+            503, "Face ID is unavailable. Use school email or Telegram."
+        )
+    login_info(payload.challenge, request)
+    token = secrets.token_urlsafe(32)
     browser = request.cookies.get("__Host-21id_portal") or request.cookies.get(
         "21id_portal"
     )

@@ -2,8 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api } from '../api'
 import { useT } from '../i18n'
-import { Search, X } from 'lucide-react'
-import { Button, Checkbox, ErrorMessage, Heading, Panel } from '../components/ui'
+import { Search, Settings, X } from 'lucide-react'
+import { Button, Checkbox, Dialog, ErrorMessage, Heading, Panel } from '../components/ui'
 import { AppInvitationPreference } from './app-notification-settings'
 import './directory.css'
 
@@ -72,6 +72,7 @@ export function Directory({ account }: { account: string }) {
   const [coalitions, setCoalitions] = useState<string[]>()
   const [coalitionsFailed, setCoalitionsFailed] = useState(false)
   const [draft, setDraft] = useState({ campus: '', tribe: '' })
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const operation = useRef(false)
   useEffect(() => {
     let active = true
@@ -135,10 +136,8 @@ export function Directory({ account }: { account: string }) {
     setRequest(next); setQuery(next.q); setDraft({ campus: next.campus, tribe: next.tribe })
   }
   return <>
-    <Heading title={t('Directory')} subtitle={t('Browse students who opted in and manage what you share.')} />
-    <Panel title={t('Student directory')} className="directory-panel">
-    <p className="muted">{t('Browse students who explicitly opted in. Missing or private information is shown as unavailable; chat memberships are never shared.')}</p>
-    <p className="muted">{t('Need one exact @username or school login?')} <a href="/peers">{t('Use exact peer lookup')}</a></p>
+    <Heading title={t('Directory')} action={<button type="button" className="icon-button" aria-label={t('Your directory settings')} aria-haspopup="dialog" onClick={() => setSettingsOpen(true)}><Settings size={21} aria-hidden /></button>} />
+    <Panel className="directory-panel">
     <form className="directory-search" role="search" onSubmit={search}>
       <div className="directory-searchbar"><Search size={18} aria-hidden /><input aria-label={t('School login prefix')} value={query} onChange={event => setQuery(event.target.value)} maxLength={8} pattern="[A-Za-z]{1,8}" autoCapitalize="none" autoComplete="off" spellCheck={false} placeholder={t('Search by login prefix')} /><Button type="submit" variant="primary" disabled={loading}>{t('Find')}</Button></div>
       <div className="directory-filters">
@@ -154,7 +153,7 @@ export function Directory({ account }: { account: string }) {
       <div className="directory-scroll" role="region" aria-label={t('Student directory table')} tabIndex={0}><table className="directory-table"><caption>{t('Opt-in student directory')}</caption><thead><tr><th scope="col" aria-sort={request.descending ? 'descending' : 'ascending'}><button type="button" className="button" onClick={() => setRequest(previous => ({ ...previous, descending: !previous.descending, offset: 0 }))}>{t('Login')} {request.descending ? '↓' : '↑'}</button></th>{fields.map(field => <th scope="col" key={field.key}>{t(field.label)}</th>)}</tr></thead><tbody>{page.items.map(student => <tr key={student.nickname}><th scope="row">{student.nickname}</th><td>{student.campus ?? unavailable}</td><td>{student.tribe ?? unavailable}</td><td>{student.wave ?? unavailable}</td><td>{student.intensive ?? unavailable}</td><td>{student.level ?? unavailable}</td><td>{student.xp?.toLocaleString() ?? unavailable}</td><td>{student.projects === null ? unavailable : student.projects.length === 0 ? t('No projects') : <details><summary>{t('{count} projects', { count: student.projects.length })}</summary><ul>{student.projects.map(project => <li key={project.id}>{project.name ?? t('Project {id}', { id: project.id })} · {project.status ?? unavailable} · {project.final_percentage === null ? unavailable : `${project.final_percentage}%`}</li>)}</ul></details>}</td></tr>)}</tbody></table></div>
       <nav className="directory-pagination" aria-label={t('Directory pages')}><Button disabled={page.offset === 0} onClick={() => setRequest(previous => ({ ...previous, offset: Math.max(0, previous.offset - 20) }))}>{t('Previous')}</Button><Button disabled={!page.has_more || page.offset >= 10000} onClick={() => setRequest(previous => ({ ...previous, offset: previous.offset + 20 }))}>{t('Next')}</Button></nav></>}
     </Panel>
-    <Panel title={t('Your directory settings')} className="directory-panel">
+    {settingsOpen && <Dialog title={t('Your directory settings')} close={() => setSettingsOpen(false)} className="directory-settings">
     <fieldset className="directory-consent" disabled={!visibility || busy}>
       <legend>{t('Your directory privacy')}</legend>
       <Checkbox checked={visibility?.visible ?? false} onChange={event => { if (visibility) void save({ ...visibility, visible: event.currentTarget.checked }) }}>{t('I consent to listing my school login in the student directory')}</Checkbox>
@@ -166,7 +165,7 @@ export function Directory({ account }: { account: string }) {
     {busy && <p role="status">{t('Saving directory information…')}</p>}
     {!visibility && !preferenceError && <p role="status">{t('Loading privacy preferences…')}</p>}
     {preferenceError && <Button onClick={() => setAttempt(value => value + 1)} disabled={busy}>{t('Retry loading')}</Button>}
-    </Panel>
     <AppInvitationPreference key={account} account={account} />
+    </Dialog>}
   </>
 }

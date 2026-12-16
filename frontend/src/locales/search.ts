@@ -1,10 +1,5 @@
 const ru: Record<string, string> = {
   'Directory': 'Каталог',
-  'Browse students who opted in and manage what you share.': 'Просматривайте студентов, которые дали согласие, и управляйте тем, чем вы делитесь.',
-  'Student directory': 'Каталог студентов',
-  'Browse students who explicitly opted in. Missing or private information is shown as unavailable; chat memberships are never shared.': 'Просматривайте студентов, которые явно дали согласие. Отсутствующие или закрытые данные отображаются как «Недоступно»; членство в чатах никогда не показывается.',
-  'Need one exact @username or school login?': 'Нужен один точный @username или логин School 21?',
-  'Use exact peer lookup': 'Используйте точный поиск однокурсников',
   'School login prefix': 'Начало логина School 21',
   'Search by login prefix': 'Поиск по началу логина',
   'Find': 'Найти',
@@ -80,11 +75,6 @@ const ru: Record<string, string> = {
 
 const uz: Record<string, string> = {
   'Directory': 'Katalog',
-  'Browse students who opted in and manage what you share.': 'Rozilik bergan talabalarni ko‘ring va nimani ulashishni boshqaring.',
-  'Student directory': 'Talabalar katalogi',
-  'Browse students who explicitly opted in. Missing or private information is shown as unavailable; chat memberships are never shared.': 'Aniq rozilik bergan talabalarni ko‘ring. Yo‘q yoki shaxsiy ma’lumotlar «Mavjud emas» deb ko‘rsatiladi; chat a’zoliklari hech qachon ulashilmaydi.',
-  'Need one exact @username or school login?': 'Aniq bitta @username yoki School login kerakmi?',
-  'Use exact peer lookup': 'Aniq hamkasb qidiruvidan foydalaning',
   'School login prefix': 'School login boshlanishi',
   'Search by login prefix': 'Login boshlanishi bo‘yicha qidirish',
   'Find': 'Topish',

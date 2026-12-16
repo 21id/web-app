@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ExternalLink, MessageCircle, RefreshCw, Search, Settings } from 'lucide-react'
 import { api } from '../api'
 import { ErrorMessage } from '../components/ui'
-import { useT } from '../i18n'
+import { useLocale, useT } from '../i18n'
+import type { Locale } from '../i18n'
 import './communities-hub.css'
 
 interface Chat { id: string; title: string; joined_at?: string | null; url?: string | null; campuses?: string[] | null }
-interface Category { category: string; chats: Chat[] }
+interface Category { category: string; chats: Chat[]; group_id?: string | null; names?: Partial<Record<Locale, string>> | null; kind?: string | null }
+const categoryId = (group: Category) => group.group_id ? `group:${group.group_id}` : `category:${group.category}`
 type Tab = 'catalog' | 'mine'
 const campusesOf = (chat: Chat) => chat.campuses ?? []
 const safeUrl = (url?: string | null) => !!url && /^https:\/\/t\.me\/[A-Za-z][A-Za-z0-9_]{4,31}$/.test(url) && url.slice(url.lastIndexOf('/') + 1).toLowerCase() !== 'joinchat'
@@ -21,6 +23,8 @@ function Row({ chat }: { chat: Chat }) {
 
 export function CommunitiesHub({ account }: { account: string }) {
   const t = useT()
+  const { locale } = useLocale()
+  const categoryLabel = (group: Category) => group.names?.[locale]?.trim() || (group.kind === 'other' || group.category === 'Other communities' ? t('Other communities') : group.category)
   const [tab, setTab] = useState<Tab>('catalog')
   const [categories, setCategories] = useState<Category[]>()
   const [mine, setMine] = useState<Chat[]>()
@@ -43,7 +47,7 @@ export function CommunitiesHub({ account }: { account: string }) {
   const q = query.trim().toLowerCase()
   const campuses = useMemo(() => [...new Set([...(categories ?? []).flatMap(g => g.chats), ...(mine ?? [])].flatMap(campusesOf))].sort(), [categories, mine])
   const catalogCount = categories ? new Set(categories.flatMap(g => g.chats.map(c => c.id))).size : undefined
-  const groups = (categories ?? []).filter(g => !category || g.category === category).map(g => ({ ...g, chats: g.chats.filter(c => matches(c, q, campus)) })).filter(g => g.chats.length)
+  const groups = (categories ?? []).filter(g => !category || categoryId(g) === category).map(g => ({ ...g, chats: g.chats.filter(c => matches(c, q, campus)) })).filter(g => g.chats.length)
   const shown = new Set(groups.flatMap(g => g.chats.map(c => c.id))).size
   const myRows = (mine ?? []).filter(c => !q || c.title.toLowerCase().includes(q))
   const ready = tab === 'catalog' ? !!categories : !!mine
@@ -59,13 +63,13 @@ export function CommunitiesHub({ account }: { account: string }) {
     </div>
     {tab === 'catalog' && <div className="hub-filters">
       {campuses.length > 0 && <label className="hub-campus"><span>{t('Campus')}</span><select data-testid="campus-select" value={campus} onChange={e => setCampus(e.target.value)}><option value="">{t('All campuses')}</option>{campuses.map(c => <option key={c} value={c}>{c}</option>)}</select></label>}
-      {(categories?.length ?? 0) > 0 && <div className="hub-chips" role="group" aria-label={t('Category')}><button type="button" aria-pressed={!category} onClick={() => setCategory('')}>{t('All')}</button>{categories!.map(g => <button type="button" key={g.category} aria-pressed={category === g.category} onClick={() => setCategory(g.category)}>{g.category}</button>)}</div>}
+      {(categories?.length ?? 0) > 0 && <div className="hub-chips" role="group" aria-label={t('Category')}><button type="button" aria-pressed={!category} onClick={() => setCategory('')}>{t('All')}</button>{categories!.map(g => <button type="button" key={categoryId(g)} aria-pressed={category === categoryId(g)} onClick={() => setCategory(categoryId(g))}>{categoryLabel(g)}</button>)}</div>}
     </div>}
     <h2 className="hub-heading">{tab === 'catalog' ? t('Catalog') : t('My chats')} <span>{ready ? (tab === 'catalog' ? shown : myRows.length) : '–'}</span></h2>
     <ErrorMessage>{error}</ErrorMessage>
     {error && <button type="button" className="hub-refresh" onClick={() => void load()}>{t('Retry')}</button>}
     {!ready && !error && <p role="status" className="hub-empty">{t('Loading…')}</p>}
-    {ready && tab === 'catalog' && (groups.length ? groups.map(g => <div className="hub-group" key={g.category}><h3>{g.category}</h3><ul>{g.chats.map(c => <Row key={c.id} chat={c} />)}</ul></div>) : <p className="hub-empty">{q || campus || category ? t('No chats match.') : t('No useful chats available yet.')}</p>)}
+    {ready && tab === 'catalog' && (groups.length ? groups.map(g => <div className="hub-group" key={categoryId(g)}><h3>{categoryLabel(g)}</h3><ul>{g.chats.map(c => <Row key={c.id} chat={c} />)}</ul></div>) : <p className="hub-empty">{q || campus || category ? t('No chats match.') : t('No useful chats available yet.')}</p>)}
     {ready && tab === 'mine' && (myRows.length ? <div className="hub-group"><ul>{myRows.map(c => <Row key={c.id} chat={c} />)}</ul></div> : <p className="hub-empty">{q ? t('No chats match.') : t('No chats to display.')}</p>)}
   </section>
 }

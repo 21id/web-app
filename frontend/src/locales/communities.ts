@@ -1,6 +1,7 @@
 const ru = {
   'Communities': 'Сообщества',
   'Catalog': 'Каталог',
+  'Other communities': 'Другие сообщества',
   'My chats': 'Мои чаты',
   'Search chats': 'Поиск чатов',
   'Refresh': 'Обновить',
@@ -24,6 +25,7 @@ const ru = {
 const uz = {
   'Communities': 'Hamjamiyatlar',
   'Catalog': 'Katalog',
+  'Other communities': 'Boshqa hamjamiyatlar',
   'My chats': 'Mening chatlarim',
   'Search chats': 'Chatlarni qidirish',
   'Refresh': 'Yangilash',

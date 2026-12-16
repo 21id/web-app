@@ -142,11 +142,31 @@ def test_chat_memberships_and_listings_do_not_leak_private_groups(peers):
             "joined_at": joined.isoformat().replace("+00:00", "Z"),
         }
     ]
-    assert c.get("/api/peers/useful").json() == [
-        {"category": "Campus", "chats": [{"id": "listed", "title": "Useful"}]}
+    expected_other = {
+        "category": "Other communities",
+        "group_id": "other-communities",
+        "kind": "other",
+        "names": {
+            "en": "Other communities",
+            "ru": "Другие сообщества",
+            "uz": "Boshqa hamjamiyatlar",
+        },
+        "chats": [
+            {"id": "own", "title": "Private group"},
+            {"id": "uncategorized", "title": "Hidden"},
+        ],
+    }
+    result = c.get("/api/peers/useful").json()
+    assert result == [
+        {"category": "Campus", "chats": [{"id": "listed", "title": "Useful"}]},
+        expected_other,
     ]
+    # Former, non-member, explicitly unlisted and invite links stay suppressed.
+    text = str(result)
+    for hidden in ("left", "Former group", "Other account group", "unlisted", "secret"):
+        assert hidden not in text
     db.chat.update_one({"community_id": "listed"}, {"$set": {"listed": False}})
-    assert c.get("/api/peers/useful").json() == []
+    assert c.get("/api/peers/useful").json() == [expected_other]
 
 
 def test_useful_groups_publish_only_listed_public_permalinks(peers):
@@ -205,10 +225,25 @@ def test_useful_groups_publish_only_listed_public_permalinks(peers):
         "campuses": ["Campus", "Second campus"],
     }
     assert c.get("/api/peers/useful").json() == [
-        {"category": "Campus", "chats": [chat]},
+        {
+            "category": "Campus",
+            "group_id": "synthetic-a",
+            "kind": "campus",
+            "chats": [chat],
+        },
         {"category": "Fallback", "chats": [{"id": "legacy", "title": "Legacy"}]},
-        {"category": "Projects", "chats": [chat]},
-        {"category": "Second campus", "chats": [chat]},
+        {
+            "category": "Projects",
+            "group_id": "synthetic-b",
+            "kind": "project",
+            "chats": [chat],
+        },
+        {
+            "category": "Second campus",
+            "group_id": "synthetic-c",
+            "kind": "campus",
+            "chats": [chat],
+        },
     ]
     for unsafe in (
         "https://t.me/+secret",
@@ -230,3 +265,93 @@ def test_useful_groups_publish_only_listed_public_permalinks(peers):
             }
         ]
         assert "private" not in str(result)
+
+
+def test_useful_other_defaults_translations_and_duplicate_labels(peers):
+    c, db, uid, other = peers
+    db.chat.insert_many(
+        [
+            {"community_id": "u1", "title": "Unclassified", "listed": True},
+            {"community_id": "u2", "title": "Empty", "listed": True, "category": " "},
+            {
+                "community_id": "d1",
+                "title": "Default public",
+                "public_url": "https://t.me/default_public",
+            },
+            {
+                "community_id": "d2",
+                "title": "Default private",
+                "invite_link": "https://t.me/+secret",
+            },
+            {
+                "community_id": "d3",
+                "title": "Default legacy invite",
+                "public_url": "https://t.me/+secret",
+            },
+            {
+                "community_id": "x",
+                "title": "Hidden",
+                "listed": False,
+                "public_url": "https://t.me/hidden_group",
+            },
+            {"community_id": "g1", "title": "G1", "listed": True},
+            {"community_id": "g2", "title": "G2", "listed": True},
+        ]
+    )
+    db.web_community_groups.insert_many(
+        [
+            {
+                "_id": "a",
+                "name": "Same",
+                "kind": "project",
+                "names": {"ru": "Одинаково", "uz": 5},
+                "community_ids": ["g1", "x"],
+            },
+            {"_id": "b", "name": "Same", "kind": "tribe", "community_ids": ["g2"]},
+        ]
+    )
+    result = c.get("/api/peers/useful").json()
+    by_id = {r.get("group_id"): r for r in result}
+    assert by_id["a"] == {
+        "category": "Same",
+        "group_id": "a",
+        "kind": "project",
+        "names": {"ru": "Одинаково"},
+        "chats": [{"id": "g1", "title": "G1"}],
+    }
+    assert by_id["b"]["chats"] == [{"id": "g2", "title": "G2"}]
+    other_group = by_id["other-communities"]
+    assert other_group["category"] == "Other communities"
+    assert other_group["names"]["ru"] and other_group["kind"] == "other"
+    assert other_group["chats"] == [
+        {"id": "u1", "title": "Unclassified"},
+        {"id": "u2", "title": "Empty"},
+        {
+            "id": "d1",
+            "title": "Default public",
+            "url": "https://t.me/default_public",
+        },
+    ]
+    assert "hidden" not in str(result).lower() and "secret" not in str(result)
+
+
+def test_useful_unset_listed_visible_only_to_current_members(peers):
+    c, db, uid, other = peers
+    db.chat.insert_many(
+        [
+            {"community_id": "m", "title": "Mine", "public_url": None},
+            {"community_id": "f", "title": "Former"},
+            {"community_id": "n", "title": "Nonmember"},
+            {"community_id": "e", "title": "Opted out", "listed": False},
+        ]
+    )
+    db.community_membership.insert_many(
+        [
+            {"user_id": uid, "community_id": "m", "is_current": True},
+            {"user_id": uid, "community_id": "f", "is_current": False},
+            {"user_id": uid, "community_id": "e", "is_current": True},
+            {"user_id": other, "community_id": "n", "is_current": True},
+        ]
+    )
+    result = c.get("/api/peers/useful").json()
+    assert [ch for g in result for ch in g["chats"]] == [{"id": "m", "title": "Mine"}]
