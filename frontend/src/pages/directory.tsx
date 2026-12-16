@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api } from '../api'
-import { Button, Checkbox, ErrorMessage, Panel } from '../components/ui'
+import { Button, Checkbox, ErrorMessage, Heading, Panel } from '../components/ui'
 import { AppInvitationPreference } from './app-notification-settings'
 import './directory.css'
 
@@ -72,20 +72,9 @@ export function Directory({ account }: { account: string }) {
     setRequest(previous => ({ ...previous, q: query.trim(), campus: campus.trim(), tribe: tribe.trim(), offset: 0 }))
   }
   return <>
-    <AppInvitationPreference key={account} account={account} />
+    <Heading title="Directory" subtitle="Browse students who opted in and manage what you share." />
     <Panel title="Student directory" className="directory-panel">
     <p className="muted">Browse students who explicitly opted in. Missing or private information is shown as unavailable; chat memberships are never shared.</p>
-    <fieldset className="directory-consent" disabled={!visibility || busy}>
-      <legend>Your directory privacy</legend>
-      <Checkbox checked={visibility?.visible ?? false} onChange={event => { if (visibility) void save({ ...visibility, visible: event.currentTarget.checked }) }}>I consent to listing my school login in the student directory</Checkbox>
-      <p className="muted">This is separate from exact peer lookup. Uncheck to revoke consent and remove your listing. Choose which additional fields to share below.</p>
-      <div className="directory-fields">{fields.map(field => <Checkbox key={field.key} checked={visibility?.fields.includes(field.key) ?? false} onChange={event => { if (visibility) void save({ ...visibility, fields: event.currentTarget.checked ? [...visibility.fields, field.key] : visibility.fields.filter(key => key !== field.key) }) }}>{field.label}</Checkbox>)}</div>
-      <div className="directory-actions"><Button onClick={() => { void refresh('profile') }}>Refresh profile</Button><Button onClick={() => { void refresh('coalition') }}>Refresh coalition</Button><Button onClick={() => { void refresh('projects') }}>Refresh projects</Button></div>
-    </fieldset>
-    <ErrorMessage>{preferenceError}</ErrorMessage>
-    {busy && <p role="status">Saving directory information…</p>}
-    {!visibility && !preferenceError && <p role="status">Loading privacy preferences…</p>}
-    {preferenceError && <Button onClick={() => setAttempt(value => value + 1)} disabled={busy}>Retry loading</Button>}
     <form className="directory-search" onSubmit={search}>
       <label>School login prefix<input value={query} onChange={event => setQuery(event.target.value)} maxLength={8} pattern="[A-Za-z]{1,8}" autoCapitalize="none" autoComplete="off" spellCheck={false} placeholder="Login" /></label>
       <label>Campus<input value={campus} onChange={event => setCampus(event.target.value)} maxLength={120} placeholder="All campuses" /></label>
@@ -99,5 +88,19 @@ export function Directory({ account }: { account: string }) {
       <div className="directory-scroll" role="region" aria-label="Student directory table" tabIndex={0}><table className="directory-table"><caption>Opt-in student directory</caption><thead><tr><th scope="col" aria-sort={request.descending ? 'descending' : 'ascending'}><button type="button" className="button" onClick={() => setRequest(previous => ({ ...previous, descending: !previous.descending, offset: 0 }))}>Login {request.descending ? '↓' : '↑'}</button></th>{fields.map(field => <th scope="col" key={field.key}>{field.label}</th>)}</tr></thead><tbody>{page.items.map(student => <tr key={student.nickname}><th scope="row">{student.nickname}</th><td>{student.campus ?? unavailable}</td><td>{student.tribe ?? unavailable}</td><td>{student.wave ?? unavailable}</td><td>{student.intensive ?? unavailable}</td><td>{student.level ?? unavailable}</td><td>{student.xp?.toLocaleString() ?? unavailable}</td><td>{student.projects === null ? unavailable : student.projects.length === 0 ? 'No projects' : <details><summary>{student.projects.length} projects</summary><ul>{student.projects.map(project => <li key={project.id}>{project.name ?? `Project ${project.id}`} · {project.status ?? unavailable} · {project.final_percentage === null ? unavailable : `${project.final_percentage}%`}</li>)}</ul></details>}</td></tr>)}</tbody></table></div>
       <nav className="directory-pagination" aria-label="Directory pages"><Button disabled={page.offset === 0} onClick={() => setRequest(previous => ({ ...previous, offset: Math.max(0, previous.offset - 20) }))}>Previous</Button><Button disabled={!page.has_more || page.offset >= 10000} onClick={() => setRequest(previous => ({ ...previous, offset: previous.offset + 20 }))}>Next</Button></nav></>}
     </Panel>
+    <Panel title="Your directory settings" className="directory-panel">
+    <fieldset className="directory-consent" disabled={!visibility || busy}>
+      <legend>Your directory privacy</legend>
+      <Checkbox checked={visibility?.visible ?? false} onChange={event => { if (visibility) void save({ ...visibility, visible: event.currentTarget.checked }) }}>I consent to listing my school login in the student directory</Checkbox>
+      <p className="muted">This is separate from exact peer lookup. Uncheck to revoke consent and remove your listing. Choose which additional fields to share below.</p>
+      <div className="directory-fields">{fields.map(field => <Checkbox key={field.key} checked={visibility?.fields.includes(field.key) ?? false} onChange={event => { if (visibility) void save({ ...visibility, fields: event.currentTarget.checked ? [...visibility.fields, field.key] : visibility.fields.filter(key => key !== field.key) }) }}>{field.label}</Checkbox>)}</div>
+      <div className="directory-actions"><Button onClick={() => { void refresh('profile') }}>Refresh profile</Button><Button onClick={() => { void refresh('coalition') }}>Refresh coalition</Button><Button onClick={() => { void refresh('projects') }}>Refresh projects</Button></div>
+    </fieldset>
+    <ErrorMessage>{preferenceError}</ErrorMessage>
+    {busy && <p role="status">Saving directory information…</p>}
+    {!visibility && !preferenceError && <p role="status">Loading privacy preferences…</p>}
+    {preferenceError && <Button onClick={() => setAttempt(value => value + 1)} disabled={busy}>Retry loading</Button>}
+    </Panel>
+    <AppInvitationPreference key={account} account={account} />
   </>
 }

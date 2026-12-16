@@ -16,6 +16,7 @@ import { HardwareDevices } from './pages/hardware'
 import { VerifyStudent } from './pages/verify'
 import { Profile } from './pages/profile'
 import { Peers } from './pages/peers'
+import { Directory } from './pages/directory'
 import { ScanPage } from './pages/scan'
 import { Settings } from './pages/settings'
 import type { SettingsPage } from './pages/settings'
@@ -133,6 +134,7 @@ function AccountApp() {
       {route === '/devices' && config?.hardware && <HardwareDevices key={student.id} account={student.id}/>}
       {management ? <Management key={student.id} student={student} route={management}/> : route === '/physical' ? <PhysicalIssuance key={student.id} account={student.id}/> : route === '/public-profile' ? <PublicProfileManager key={student.id} student={student}/> : route === '/card' ? <CardPage student={student} save={save} busy={busy} />
         : route === '/peers' ? <Peers key={student.id} account={student.id} />
+        : route === '/directory' ? <Directory key={student.id} account={student.id} />
         : route === '/scan' ? <ScanPage hardware={config?.hardware} key={student.id} account={student.id} />
           : settingsPage ? <Settings key={`${settingsPage}-${student.id}`} page={settingsPage.slice(1) as SettingsPage} student={student} save={save} signIn={widgetLogin} busy={busy} error={error} />
           : active === '/apps' ? <Applications apps={student.apps} account={student.id} path={route} save={save} busy={busy} error={error} />
