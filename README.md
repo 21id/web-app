@@ -17,7 +17,11 @@ Grant the portal collection-scoped privileges in the shared database. The bot an
 
 | Actions | Collections |
 | --- | --- |
-| Read, write, and `createIndex` | Portal `web_*` collections, `physical_cards` |
+| Read, write, and `createIndex` | Existing portal collections (explicit collection names, not a `web_*` wildcard), `physical_cards` |
+| `find`, `insert`, `update`, `remove` | `web_community_groups` |
+| `find`, `insert`, `update` | `web_peer_visibility`, `web_school_tribe_memberships` |
+| `find`, `update` | `web_community_join_links` |
+| `find`, `insert` | `web_community_join_link_jobs` |
 | Read, insert, and `createIndex` | `admin_audit`, `community_drafts` |
 | Read and update | `user`, `chat`, `auth_attempt`, `auth_qr`, `community_membership` |
 | Read, insert, and remove | `community_attach` |
@@ -27,6 +31,16 @@ Grant the portal collection-scoped privileges in the shared database. The bot an
 | Read | `audit`, `auth_passkeys`, `community_membership_event`, `student_pending_migrations` |
 
 Set `GLOBAL_ADMIN_IDS` to the comma-separated Mongo ObjectIds of the portal operators. Community managers can work within their assigned groups. Run the bot with migration 009 applied and grant it the corresponding Telegram group administrator permissions so it can attach groups, process moderation and announcements, and update student IDs posted in groups.
+
+## Community features: Git-only release
+
+Community grouping, opt-in peer discovery, useful chats, owner-private join links
+and automatic tribe membership are documented in
+[docs/community-features.md](docs/community-features.md), including the API
+contract, privacy rules and collection-scoped bot privileges. This feature release
+is Git-only: review source changes without deployment, production data access,
+live Telegram calls or live School 21 tests. The deployment instructions elsewhere
+in this README are not authorization to execute them for this release.
 
 ## Operations
 
