@@ -10,6 +10,8 @@ describe('management routing', () => {
   it('keeps application owner routes separate from student apps and administration', () => {
     expect(route('/apps/new')).toBeUndefined()
     expect(route('/apps/manage/app')).toEqual({ area: 'owner', page: 'apps', id: 'app' })
+    expect(route('/communities')).toBeUndefined()
+    expect(route('/communities/manage')).toEqual({ area: 'owner', page: 'communities', id: undefined })
     expect(route('/communities/group')).toEqual({ area: 'owner', page: 'communities', id: 'group' })
     expect(route('/admin/apps/app')).toEqual({ area: 'admin', page: 'apps', id: 'app' })
     expect(route('/admin/communities/group')).toEqual({ area: 'admin', page: 'communities', id: 'group' })

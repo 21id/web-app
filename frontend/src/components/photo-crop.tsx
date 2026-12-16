@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { Move, ZoomIn } from 'lucide-react'
 import { Button, ErrorMessage } from './ui'
+import { useT } from '../i18n'
 
 const outputSize = 1000
 
 export function PhotoCrop({ file, busy, cancel, retake, save }: { file: File; busy: boolean; cancel: () => void; retake?: () => void; save: (image: Blob) => Promise<void> }) {
+  const t = useT()
   const [image, setImage] = useState<HTMLImageElement>()
   const [zoom, setZoom] = useState(1)
   const [horizontal, setHorizontal] = useState(50)
   const [vertical, setVertical] = useState(50)
   const [encoding, setEncoding] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<'' | 'open' | 'prepare'>('')
   const drag = useRef<{ x: number; y: number; horizontal: number; vertical: number; width: number }>(null)
   const side = image ? Math.min(image.naturalWidth, image.naturalHeight) / zoom : 1
   const extraX = image ? image.naturalWidth - side : 0
@@ -22,9 +24,10 @@ export function PhotoCrop({ file, busy, cancel, retake, save }: { file: File; bu
     const url = URL.createObjectURL(file)
     const loaded = new Image()
     loaded.src = url
-    void loaded.decode().then(() => setImage(loaded)).catch(() => setError('This photo could not be opened. Choose another image.'))
+    void loaded.decode().then(() => setImage(loaded)).catch(() => setError('open'))
     return () => URL.revokeObjectURL(url)
   }, [file])
+  const message = error === 'open' ? t('This photo could not be opened. Choose another image.') : error === 'prepare' ? t('Unable to prepare this photo. Try another image.') : ''
 
   async function submit() {
     if (!image) return
@@ -42,7 +45,7 @@ export function PhotoCrop({ file, busy, cancel, retake, save }: { file: File; bu
       if (!blob) throw new Error()
       await save(blob)
     } catch {
-      setError('Unable to prepare this photo. Try another image.')
+      setError('prepare')
     } finally {
       setEncoding(false)
     }
@@ -59,15 +62,15 @@ export function PhotoCrop({ file, busy, cancel, retake, save }: { file: File; bu
       if (extraX) setHorizontal(adjust(origin.horizontal, event.clientX - origin.x, extraX))
       if (extraY) setVertical(adjust(origin.vertical, event.clientY - origin.y, extraY))
     }} onLostPointerCapture={() => { drag.current = null }}>
-      <img alt="Cropped profile photo preview" draggable={false} src={image.src} style={{ width: `${image.naturalWidth / side * 100}%`, height: `${image.naturalHeight / side * 100}%`, left: `${-x / side * 100}%`, top: `${-y / side * 100}%` }} />
+      <img alt={t('Cropped profile photo preview')} draggable={false} src={image.src} style={{ width: `${image.naturalWidth / side * 100}%`, height: `${image.naturalHeight / side * 100}%`, left: `${-x / side * 100}%`, top: `${-y / side * 100}%` }} />
     </div>
-    <p className="crop-hint muted"><Move size={16} aria-hidden />Drag to reposition your photo.</p>
-    <label>Zoom <ZoomIn size={16} aria-hidden /><input type="range" min={1} max={3} step={0.01} value={zoom} onChange={event => setZoom(+event.target.value)} /></label>
+    <p className="crop-hint muted"><Move size={16} aria-hidden />{t('Drag to reposition your photo.')}</p>
+    <label>{t('Zoom')} <ZoomIn size={16} aria-hidden /><input type="range" min={1} max={3} step={0.01} value={zoom} onChange={event => setZoom(+event.target.value)} /></label>
     {(extraX > 0 || extraY > 0) && <div className="field-grid">
-      {extraX > 0 && <label>Horizontal position<input type="range" value={horizontal} onChange={event => setHorizontal(+event.target.value)} /></label>}
-      {extraY > 0 && <label>Vertical position<input type="range" value={vertical} onChange={event => setVertical(+event.target.value)} /></label>}
+      {extraX > 0 && <label>{t('Horizontal position')}<input type="range" value={horizontal} onChange={event => setHorizontal(+event.target.value)} /></label>}
+      {extraY > 0 && <label>{t('Vertical position')}<input type="range" value={vertical} onChange={event => setVertical(+event.target.value)} /></label>}
     </div>}</>}
-    <ErrorMessage>{error}</ErrorMessage>
-    <div className="dialog-actions"><Button onClick={retake ?? cancel} disabled={encoding || busy}>{retake ? 'Retake photo' : 'Choose another'}</Button><Button variant="primary" disabled={!image || encoding || busy} onClick={() => { void submit() }}>{encoding || busy ? 'Saving…' : 'Save photo'}</Button></div>
+    <ErrorMessage>{message}</ErrorMessage>
+    <div className="dialog-actions"><Button onClick={retake ?? cancel} disabled={encoding || busy}>{retake ? t('Retake photo') : t('Choose another')}</Button><Button variant="primary" disabled={!image || encoding || busy} onClick={() => { void submit() }}>{encoding || busy ? t('Saving…') : t('Save photo')}</Button></div>
   </div>
 }

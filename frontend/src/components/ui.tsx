@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef } from 'react'
 import type { ButtonHTMLAttributes, ComponentProps, ReactNode } from 'react'
 import type { LucideIcon } from 'lucide-react'
+import { useT } from '../i18n'
 import { ArrowUpRight, Check, UserRound, X } from 'lucide-react'
 
 export function Brand() {
@@ -37,6 +38,7 @@ export function Row({ icon: Icon, title, detail, children }: { icon: LucideIcon;
 }
 
 export function Dialog({ title, children, close, className = '', id }: { title: string; children: ReactNode; close: () => void; className?: string; id?: string }) {
+  const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   useLayoutEffect(() => {
@@ -49,7 +51,7 @@ export function Dialog({ title, children, close, className = '', id }: { title: 
     }
   }, [])
   return <dialog id={id} className={`dialog ${className}`} ref={ref} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); close() }}>
-    <header><h2 id={titleId}>{title}</h2><button className="icon-button" aria-label="Close" onClick={close}><X size={21} /></button></header>
+    <header><h2 id={titleId}>{title}</h2><button className="icon-button" aria-label={t('Close')} onClick={close}><X size={21} /></button></header>
     {children}
   </dialog>
 }

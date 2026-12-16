@@ -3,6 +3,7 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Camera, ScanFace, ShieldChec
 import { api, RequestError, waitForSignIn } from '../api'
 import type { AuthStatus } from '../api'
 import { Avatar, Button, Dialog, ErrorMessage } from './ui'
+import { useT } from '../i18n'
 import './face.css'
 
 const poses = {
@@ -22,14 +23,15 @@ declare global {
 }
 
 function FaceSlider({ activate, practice = false }: { activate: () => void; practice?: boolean }) {
+  const t = useT()
   const rail = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (rail.current) return window.bind21Slide?.(rail.current, activate)
   }, [activate])
   return <div ref={rail} className="slide face-slide" data-slide>
     <span className="slide-fill" aria-hidden />
-    <span className="slide-label" aria-hidden>{practice ? 'Slide to start practice' : 'Slide to agree'}</span>
-    <button className="knob face-slide-knob" type="button" onClick={activate} aria-label={practice ? 'Start camera practice' : 'Agree to use Face ID'} aria-describedby="face-consent-note">
+    <span className="slide-label" aria-hidden>{practice ? t('Slide to start practice') : t('Slide to agree')}</span>
+    <button className="knob face-slide-knob" type="button" onClick={activate} aria-label={practice ? t('Start camera practice') : t('Agree to use Face ID')} aria-describedby="face-consent-note">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3 21 12 7 21Z"/></svg>
     </button>
   </div>
@@ -38,38 +40,40 @@ function FaceSlider({ activate, practice = false }: { activate: () => void; prac
 export function FaceIntro({ available, practice, signingIn, nickname, photo, close, start, tryCamera }: {
   available?: boolean; practice?: boolean; signingIn?: boolean; nickname?: string; photo?: string; tryCamera?: () => void; close: () => void; start: () => void
 }) {
-  return <Dialog title={available ? signingIn ? 'Sign in with 21ID Face ID' : 'Set up 21ID Face ID' : practice ? 'Face ID camera practice' : '21ID Face ID'} close={close}>
+  const t = useT()
+  return <Dialog title={available ? signingIn ? t('Sign in with 21ID Face ID') : t('Set up 21ID Face ID') : practice ? t('Face ID camera practice') : t('21ID Face ID')} close={close}>
     <div className="face-illustration" aria-hidden><div className="face-orbit" /><div className="face-emblem"><Avatar url={photo} nickname={nickname ?? ''} /><ScanFace size={113} strokeWidth={1.1} /></div><span><ShieldCheck size={23} /></span></div>
     {available && signingIn ? <div className="face-intro-actions">
-      <p className="muted" id="face-consent-note">By sliding to agree, you consent to 21ID comparing this camera capture with your enrolled face reference.</p>
+      <p className="muted" id="face-consent-note">{t('By sliding to agree, you consent to 21ID comparing this camera capture with your enrolled face reference.')}</p>
       <FaceSlider activate={start} />
     </div> : available ? <>
       <ul className="face-benefits">
-        <li><span className="tile-icon"><ScanFace size={21} aria-hidden /></span><div><strong>Sign in with your face</strong><p>Enrollment captures an encrypted face reference. Sign in again with school email or Telegram before setup or replacement.</p></div></li>
-        <li><span className="tile-icon"><ShieldCheck size={21} aria-hidden /></span><div><strong>Confirm you’re present</strong><p>Follow a short series of head movements. This check may not stop sophisticated impersonation.</p></div></li>
-        <li><span className="tile-icon"><LockKeyhole size={21} aria-hidden /></span><div><strong>Manage Face ID anytime</strong><p>You can remove your enrollment from your profile.</p></div></li>
+        <li><span className="tile-icon"><ScanFace size={21} aria-hidden /></span><div><strong>{t('Sign in with your face')}</strong><p>{t('Enrollment captures an encrypted face reference. Sign in again with school email or Telegram before setup or replacement.')}</p></div></li>
+        <li><span className="tile-icon"><ShieldCheck size={21} aria-hidden /></span><div><strong>{t('Confirm you’re present')}</strong><p>{t('Follow a short series of head movements. This check may not stop sophisticated impersonation.')}</p></div></li>
+        <li><span className="tile-icon"><LockKeyhole size={21} aria-hidden /></span><div><strong>{t('Manage Face ID anytime')}</strong><p>{t('You can remove your enrollment from your profile.')}</p></div></li>
       </ul>
-      <p className="muted face-consent-note" id="face-consent-note">By sliding to agree, you consent to 21ID using your biometric face data for sign-in.</p>
+      <p className="muted face-consent-note" id="face-consent-note">{t('By sliding to agree, you consent to 21ID using your biometric face data for sign-in.')}</p>
       <FaceSlider activate={start} />
-      {practice && tryCamera && <button type="button" className="text-button" onClick={tryCamera}>Try camera practice</button>}
+      {practice && tryCamera && <button type="button" className="text-button" onClick={tryCamera}>{t('Try camera practice')}</button>}
     </> : practice ? <div className="face-intro-actions">
-      <p className="muted" id="face-consent-note">Try the camera prompts in this demo. Your video stays on this device. Practice does not verify your identity or enable Face ID.</p>
+      <p className="muted" id="face-consent-note">{t('Try the camera prompts in this demo. Your video stays on this device. Practice does not verify your identity or enable Face ID.')}</p>
       <FaceSlider activate={start} practice />
     </div> : <div className="face-intro-actions">
-      <p className="muted">Face ID is unavailable. Set up a passkey in Devices to sign in with your device’s screen unlock.</p>
-      <a href="/devices" className="button primary"><LockKeyhole size={17} aria-hidden />Open Devices</a>
+      <p className="muted">{t('Face ID is unavailable. Set up a passkey in Devices to sign in with your device’s screen unlock.')}</p>
+      <a href="/devices" className="button primary"><LockKeyhole size={17} aria-hidden />{t('Open Devices')}</a>
     </div>}
-    <button className="text-button" type="button" onClick={close}>{available ? 'Don’t use Face ID' : 'Close'}</button>
+    <button className="text-button" type="button" onClick={close}>{available ? t('Don’t use Face ID') : t('Close')}</button>
   </Dialog>
 }
 
 function useFaceCamera(video: { current: HTMLVideoElement | null }, requiresRecording: boolean) {
-  const [error, setError] = useState('')
+  const t = useT()
+  const [failure, setFailure] = useState<'unsupported' | 'denied'>()
   useEffect(() => {
     let active = true
     let stream: MediaStream | undefined
     if (!navigator.mediaDevices?.getUserMedia || (requiresRecording && !window.MediaRecorder)) {
-      setError('This browser cannot open the camera for this check.')
+      setFailure('unsupported')
       return
     }
     void navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24 } }, audio: false }).then(value => {
@@ -79,18 +83,20 @@ function useFaceCamera(video: { current: HTMLVideoElement | null }, requiresReco
       }
       stream = value
       video.current.srcObject = value
-    }).catch(() => { if (active) setError('Unable to open your camera. Check your camera permissions and try again.') })
+    }).catch(() => { if (active) setFailure('denied') })
     return () => {
       active = false
       stream?.getTracks().forEach(track => track.stop())
     }
   }, [requiresRecording, video])
-  return error
+  return failure === 'unsupported' ? t('This browser cannot open the camera for this check.')
+    : failure === 'denied' ? t('Unable to open your camera. Check your camera permissions and try again.') : ''
 }
 
 const practicePoses: Pose[] = ['center', 'left', 'right', 'up']
 
 export function FacePractice({ close }: { close: () => void }) {
+  const t = useT()
   const video = useRef<HTMLVideoElement>(null)
   const [ready, setReady] = useState(false)
   const [step, setStep] = useState(-1)
@@ -105,19 +111,19 @@ export function FacePractice({ close }: { close: () => void }) {
     setStep(step + 1)
   }
 
-  return <Dialog title="Face ID camera practice" close={close}>
+  return <Dialog title={t('Face ID camera practice')} close={close}>
     <div className="form face-capture">
-      <p className="muted">Practice only. Video is never recorded or uploaded.</p>
-      {pose && <p className="face-direction" aria-live="polite"><pose.Icon size={26} aria-hidden /><strong>{pose.text}</strong><span>{step + 1} / {practicePoses.length}</span></p>}
-      {complete && <p role="status">Practice complete.</p>}
+      <p className="muted">{t('Practice only. Video is never recorded or uploaded.')}</p>
+      {pose && <p className="face-direction" aria-live="polite"><pose.Icon size={26} aria-hidden /><strong>{t(pose.text)}</strong><span>{step + 1} / {practicePoses.length}</span></p>}
+      {complete && <p role="status">{t('Practice complete.')}</p>}
       {!error && <div className="face-preview" hidden={complete}>
         <video ref={video} className="camera-preview" autoPlay muted playsInline onCanPlay={() => setReady(true)} />
         <div className="face-guide" aria-hidden />
       </div>}
       <ErrorMessage>{error}</ErrorMessage>
       <div className="dialog-actions">
-        <Button onClick={close}>{complete ? 'Done' : 'Close practice'}</Button>
-        {!error && !complete && <Button variant="primary" disabled={!ready} onClick={advance}>{step < 0 ? 'Begin prompts' : step === practicePoses.length - 1 ? 'Finish practice' : 'Next prompt'}</Button>}
+        <Button onClick={close}>{complete ? t('Done') : t('Close practice')}</Button>
+        {!error && !complete && <Button variant="primary" disabled={!ready} onClick={advance}>{step < 0 ? t('Begin prompts') : step === practicePoses.length - 1 ? t('Finish practice') : t('Next prompt')}</Button>}
       </div>
     </div>
   </Dialog>
@@ -126,6 +132,7 @@ export function FacePractice({ close }: { close: () => void }) {
 export function FaceCapture({ nickname, enroll = false, account, consent = true, complete, cancel, reauthenticate }: {
   nickname: string; enroll?: boolean; account?: string; consent?: boolean; complete: () => Promise<void>; cancel: () => void; reauthenticate?: () => void
 }) {
+  const t = useT()
   const video = useRef<HTMLVideoElement>(null)
   const operation = useRef<AbortController>(null)
   const [ready, setReady] = useState(false)
@@ -150,16 +157,16 @@ export function FaceCapture({ nickname, enroll = false, account, consent = true,
       started = true
       if (signal.aborted) return
       const directions: Pose[] = ['center', ...challenge.directions]
-      if (directions.length < 2 || directions.some(direction => !Object.hasOwn(poses, direction))) throw new Error('The camera instructions are unavailable. Try again.')
+      if (directions.length < 2 || directions.some(direction => !Object.hasOwn(poses, direction))) throw new Error(t('The camera instructions are unavailable. Try again.'))
       const expires = Date.parse(challenge.expires_at)
-      if (Number.isFinite(expires) && expires <= Date.now()) throw new Error('The camera challenge expired. Try again.')
+      if (Number.isFinite(expires) && expires <= Date.now()) throw new Error(t('The camera challenge expired. Try again.'))
       const mimeType = ['video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find(type => MediaRecorder.isTypeSupported(type))
       const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 700_000 })
       const chunks: Blob[] = []
       recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
       const recorded = new Promise<Blob>((resolve, reject) => {
         recorder.onstop = () => resolve(new Blob(chunks, { type: recorder.mimeType }))
-        recorder.onerror = () => reject(new Error('Unable to record video. Try again.'))
+        recorder.onerror = () => reject(new Error(t('Unable to record video. Try again.')))
         signal.addEventListener('abort', () => { if (recorder.state !== 'inactive') recorder.stop() }, { once: true })
         recorder.start()
       })
@@ -174,7 +181,7 @@ export function FaceCapture({ nickname, enroll = false, account, consent = true,
       }
       const [clip] = await Promise.all([recorded, advance()])
       if (signal.aborted) return
-      if (!clip.size) throw new Error('The camera didn’t capture video. Try again.')
+      if (!clip.size) throw new Error(t('The camera didn’t capture video. Try again.'))
       setPhase('checking')
       const data = new FormData()
       data.append('id', challenge.id)
@@ -184,7 +191,7 @@ export function FaceCapture({ nickname, enroll = false, account, consent = true,
       if (!signal.aborted) await complete()
     } catch (error) {
       if (!signal.aborted) {
-        setError(error instanceof Error ? error.message : 'Face verification failed. Try again.')
+        setError(error instanceof Error ? error.message : t('Face verification failed. Try again.'))
         setNeedsProof(enroll && (started || error instanceof RequestError && error.status === 428))
       }
     } finally {
@@ -196,15 +203,15 @@ export function FaceCapture({ nickname, enroll = false, account, consent = true,
 
   const { text, Icon } = poses[step.pose]
   return <div className="form face-capture">
-    {phase === 'recording' ? <p className="face-direction" aria-live="polite"><Icon size={26} aria-hidden /><strong>{text}</strong><span>{step.current} / {step.length}</span></p> : <p className="muted">{phase === 'checking' ? 'Checking your video…' : 'Position your face inside the oval and follow the directions when they appear.'}</p>}
+    {phase === 'recording' ? <p className="face-direction" aria-live="polite"><Icon size={26} aria-hidden /><strong>{t(text)}</strong><span>{step.current} / {step.length}</span></p> : <p className="muted">{phase === 'checking' ? t('Checking your video…') : t('Position your face inside the oval and follow the directions when they appear.')}</p>}
     {!cameraError && <div className="face-preview">
       <video ref={video} className="camera-preview" autoPlay muted playsInline onCanPlay={() => setReady(true)} />
       <div className="face-guide" aria-hidden />
-      {phase === 'recording' && <span className="face-recording">Recording</span>}
+      {phase === 'recording' && <span className="face-recording">{t('Recording')}</span>}
     </div>}
     <ErrorMessage>{cameraError || error}</ErrorMessage>
-    <div className="dialog-actions"><Button onClick={cancel}>Cancel</Button>{needsProof && reauthenticate
-      ? <Button variant="primary" onClick={reauthenticate}>Verify school email again</Button>
-      : !cameraError && <Button icon={Camera} variant="primary" disabled={!ready || phase !== 'idle'} onClick={() => { void record() }}>{phase === 'starting' ? 'Starting…' : phase === 'checking' ? 'Checking…' : 'Start camera check'}</Button>}</div>
+    <div className="dialog-actions"><Button onClick={cancel}>{t('Cancel')}</Button>{needsProof && reauthenticate
+      ? <Button variant="primary" onClick={reauthenticate}>{t('Verify school email again')}</Button>
+      : !cameraError && <Button icon={Camera} variant="primary" disabled={!ready || phase !== 'idle'} onClick={() => { void record() }}>{phase === 'starting' ? t('Starting…') : phase === 'checking' ? t('Checking…') : t('Start camera check')}</Button>}</div>
   </div>
 }

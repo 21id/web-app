@@ -14,7 +14,7 @@ describe('community grouping selections', () => {
     expect(inputs.find((input) => input.includes('value="synthetic-one"'))).not.toContain('checked=""')
     expect(inputs.find((input) => input.includes('value="synthetic-two"'))).toEqual(expect.stringContaining('name="community_ids"'))
     expect(inputs.find((input) => input.includes('value="synthetic-two"'))).toContain('checked=""')
-    expect(html).toContain('<option selected="">campus</option>')
+    expect(html).toMatch(/<option[^>]*value="campus"[^>]*selected=""[^>]*>campus<\/option>|<option[^>]*selected=""[^>]*value="campus"[^>]*>campus<\/option>/)
   })
 })
 

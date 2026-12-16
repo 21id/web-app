@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Camera } from 'lucide-react'
 import { Button, ErrorMessage } from './ui'
+import { useT } from '../i18n'
 
 export function CameraCapture({ onPhoto, busy }: { onPhoto: (file: File) => void; busy: boolean }) {
+  const t = useT()
   const video = useRef<HTMLVideoElement>(null)
   const [ready, setReady] = useState(false)
-  const [error, setError] = useState('')
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -17,7 +19,7 @@ export function CameraCapture({ onPhoto, busy }: { onPhoto: (file: File) => void
       }
       stream = value
       video.current.srcObject = value
-    }).catch(() => { if (active) setError('Unable to open your camera. You can still upload a photo.') })
+    }).catch(() => { if (active) setFailed(true) })
     return () => {
       active = false
       stream?.getTracks().forEach(track => track.stop())
@@ -39,7 +41,7 @@ export function CameraCapture({ onPhoto, busy }: { onPhoto: (file: File) => void
     }, 'image/jpeg', 0.9)
   }
 
-  return <><ErrorMessage>{error}</ErrorMessage><video ref={video} className="camera-preview" autoPlay muted playsInline hidden={Boolean(error)} onCanPlay={() => setReady(true)} />
-    {!error && <Button icon={Camera} variant="primary" disabled={!ready || busy} onClick={capture}>{busy ? 'Uploading…' : 'Use camera photo'}</Button>}
+  return <><ErrorMessage>{failed ? t('Unable to open your camera. You can still upload a photo.') : ''}</ErrorMessage><video ref={video} className="camera-preview" autoPlay muted playsInline hidden={failed} onCanPlay={() => setReady(true)} />
+    {!failed && <Button icon={Camera} variant="primary" disabled={!ready || busy} onClick={capture}>{busy ? t('Uploading…') : t('Use camera photo')}</Button>}
   </>
 }

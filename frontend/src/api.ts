@@ -43,6 +43,7 @@ export interface Student {
   grants: Grant[]
   signed_in?: Grant[]
   face_enrolled?: boolean
+  language?: 'ru' | 'en' | 'uz'
   telegram_linked?: boolean
   apps: Application[]
 }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useT } from '../i18n'
 import { ErrorMessage } from './ui'
 
 function scanFrame(canvas: HTMLCanvasElement, source: CanvasImageSource, width: number, height: number) {
@@ -27,9 +28,10 @@ export async function readQrImage(file: File) {
 }
 
 export function QrCamera({ onScan }: { onScan: (value: string) => void }) {
+  const t = useT()
   const video = useRef<HTMLVideoElement>(null)
   const [ready, setReady] = useState(false)
-  const [error, setError] = useState('')
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -68,7 +70,7 @@ export function QrCamera({ onScan }: { onScan: (value: string) => void }) {
 
     void start().catch(() => {
       stream?.getTracks().forEach(track => track.stop())
-      if (active) setError('Unable to open the camera. Upload a QR image or paste the sign-in link below.')
+      if (active) setFailed(true)
     })
     return () => {
       active = false
@@ -78,10 +80,10 @@ export function QrCamera({ onScan }: { onScan: (value: string) => void }) {
   }, [onScan])
 
   return <>
-    <ErrorMessage>{error}</ErrorMessage>
-    {!error && <div className="scan-preview">
-      <video ref={video} className="camera-preview" autoPlay muted playsInline aria-label="QR camera preview" onCanPlay={() => setReady(true)} />
-      {ready ? <span className="scan-target" aria-hidden /> : <p role="status">Opening camera…</p>}
+    <ErrorMessage>{failed ? t('Unable to open the camera. Upload a QR image or paste the sign-in link below.') : ''}</ErrorMessage>
+    {!failed && <div className="scan-preview">
+      <video ref={video} className="camera-preview" autoPlay muted playsInline aria-label={t('QR camera preview')} onCanPlay={() => setReady(true)} />
+      {ready ? <span className="scan-target" aria-hidden /> : <p role="status">{t('Opening camera…')}</p>}
     </div>}
   </>
 }

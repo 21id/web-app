@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, PointerEvent } from 'react'
 import { ArrowDown, ArrowUp, ArrowUpRight, BadgeCheck, BriefcaseBusiness, ChevronRight, CircleUserRound, ExternalLink, FileText, GripVertical, Link2, MapPin, Plus, Trash2 } from 'lucide-react'
 import { api } from '../api'
+import { useT } from '../i18n'
 import type { Student } from '../api'
 import { Avatar, Brand, Button, Checkbox, ErrorMessage, Heading, Panel } from '../components/ui'
 import './public-profile.css'
@@ -46,7 +47,9 @@ function ProfileLink({ link, description }: { link: Link; description?: string }
 }
 
 function PublicModule({ module, stats, preview }: { module: Module; stats?: Stats; preview: boolean }) {
-  const { label, icon: Icon } = moduleTypes[module.type]
+  const t = useT()
+  const { label: sourceLabel, icon: Icon } = moduleTypes[module.type]
+  const label = t(sourceLabel)
   const Title = preview ? 'h3' : 'h2'
   if ((module.type === 'social' || module.type === 'portfolio') && !module.entries.some(entry => safeLink(entry.url))) return null
   if (module.type === 'resume' && !module.summary.trim() && !safeLink(module.link?.url ?? '')) return null
@@ -57,14 +60,15 @@ function PublicModule({ module, stats, preview }: { module: Module; stats?: Stat
     {module.type === 'portfolio' && module.entries.map((link, index) => <ProfileLink key={index} link={link} description={link.description} />)}
     {module.type === 'resume' && <>{module.summary.trim() && <p className="public-summary">{module.summary.trim()}</p>}{module.link && <ProfileLink link={module.link} />}</>}
     {module.type === 'stats' && stats && <dl className="public-stats">
-      {stats.campus && <div><dt>Campus</dt><dd>{stats.campus}</dd></div>}
-      {stats.wave && <div><dt>Wave</dt><dd>{stats.wave}</dd></div>}
-      <div><dt>Approved 21ID apps</dt><dd>{stats.projects}</dd></div>
+      {stats.campus && <div><dt>{t('Campus')}</dt><dd>{stats.campus}</dd></div>}
+      {stats.wave && <div><dt>{t('Wave')}</dt><dd>{stats.wave}</dd></div>}
+      <div><dt>{t('Approved 21ID apps')}</dt><dd>{stats.projects}</dd></div>
     </dl>}
   </section>
 }
 
 function ProfileContent({ profile, preview = false }: { profile: PublicData; preview?: boolean }) {
+  const t = useT()
   const Title = preview ? 'h3' : 'h1'
   return <article className="public-profile">
     <header className="public-identity">
@@ -72,15 +76,16 @@ function ProfileContent({ profile, preview = false }: { profile: PublicData; pre
       <Avatar url={profile.photo_url} nickname={profile.nickname} />
       <Title>{profile.name?.trim() || profile.nickname}</Title>
       {profile.name?.trim() && <p>@{profile.nickname}</p>}
-      <span className="chip verified"><BadgeCheck size={15} aria-hidden />Verified School 21 student</span>
+      <span className="chip verified"><BadgeCheck size={15} aria-hidden />{t('Verified School 21 student')}</span>
     </header>
     {profile.modules?.map(module => <PublicModule key={module.type} module={module} stats={profile.stats} preview={preview} />)}
   </article>
 }
 
 export function PublicProfile({ id }: { id: string }) {
+  const t = useT()
   const [profile, setProfile] = useState<PublicData>()
-  const [error, setError] = useState(id ? '' : 'This profile link is invalid.')
+  const [error, setError] = useState(id ? '' : t('This profile link is invalid.'))
   useEffect(() => {
     if (!id) return
     let active = true
@@ -93,44 +98,47 @@ export function PublicProfile({ id }: { id: string }) {
   }, [id])
   if (profile) return <main className="public-standalone"><ProfileContent profile={profile} /></main>
   return <main className="standalone"><div className="standalone-card"><Brand />
-    {error ? <><h1>Profile unavailable</h1><ErrorMessage>{error}</ErrorMessage></> : <p role="status">Loading profile…</p>}
+    {error ? <><h1>{t('Profile unavailable')}</h1><ErrorMessage>{error}</ErrorMessage></> : <p role="status">{t('Loading profile…')}</p>}
   </div></main>
 }
 
 function LinkFields({ link, label, placeholder, required = true, onChange }: { link: Link; label: string; placeholder?: string; required?: boolean; onChange: (link: Link) => void }) {
+  const t = useT()
   return <div className="field-grid public-link-fields">
     <label>{label}<input value={link.title} maxLength={80} placeholder={placeholder} onChange={event => onChange({ ...link, title: event.target.value })} /></label>
-    <label>HTTPS URL<input type="url" value={link.url} maxLength={2083} placeholder="https://example.org" required={required} onChange={event => onChange({ ...link, url: event.target.value })} /></label>
+    <label>{t('HTTPS URL')}<input type="url" value={link.url} maxLength={2083} placeholder="https://example.org" required={required} onChange={event => onChange({ ...link, url: event.target.value })} /></label>
   </div>
 }
 
 function ModuleFields({ module, update, stats }: { module: Module; update: (module: Module) => void; stats: Stats }) {
-  if (module.type === 'stats') return <p className="muted">Shows your campus, wave and approved 21ID applications. {stats.projects === 1 ? '1 approved app' : stats.projects + ' approved apps'}.</p>
+  const t = useT()
+  if (module.type === 'stats') return <p className="muted">{t('Shows your campus, wave and approved 21ID applications.')} {t('{count} approved apps', { count: stats.projects })}.</p>
   if (module.type === 'resume') return <>
-    <label>Summary<textarea value={module.summary} rows={4} maxLength={500} placeholder="Experience, skills or what you’re looking for" onChange={event => update({ ...module, summary: event.target.value })} /></label>
-    <LinkFields link={module.link ?? { title: '', url: '' }} label="Résumé link label" placeholder="Read my résumé" required={false} onChange={link => update({ ...module, link })} />
+    <label>{t('Summary')}<textarea value={module.summary} rows={4} maxLength={500} placeholder={t('Experience, skills or what you’re looking for')} onChange={event => update({ ...module, summary: event.target.value })} /></label>
+    <LinkFields link={module.link ?? { title: '', url: '' }} label={t('Résumé link label')} placeholder={t('Read my résumé')} required={false} onChange={link => update({ ...module, link })} />
   </>
   return <>
     {module.entries.map((entry, index) => <div className="public-entry" key={index}>
-      <LinkFields link={entry} label={module.type === 'portfolio' ? 'Project title' : 'Link label'} placeholder={module.type === 'portfolio' ? 'My project' : 'GitHub'} onChange={link => {
+      <LinkFields link={entry} label={module.type === 'portfolio' ? t('Project title') : t('Link label')} placeholder={module.type === 'portfolio' ? t('My project') : 'GitHub'} onChange={link => {
         if (module.type === 'portfolio') update({ ...module, entries: module.entries.map((item, i) => i === index ? { ...item, ...link } : item) })
         else update({ ...module, entries: module.entries.map((item, i) => i === index ? link : item) })
       }} />
-      {module.type === 'portfolio' && <label>Description<textarea value={module.entries[index].description} rows={2} maxLength={500} onChange={event => update({ ...module, entries: module.entries.map((item, i) => i === index ? { ...item, description: event.target.value } : item) })} /></label>}
+      {module.type === 'portfolio' && <label>{t('Description')}<textarea value={module.entries[index].description} rows={2} maxLength={500} onChange={event => update({ ...module, entries: module.entries.map((item, i) => i === index ? { ...item, description: event.target.value } : item) })} /></label>}
       <Button icon={Trash2} onClick={() => {
         if (module.type === 'portfolio') update({ ...module, entries: module.entries.filter((_, i) => i !== index) })
         else update({ ...module, entries: module.entries.filter((_, i) => i !== index) })
-      }}>{module.type === 'portfolio' ? 'Remove project' : 'Remove link'}</Button>
+      }}>{module.type === 'portfolio' ? t('Remove project') : t('Remove link')}</Button>
     </div>)}
     <Button icon={Plus} disabled={module.entries.length >= 12} onClick={() => {
       const entry = { title: '', url: '' }
       if (module.type === 'portfolio') update({ ...module, entries: [...module.entries, { ...entry, description: '' }] })
       else update({ ...module, entries: [...module.entries, entry] })
-    }}>{module.type === 'portfolio' ? 'Add project' : 'Add link'}</Button>
+    }}>{module.type === 'portfolio' ? t('Add project') : t('Add link')}</Button>
   </>
 }
 
 function ProfileEditor({ student, data }: { student: Student; data: ManagerData }) {
+  const t = useT()
   const [draft, setDraft] = useState(data.settings)
   const [saved, setSaved] = useState(data.settings)
   const [busy, setBusy] = useState(false)
@@ -160,7 +168,7 @@ function ProfileEditor({ student, data }: { student: Student; data: ManagerData 
     const [module] = modules.splice(from, 1)
     modules.splice(to, 0, module)
     change({ modules })
-    setStatus(moduleTypes[module.type].label + ' moved to position ' + (to + 1) + '.')
+    setStatus(t('{label} moved to position {position}.', { label: t(moduleTypes[module.type].label), position: to + 1 }))
   }
 
   function targetAt(event: PointerEvent<HTMLButtonElement>) {
@@ -178,7 +186,7 @@ function ProfileEditor({ student, data }: { student: Student; data: ManagerData 
     if (settings.modules.some(module =>
       (module.type === 'portfolio' || module.type === 'social') ? module.entries.some(entry => !safeLink(entry.url)) : module.type === 'resume' && Boolean(module.link && !safeLink(module.link.url)),
     )) {
-      setError('Use HTTPS links without usernames or passwords.')
+      setError(t('Use HTTPS links without usernames or passwords.'))
       return
     }
     setBusy(true)
@@ -188,9 +196,9 @@ function ProfileEditor({ student, data }: { student: Student; data: ManagerData 
       const result = await api<ProfileSettings>('/public-profile', 'PATCH', settings, student.id)
       setSaved(result)
       setDraft(result)
-      setStatus('Public profile saved.')
+      setStatus(t('Public profile saved.'))
     } catch (error) {
-      setError(error instanceof Error ? error.message : 'Could not save your public profile.')
+      setError(error instanceof Error ? error.message : t('Could not save your public profile.'))
     } finally {
       setBusy(false)
     }
@@ -198,24 +206,25 @@ function ProfileEditor({ student, data }: { student: Student; data: ManagerData 
 
   return <div className="public-editor-layout">
     <form className="public-editor form" onSubmit={submit}>
-      <Panel title="Visibility">
+      <Panel title={t('Visibility')}>
         <div className="public-visibility">
-          <Checkbox checked={draft.enabled} disabled={busy} onChange={event => change({ enabled: event.target.checked })}>Show my full public profile</Checkbox>
-          <p className="muted">Turn this off to show only your nickname. Your layout is kept for later.</p>
+          <Checkbox checked={draft.enabled} disabled={busy} onChange={event => change({ enabled: event.target.checked })}>{t('Show my full public profile')}</Checkbox>
+          <p className="muted">{t('Turn this off to show only your nickname. Your layout is kept for later.')}</p>
           {draft.enabled && <div className="public-identity-settings">
-            <Checkbox checked={draft.show_name} disabled={busy} onChange={event => change({ show_name: event.target.checked })}>Show my name</Checkbox>
-            <Checkbox checked={draft.show_photo} disabled={busy} onChange={event => change({ show_photo: event.target.checked })}>Show my profile photo</Checkbox>
+            <Checkbox checked={draft.show_name} disabled={busy} onChange={event => change({ show_name: event.target.checked })}>{t('Show my name')}</Checkbox>
+            <Checkbox checked={draft.show_photo} disabled={busy} onChange={event => change({ show_photo: event.target.checked })}>{t('Show my profile photo')}</Checkbox>
           </div>}
         </div>
       </Panel>
-      {draft.enabled && <Panel title="Profile modules">
-        <p className="muted public-module-help">Drag modules to reorder them, or use the arrow buttons.</p>
+      {draft.enabled && <Panel title={t('Profile modules')}>
+        <p className="muted public-module-help">{t('Drag modules to reorder them, or use the arrow buttons.')}</p>
         <fieldset className="public-module-list" disabled={busy}>
           {draft.modules.map((module, index) => {
-            const { label, icon: Icon } = moduleTypes[module.type]
+            const { label: sourceLabel, icon: Icon } = moduleTypes[module.type]
+            const label = t(sourceLabel)
             return <section key={module.type} className="public-module-editor" data-profile-module={index} data-drop-target={dropTarget === index || undefined}>
               <div className="public-module-heading">
-                <button type="button" className="icon-button public-drag-handle" aria-label={'Drag ' + label + ' to reorder'} tabIndex={-1}
+                <button type="button" className="icon-button public-drag-handle" aria-label={t('Drag {label} to reorder', { label })} tabIndex={-1}
                   onPointerDown={event => {
                     if (!event.isPrimary || event.button !== 0) return
                     drag.current = { index, pointer: event.pointerId }
@@ -236,9 +245,9 @@ function ProfileEditor({ student, data }: { student: Student; data: ManagerData 
                   onLostPointerCapture={() => { drag.current = null; setDropTarget(undefined) }}><GripVertical size={18} aria-hidden /></button>
                 <h3><Icon size={18} aria-hidden />{label}</h3>
                 <div className="public-module-actions">
-                  <button type="button" className="icon-button" aria-label={'Move ' + label + ' up'} disabled={index === 0} onClick={() => reorder(index, index - 1)}><ArrowUp size={16} aria-hidden /></button>
-                  <button type="button" className="icon-button" aria-label={'Move ' + label + ' down'} disabled={index === draft.modules.length - 1} onClick={() => reorder(index, index + 1)}><ArrowDown size={16} aria-hidden /></button>
-                  <button type="button" className="icon-button" aria-label={'Remove ' + label} onClick={() => change({ modules: draft.modules.filter(item => item.type !== module.type) })}><Trash2 size={16} aria-hidden /></button>
+                  <button type="button" className="icon-button" aria-label={t('Move {label} up', { label })} disabled={index === 0} onClick={() => reorder(index, index - 1)}><ArrowUp size={16} aria-hidden /></button>
+                  <button type="button" className="icon-button" aria-label={t('Move {label} down', { label })} disabled={index === draft.modules.length - 1} onClick={() => reorder(index, index + 1)}><ArrowDown size={16} aria-hidden /></button>
+                  <button type="button" className="icon-button" aria-label={t('Remove {label}', { label })} onClick={() => change({ modules: draft.modules.filter(item => item.type !== module.type) })}><Trash2 size={16} aria-hidden /></button>
                 </div>
               </div>
               <ModuleFields module={module} stats={data.stats} update={next => change({ modules: draft.modules.map(item => item.type === next.type ? next : item) })} />
@@ -246,22 +255,22 @@ function ProfileEditor({ student, data }: { student: Student; data: ManagerData 
           })}
           <div className="public-module-add">
             {availableTypes.filter(type => !draft.modules.some(module => module.type === type)).map(type =>
-              <Button key={type} icon={Plus} onClick={() => change({ modules: [...draft.modules, moduleTypes[type].create()] })}>{moduleTypes[type].label}</Button>,
+              <Button key={type} icon={Plus} onClick={() => change({ modules: [...draft.modules, moduleTypes[type].create()] })}>{t(moduleTypes[type].label)}</Button>,
             )}
           </div>
         </fieldset>
       </Panel>}
       <ErrorMessage>{error}</ErrorMessage>
-      <div className="public-save"><Button type="submit" variant="primary" disabled={busy || !dirty}>{busy ? 'Saving…' : 'Save changes'}</Button><p className="muted" role="status">{status}</p></div>
+      <div className="public-save"><Button type="submit" variant="primary" disabled={busy || !dirty}>{busy ? t('Saving…') : t('Save changes')}</Button><p className="muted" role="status">{status}</p></div>
     </form>
-    <section className="public-live" aria-label="Live preview">
-      <header><h2>Live preview</h2><span className="muted">{dirty ? 'Unsaved changes' : 'Published'}</span></header>
+    <section className="public-live" aria-label={t('Live preview')}><header><h2>{t('Live preview')}</h2><span className="muted">{dirty ? t('Unsaved changes') : t('Published')}</span></header>
       <ProfileContent profile={preview} preview />
     </section>
   </div>
 }
 
 export function PublicProfileManager({ student }: { student: Student }) {
+  const t = useT()
   const [data, setData] = useState<ManagerData>()
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -276,8 +285,9 @@ export function PublicProfileManager({ student }: { student: Student }) {
     return () => { active = false }
   }, [student.id, attempt])
   return <>
-    <Heading title="Public profile" subtitle="Choose what people see when you share your 21ID." action={<a className="button secondary" href={'/@' + encodeURIComponent(student.nickname)} rel="noopener noreferrer" target="_blank"><ExternalLink size={17} aria-hidden />Open profile</a>} />
+    <Heading title={t('Public profile')} subtitle={t('Choose what people see when you share your 21ID.')} action={<a className="button secondary" href={'/@' + encodeURIComponent(student.nickname)} rel="noopener noreferrer" target="_blank"><ExternalLink size={17} aria-hidden />{t('Open profile')}</a>} />
     <Panel className="public-address"><span className="tile-icon"><CircleUserRound size={22} aria-hidden /></span><a href={url} target="_blank" rel="noopener noreferrer">{url.replace('https://', '')}<ChevronRight size={16} aria-hidden /></a></Panel>
-    {data ? <ProfileEditor student={student} data={data} /> : error ? <Panel><ErrorMessage>{error}</ErrorMessage><Button onClick={() => { setError(''); setAttempt(value => value + 1) }}>Try again</Button></Panel> : <p role="status">Loading your public profile…</p>}
+    {data ? <ProfileEditor student={student} data={data} /> : error ? <Panel><ErrorMessage>{error}</ErrorMessage><Button onClick={() => { setError(''); setAttempt(value => value + 1) }}>{t('Try again')}</Button></Panel> : <p role="status">{t('Loading your public profile…')}</p>}
+
   </>
 }

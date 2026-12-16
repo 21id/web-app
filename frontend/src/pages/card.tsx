@@ -1,13 +1,20 @@
 import { lazy, Suspense, useRef, useState } from 'react'
+import type { KeyboardEvent } from 'react'
 import { CreditCard, ExternalLink, Globe2, Info, RotateCw } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import type { Save, Student } from '../api'
 import { VerificationCode } from './verify'
 import { Button, Dialog, Empty, Heading, Panel } from '../components/ui'
 import { publicProfileUrl } from './public-profile'
+import { PhysicalIssuance } from './issuance'
+import { useT } from '../i18n'
 import './card.css'
 
 const missing = '—'
+type Tab = 'digital' | 'physical'
+const tabs: { id: Tab }[] = [{ id: 'digital' }, { id: 'physical' }]
+const tabLabels: Record<Tab, string> = { digital: 'Digital', physical: 'Physical' }
+const initialTab = (): Tab => window.location.pathname.replace(/\/$/, '') === '/physical' || new URLSearchParams(window.location.search).get('tab') === 'physical' ? 'physical' : 'digital'
 const CardArtwork = lazy(async () => {
   const [front, back] = await Promise.all([
     import('../assets/isic-front.svg?raw'),
@@ -83,8 +90,9 @@ function machineReadableLines(student: Student, card: IssuedCard) {
 }
 
 function CardFront({ student, card, active }: { student: Student; card: IssuedCard; active: boolean }) {
+  const t = useT()
   return <div className="id-card-face id-card-front" aria-hidden={!active}>
-    <svg className="id-card-artwork" viewBox="0 0 8560 5398" fill="none" role="img" aria-label="Front of School 21 student card">
+    <svg className="id-card-artwork" viewBox="0 0 8560 5398" fill="none" role="img" aria-label={t('Front of School 21 student card')}>
       <desc>{`Given name ${student.name || missing}. Surname ${student.surname || missing}. Personal number ${card.student_id}. Document number ${card.document}. Nickname ${student.nickname}. Wave ${student.wave || missing}. Tribe ${student.tribe_name || missing}.`}</desc>
       <defs>
         <CardPortrait id="image1_368_2645" student={student} />
@@ -104,19 +112,20 @@ function CardFront({ student, card, active }: { student: Student; card: IssuedCa
 }
 
 function CardBack({ student, card, active }: { student: Student; card: IssuedCard; active: boolean }) {
+  const t = useT()
   const publicUrl = publicProfileUrl(student.nickname)
   const issuedDate = card.issued_at?.match(/^(\d{4})-(\d{2})-(\d{2})/)
   const issueDate = issuedDate ? `${issuedDate[3]} ${issuedDate[2]} ${issuedDate[1]}` : undefined
 
   return <div className="id-card-face id-card-back" aria-hidden={!active}>
-    <svg className="id-card-artwork" viewBox="0 0 8560 5398" fill="none" role="img" aria-label="Back of School 21 student card">
+    <svg className="id-card-artwork" viewBox="0 0 8560 5398" fill="none" role="img" aria-label={t('Back of School 21 student card')}>
       <desc>{`Personal number ${card.student_id}. Nickname ${student.nickname}. Campus ${student.campus || missing}. SPIC ${card.spic}. Issue date ${issueDate || missing}. ISIC number ${student.isic || missing}. QR code links to the public student profile.`}</desc>
       <defs>
         <CardPortrait id="image0_368_2648" student={student} />
         {student.tribe_logo && <image id="image1_368_2648" href={student.tribe_logo} width="640" height="640" style={{ filter: 'brightness(0) saturate(100%) invert(26%) sepia(23%) saturate(1055%) hue-rotate(56deg)' }} />}
       </defs>
       <CardArtwork side="back" />
-      <QRCodeSVG value={publicUrl} x={200} y={1276} size={1735} marginSize={0} bgColor="transparent" level="M" title="Link to public student profile" />
+      <QRCodeSVG value={publicUrl} x={200} y={1276} size={1735} marginSize={0} bgColor="transparent" level="M" title={t('Link to public student profile')} />
       <PersonalNumberBarcode number={card.student_id} />
       <CardValue x={2615} y={623} width={1980} value={card.student_id} />
       <CardValue x={2375} y={1690} width={2210} value={student.nickname} />
@@ -134,6 +143,8 @@ function CardBack({ student, card, active }: { student: Student; card: IssuedCar
 }
 
 export function CardPage({ student, save, busy }: { student: Student; save: Save; busy: boolean }) {
+  const t = useT()
+  const [tab, setTab] = useState<Tab>(initialTab)
   const [confirmIssue, setConfirmIssue] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
@@ -150,13 +161,13 @@ export function CardPage({ student, save, busy }: { student: Student; save: Save
     setTurn(previous => previous + 1)
   }
   const viewport = student.card && <div className="id-card-viewport" id="student-card">
-        <Suspense fallback={<p role="status">Loading card artwork…</p>}>
+        <Suspense fallback={<p role="status">{t('Loading card artwork…')}</p>}>
           <div className={`id-card-rotor${back ? ' is-flipped' : ''}${dragAngle === undefined ? '' : ' is-dragging'}`} style={{ transform: `rotateX(${tilt}deg) rotateY(${angle}deg)` }}>
             <CardFront student={student} card={student.card} active={!back} />
             <CardBack student={student} card={student.card} active={back} />
           </div>
         </Suspense>
-        <button className="id-card-flip" type="button" aria-label={!expanded ? 'Inspect card in 3D' : back ? 'Flip card to the front' : 'Flip card to the back'}
+        <button className="id-card-flip" type="button" aria-label={!expanded ? t('Inspect card in 3D') : back ? t('Flip card to the front') : t('Flip card to the back')}
           onPointerDown={event => {
             if (!event.isPrimary || event.button !== 0) return
             suppressClick.current = false
@@ -197,41 +208,65 @@ export function CardPage({ student, save, busy }: { student: Student; save: Save
             suppressClick.current = false
           }} />
       </div>
-  return <><Heading title="Student card" subtitle="Your 21ID Digital student card." />
+  const digital = <>
     {student.card ? <div className="id-card-stage">
-      {expanded ? <Dialog title="Student card" className="card-inspector" close={() => { setExpanded(false); setTilt(0); setDragAngle(undefined) }}>
+      {expanded ? <Dialog title={t('Student card')} className="card-inspector" close={() => { setExpanded(false); setTilt(0); setDragAngle(undefined) }}>
         {viewport}
-        <footer><p>Drag to rotate or tap to flip.</p><Button icon={RotateCw} onClick={flip}>{back ? 'Show front' : 'Show back'}</Button></footer>
+        <footer><p>{t('Drag to rotate or tap to flip.')}</p><Button icon={RotateCw} onClick={flip}>{back ? t('Show front') : t('Show back')}</Button></footer>
       </Dialog> : viewport}
       <div className="id-card-actions">
-        <Button icon={RotateCw} variant="primary" aria-controls="student-card" onClick={flip}>{back ? 'Show front' : 'Show back & QR'}</Button>
-        <Button icon={Globe2} onClick={() => setShareOpen(true)}>Public profile</Button>
+        <Button icon={RotateCw} variant="primary" aria-controls="student-card" onClick={flip}>{back ? t('Show front') : t('Show back & QR')}</Button>
+        <Button icon={Globe2} onClick={() => setShareOpen(true)}>{t('Public profile')}</Button>
       </div>
-      {shareOpen && <Dialog title="Share public profile" className="public-qr-dialog" close={() => setShareOpen(false)}>
+      {shareOpen && <Dialog title={t('Share public profile')} className="public-qr-dialog" close={() => setShareOpen(false)}>
         <div className="public-share-qr">
-          <QRCodeSVG value={publicUrl} size={248} marginSize={4} level="H" title={'Public profile QR for ' + student.nickname}
+          <QRCodeSVG value={publicUrl} size={248} marginSize={4} level="H" title={t('Public profile QR for {name}', { name: student.nickname })}
             imageSettings={student.photo_url ? { src: student.photo_url, width: 44, height: 44, excavate: true } : undefined} />
         </div>
-        <a href={publicUrl} className="button primary" target="_blank" rel="noopener noreferrer"><ExternalLink size={17} aria-hidden />Open in a new tab</a>
+        <a href={publicUrl} className="button primary" target="_blank" rel="noopener noreferrer"><ExternalLink size={17} aria-hidden />{t('Open in a new tab')}</a>
       </Dialog>}
-      <Panel className="verification-panel" title="Single-use verification" action={<button className="icon-button" type="button" aria-label="About single-use verification" onClick={() => setVerificationInfo(true)}><Info size={22} aria-hidden /></button>}>
+      <Panel className="verification-panel" title={t('Single-use verification')} action={<button className="icon-button" type="button" aria-label={t('About single-use verification')} onClick={() => setVerificationInfo(true)}><Info size={22} aria-hidden /></button>}>
         <VerificationCode account={student.id} />
-        {verificationInfo && <Dialog title="Single-use verification" close={() => setVerificationInfo(false)}>
-          <p>Show this code when someone needs to verify your student card. The code can be used once and expires after 60 seconds.</p>
+        {verificationInfo && <Dialog title={t('Single-use verification')} close={() => setVerificationInfo(false)}>
+          <p>{t('Show this code when someone needs to verify your student card. The code can be used once and expires after 60 seconds.')}</p>
         </Dialog>}
       </Panel>
     </div> : <>
       <Panel className="center-panel">
-        <Empty icon={CreditCard} title="Issue your digital card">Use your card to verify your School 21 student identity.</Empty>
-        <Button icon={CreditCard} variant="primary" disabled={busy} onClick={() => setConfirmIssue(true)}>{busy ? 'Issuing…' : 'Issue digital card'}</Button>
+        <Empty icon={CreditCard} title={t('Issue your digital card')}>{t('Use your card to verify your School 21 student identity.')}</Empty>
+        <Button icon={CreditCard} variant="primary" disabled={busy} onClick={() => setConfirmIssue(true)}>{busy ? t('Issuing…') : t('Issue digital card')}</Button>
       </Panel>
-      {confirmIssue && <Dialog title="Issue your digital card?" close={() => setConfirmIssue(false)}>
-        <p>Your card will be assigned a document number and will appear here.</p>
+      {confirmIssue && <Dialog title={t('Issue your digital card?')} close={() => setConfirmIssue(false)}>
+        <p>{t('Your card will be assigned a document number and will appear here.')}</p>
         <div className="dialog-actions">
-          <Button onClick={() => setConfirmIssue(false)}>Cancel</Button>
-          <Button variant="primary" onClick={() => { setConfirmIssue(false); void save('/card', 'POST', {}) }}>Confirm issuance</Button>
+          <Button onClick={() => setConfirmIssue(false)}>{t('Cancel')}</Button>
+          <Button variant="primary" onClick={() => { setConfirmIssue(false); void save('/card', 'POST', {}) }}>{t('Confirm issuance')}</Button>
         </div>
       </Dialog>}
     </>}
+  </>
+  const select = (next: Tab) => {
+    setTab(next)
+    const url = new URL(window.location.href)
+    url.pathname = '/card'
+    url.searchParams.delete('series')
+    if (next === 'physical') url.searchParams.set('tab', 'physical'); else url.searchParams.delete('tab')
+    window.history.replaceState(null, '', url)
+  }
+  const move = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const next = tabs.findIndex(item => item.id === tab) + (event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0)
+    if (!['ArrowRight', 'ArrowLeft'].includes(event.key)) return
+    event.preventDefault()
+    const target = tabs[(next + tabs.length) % tabs.length].id
+    select(target)
+    document.getElementById('card-tab-' + target)?.focus()
+  }
+  return <><Heading title={t('Student card')} subtitle={tab === 'physical' ? t('Order your 21ID physical card.') : t('Your 21ID Digital student card.')} />
+    <div className="card-tabs" role="tablist" aria-label={t('Card type')}>
+      {tabs.map(item => <button key={item.id} id={'card-tab-' + item.id} type="button" role="tab" aria-selected={tab === item.id} aria-controls={'card-panel-' + item.id} tabIndex={tab === item.id ? 0 : -1} onClick={() => select(item.id)} onKeyDown={move}>{t(tabLabels[item.id])}</button>)}
+    </div>
+    <div id={'card-panel-' + tab} role="tabpanel" aria-labelledby={'card-tab-' + tab}>
+      {tab === 'physical' ? <PhysicalIssuance key={student.id} account={student.id} embedded /> : digital}
+    </div>
   </>
 }

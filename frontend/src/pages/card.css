@@ -62,3 +62,8 @@
 .public-share-qr { display: grid; place-items: center; width: min(248px, 100%); aspect-ratio: 1; overflow: hidden; border-radius: 15px; background: white; }
 .public-share-qr svg { display: block; width: 100%; height: auto; }
 .public-share-qr svg image { clip-path: circle(50%); }
+.card-tabs { display: flex; width: 100%; max-width: 360px; gap: 4px; padding: 4px; margin-bottom: 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.card-tabs button { flex: 1; min-height: 44px; padding: 0 18px; border: 0; border-radius: 9px; background: transparent; font: inherit; font-weight: 650; cursor: pointer; color: var(--muted); }
+.card-tabs button:hover { color: var(--text); background: var(--raised); }
+.card-tabs button[aria-selected="true"] { background: var(--accent); color: var(--accent-ink); box-shadow: none; }
+.card-tabs button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }

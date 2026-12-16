@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Fingerprint, Nfc, Trash2 } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
+import { useT } from '../i18n'
 import { api } from '../api'
 import { Button, Dialog, ErrorMessage, Panel, Row } from '../components/ui'
 
@@ -43,6 +44,7 @@ export async function authorize(kind: 'register' | 'login', account?: string, la
 }
 
 export function HardwareLogin({ complete }: { complete: () => Promise<void> }) {
+  const t = useT()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [code, setCode] = useState('')
@@ -110,30 +112,29 @@ export function HardwareLogin({ complete }: { complete: () => Promise<void> }) {
   return (
     <>
       <Button icon={Fingerprint} disabled={busy} onClick={() => void start(false)}>
-        Use a passkey
+        {t('Use a passkey')}
       </Button>
       <Button icon={Fingerprint} disabled={busy} onClick={() => void startPhone()}>
-        Use a passkey on your phone
+        {t('Use a passkey on your phone')}
       </Button>
       <Button icon={Nfc} disabled={busy} onClick={() => void start(true)}>
-        Use an NFC reader
+        {t('Use an NFC reader')}
       </Button>
-      <ErrorMessage>{error}</ErrorMessage>
-      {phone && <Dialog title="Use your phone passkey" close={() => setPhone(undefined)}>
-        <p>Scan with your phone, sign in to the portal there, and approve with your passkey. Only approve a request you started.</p>
+      <ErrorMessage>{error && t(error)}</ErrorMessage>
+      {phone && <Dialog title={t('Use your phone passkey')} close={() => setPhone(undefined)}>
+        <p>{t('Scan with your phone, sign in to the portal there, and approve with your passkey. Only approve a request you started.')}</p>
         <QRCodeSVG size={220} marginSize={4} value={`${location.origin}/scan#${phone.scan}`} />
       </Dialog>}
       {code && (
         <Dialog
-          title="Use an authorized reader"
+          title={t('Use an authorized reader')}
           close={() => {
             void api('/hardware/card/cancel', 'POST', { ceremony: code }).catch(() => undefined)
             setCode('')
           }}
         >
           <p>
-            Scan this request with your reader app, then tap your 21ID card. Only scan requests from your own
-            sign-in screen.
+            {t('Scan this request with your reader app, then tap your 21ID card. Only scan requests from your own sign-in screen.')}
           </p>
           <QRCodeSVG size={220} marginSize={4} value={code} />
         </Dialog>
@@ -143,6 +144,7 @@ export function HardwareLogin({ complete }: { complete: () => Promise<void> }) {
 }
 
 export function HardwareDevices({ account }: { account: string }) {
+  const t = useT()
   const [keys, setKeys] = useState<Keys>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -175,13 +177,13 @@ export function HardwareDevices({ account }: { account: string }) {
     }
   }
   return (
-    <Panel title="Device passkeys">
+    <Panel title={t('Device passkeys')}>
       <div className="form">
         <p className="muted">
-          Use your device’s Face ID, fingerprint or screen lock. Your biometric data stays on your device.
+          {t('Use your device’s Face ID, fingerprint or screen lock. Your biometric data stays on your device.')}
         </p>
         <label>
-          Device name
+          {t('Device name')}
           <input maxLength={60} value={label} onChange={(e) => setLabel(e.target.value)} />
         </label>
         <Button
@@ -190,9 +192,9 @@ export function HardwareDevices({ account }: { account: string }) {
           icon={Fingerprint}
           onClick={() => void change()}
         >
-          Register a passkey
+          {t('Register a passkey')}
         </Button>
-        <ErrorMessage>{error}</ErrorMessage>
+        <ErrorMessage>{error && t(error)}</ErrorMessage>
         <ul className="item-list">
           {keys?.devices
             .filter((d) => !d.revoked_at)
@@ -201,20 +203,20 @@ export function HardwareDevices({ account }: { account: string }) {
                 icon={Fingerprint}
                 key={d.id}
                 title={d.label}
-                detail={new Date(d.created_at).toLocaleDateString()}
+                detail={new Date(d.created_at).toLocaleDateString(document.documentElement.lang || undefined)}
               >
                 <Button disabled={busy} icon={Trash2} onClick={() => void change(d.id)}>
-                  Revoke
+                  {t('Revoke')}
                 </Button>
               </Row>
             ))}
         </ul>
         {keys?.history.length ? (
           <details>
-            <summary>Authentication history</summary>
+            <summary>{t('Authentication history')}</summary>
             {keys.history.map((h, i) => (
               <p key={i}>
-                {h.event} · {new Date(h.at).toLocaleString()}
+                {h.event} · {new Date(h.at).toLocaleString(document.documentElement.lang || undefined)}
               </p>
             ))}
           </details>

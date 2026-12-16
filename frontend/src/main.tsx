@@ -10,13 +10,14 @@ import { Applications } from './pages/apps'
 import { CardPage } from './pages/card'
 import { PublicProfile, PublicProfileManager } from './pages/public-profile'
 import { Management } from './pages/management'
-import { PhysicalIssuance } from './pages/issuance'
 import { managementRoute } from './management-routes'
 import { HardwareDevices } from './pages/hardware'
 import { VerifyStudent } from './pages/verify'
 import { Profile } from './pages/profile'
 import { Peers } from './pages/peers'
 import { Directory } from './pages/directory'
+import { CommunitiesHub } from './pages/communities-hub'
+import { I18nProvider, useAccountLocale, useT } from './i18n'
 import { ScanPage } from './pages/scan'
 import { Settings } from './pages/settings'
 import type { SettingsPage } from './pages/settings'
@@ -33,6 +34,7 @@ function errorMessage(error: unknown) {
 }
 
 function AccountApp() {
+  const t = useT()
   const [student, setStudent] = useState<Student>()
   const [config, setConfig] = useState<WebConfig>()
   const [appName, setAppName] = useState('')
@@ -43,6 +45,8 @@ function AccountApp() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const operation = useRef(false)
+  // Follows the signed-in account on every change; signing out keeps the last language until another account loads.
+  useAccountLocale(student?.language)
 
   const reload = useCallback(async () => setStudent(await api<Student>('/me')), [])
   const completeLogin = useCallback(async () => {
@@ -113,9 +117,9 @@ function AccountApp() {
     }
   }
 
-  if (starting || !config || (challenge && !appName && !loginInfoError)) return <main className="standalone"><div className="standalone-card"><Brand /><p role="status">Loading your account…</p></div></main>
-  if (loginInfoError) return <main className="standalone"><div className="standalone-card"><Brand /><h1>Sign-in request unavailable</h1><ErrorMessage>{loginInfoError}</ErrorMessage><a className="button" href="/">Open 21ID</a></div></main>
-  if (!student || choosingMethod) return <SignIn signIn={widgetLogin} complete={completeLogin} error={error}
+  if (starting || !config || (challenge && !appName && !loginInfoError)) return <main className="standalone"><div className="standalone-card"><Brand /><p role="status">{t('Loading your account…')}</p></div></main>
+  if (loginInfoError) return <main className="standalone"><div className="standalone-card"><Brand /><h1>{t('Sign-in request unavailable')}</h1><ErrorMessage>{t(loginInfoError)}</ErrorMessage><a className="button" href="/">{t('Open 21ID')}</a></div></main>
+  if (!student || choosingMethod) return <SignIn signIn={widgetLogin} complete={completeLogin} error={t(error)}
     waiting={busy} retry={() => { void miniAppLogin() }} scan={route === '/scan'} appName={appName}
     hardware={config?.hardware} initialMethod={usedMethodHint ? undefined : requestedMethod} faceAvailable={config?.face_available} />
   if (challenge) return <SignInHandoff student={student} challenge={challenge} appName={appName} chooseAccount={params.get('switch') === '1' && !usedMethodHint} switchAccount={() => {
@@ -127,22 +131,22 @@ function AccountApp() {
   const active = route.startsWith('/apps/') ? '/apps' : route
   const settingsPage = route === '/accounts' || route === '/devices' || route === '/access' ? route as `/${SettingsPage}` : ''
   return <div className="shell">
-    <a className="skip-link" href="#main">Skip to content</a>
+    <a className="skip-link" href="#main">{t('Skip to content')}</a>
     <AccountNavigation path={route} student={student} />
     <main id="main" className="main-content">
-      <ErrorMessage>{error}</ErrorMessage>
+      <ErrorMessage>{t(error)}</ErrorMessage>
       {route === '/devices' && config?.hardware && <HardwareDevices key={student.id} account={student.id}/>}
-      {management ? <Management key={student.id} student={student} route={management}/> : route === '/physical' ? <PhysicalIssuance key={student.id} account={student.id}/> : route === '/public-profile' ? <PublicProfileManager key={student.id} student={student}/> : route === '/card' ? <CardPage student={student} save={save} busy={busy} />
+      {management ? <Management key={student.id} student={student} route={management}/> : route === '/communities' ? <CommunitiesHub key={student.id} account={student.id} /> : route === '/public-profile' ? <PublicProfileManager key={student.id} student={student}/> : route === '/card' || route === '/physical' ? <CardPage student={student} save={save} busy={busy} />
         : route === '/peers' ? <Peers key={student.id} account={student.id} />
         : route === '/directory' ? <Directory key={student.id} account={student.id} />
         : route === '/scan' ? <ScanPage hardware={config?.hardware} key={student.id} account={student.id} />
-          : settingsPage ? <Settings key={`${settingsPage}-${student.id}`} page={settingsPage.slice(1) as SettingsPage} student={student} save={save} signIn={widgetLogin} busy={busy} error={error} />
-          : active === '/apps' ? <Applications apps={student.apps} account={student.id} path={route} save={save} busy={busy} error={error} />
-            : <Profile key={student.id} student={student} save={save} reload={reload} hardware={config?.hardware} facePractice={config?.face_practice} faceAvailable={config?.face_available} busy={busy} error={error} />}
+          : settingsPage ? <Settings key={`${settingsPage}-${student.id}`} page={settingsPage.slice(1) as SettingsPage} student={student} save={save} signIn={widgetLogin} busy={busy} error={t(error)} />
+          : active === '/apps' ? <Applications apps={student.apps} account={student.id} path={route} save={save} busy={busy} error={t(error)} />
+            : <Profile key={student.id} student={student} save={save} reload={reload} hardware={config?.hardware} facePractice={config?.face_practice} faceAvailable={config?.face_available} busy={busy} error={t(error)} />}
     </main>
   </div>
 }
 
 const publicId = /^\/@([a-z]{1,8})$/i.exec(route)?.[1] || /^\/p\/([a-f0-9]{24})$/i.exec(route)?.[1]
 const mount = document.getElementById('root')
-if (mount) createRoot(mount).render(route.startsWith('/p/') || route.startsWith('/@') ? <PublicProfile id={publicId ?? ''} /> : route === '/verify' ? <VerifyStudent /> : <AccountApp />)
+if (mount) createRoot(mount).render(route.startsWith('/p/') || route.startsWith('/@') ? <I18nProvider><PublicProfile id={publicId ?? ''} /></I18nProvider> : route === '/verify' ? <I18nProvider><VerifyStudent /></I18nProvider> : <I18nProvider><AccountApp /></I18nProvider>)
