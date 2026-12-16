@@ -27,6 +27,7 @@ def client():
         mini_key=derive(TOKEN.encode())[0].hex(),
         widget_key=derive(TOKEN.encode())[1].hex(),
         bot_username="example",
+        face_enabled=False,
     )
     app.state.hydra = httpx.Client(
         transport=httpx.MockTransport(lambda r: httpx.Response(200, json=[])),
@@ -601,6 +602,7 @@ def test_face_oauth_handoff_pins_enrollment_generation(client, monkeypatch):
         {"_id": subject, "face_reference": "encrypted", "face_generation": 2}
     )
     db.web_devices.update_one({}, {"$set": {f"members.{subject}": "face:2"}})
+    monkeypatch.setattr("web21.face_engine.available", lambda cfg: True)
     monkeypatch.setattr("web21.onboarding.login_info", lambda *args: None)
     response = client.post("/api/handoff", json={"challenge": "login-challenge"})
     assert response.is_success
