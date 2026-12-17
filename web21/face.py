@@ -223,7 +223,11 @@ def disable(request: Request):
     db.web_profiles.update_one(
         {"_id": user["_id"]},
         {
-            "$unset": {"face_consent_at": "", "face_reference": ""},
+            "$unset": {
+                "face_consent_at": "",
+                "face_reference": "",
+                "face_room_at": "",
+            },
             "$inc": {"face_generation": 1},
         },
         upsert=True,
@@ -233,3 +237,37 @@ def disable(request: Request):
     db.web_devices.update_many({member: "face"}, {"$unset": {member: ""}})
     db.web_devices.delete_many({"members": {}})
     db.web_handoffs.delete_many({"subject": user["_id"], "method": "face"})
+
+
+@router.get("/room")
+def room_status(request: Request):
+    user = current(request)[2]
+    profile = request.app.state.db.web_profiles.find_one({"_id": user["_id"]}) or {}
+    return {
+        "enabled": "face_room_at" in profile,
+        "enrolled": "face_reference" in profile,
+    }
+
+
+@router.put("/room")
+def room_enable(request: Request):
+    """Explicit, revocable opt-in to matching by door cameras; needs an enrolled face."""
+    user = current(request)[2]
+    if not user.get("is_verified"):
+        raise HTTPException(403, "Only verified students can enable this")
+    updated = request.app.state.db.web_profiles.update_one(
+        {"_id": user["_id"], "face_reference": {"$exists": True}},
+        {"$set": {"face_room_at": now()}},
+    )
+    if not updated.matched_count:
+        raise HTTPException(409, "Enroll Face ID first")
+    return {"enabled": True}
+
+
+@router.delete("/room")
+def room_disable(request: Request):
+    user = current(request)[2]
+    request.app.state.db.web_profiles.update_one(
+        {"_id": user["_id"]}, {"$unset": {"face_room_at": ""}}
+    )
+    return {"enabled": False}

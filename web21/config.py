@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     face_threshold: float | None = Field(default=None, gt=0, le=1)
     global_admin_ids: str = ""
     hardware_portal_token: str = ""
+    room_identity_token: str = ""
+    room_bot_token: str = ""
     issuance_portal_token: str = ""
     multicard_live_enabled: bool = False
     multicard_store_uuid: str = ""

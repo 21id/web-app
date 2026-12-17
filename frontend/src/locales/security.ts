@@ -60,6 +60,11 @@ const ru = {
   'Register a passkey': 'Зарегистрировать passkey',
   'Revoke': 'Отозвать',
   'Authentication history': 'История аутентификации',
+  'Room door camera': 'Камера у двери комнаты',
+  'Door cameras can recognise you in rooms you booked. Turn your head when asked.': 'Камеры у дверей могут узнавать вас в забронированных комнатах. Поворачивайте голову, когда попросят.',
+  'Let door cameras recognise you in rooms you booked. Nothing is stored from the camera.': 'Разрешить камерам у дверей узнавать вас в забронированных комнатах. Изображения с камеры не сохраняются.',
+  'Turn off': 'Выключить',
+  'Turn on': 'Включить',
 } as const
 
 const uz = {
@@ -124,6 +129,11 @@ const uz = {
   'Register a passkey': 'Passkey ro‘yxatdan o‘tkazish',
   'Revoke': 'Bekor qilish',
   'Authentication history': 'Autentifikatsiya tarixi',
+  'Room door camera': 'Xona eshigi kamerasi',
+  'Door cameras can recognise you in rooms you booked. Turn your head when asked.': 'Eshik kameralari siz band qilgan xonalarda sizni taniy oladi. Soʻralganda boshingizni buring.',
+  'Let door cameras recognise you in rooms you booked. Nothing is stored from the camera.': 'Eshik kameralariga siz band qilgan xonalarda sizni tanishga ruxsat bering. Kameradan hech narsa saqlanmaydi.',
+  'Turn off': 'Oʻchirish',
+  'Turn on': 'Yoqish',
 } as const
 
 export default { ru, uz }

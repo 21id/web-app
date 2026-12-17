@@ -30,6 +30,7 @@ from . import (
     peers,
     physical,
     public_profile,
+    room_identity,
     school,
     tribes,
     verification,
@@ -133,6 +134,7 @@ for module in (
     hardware,
     public_profile,
     peers,
+    room_identity,
     school,
 ):
     app.include_router(module.router)
@@ -143,7 +145,13 @@ app.post("/api/login")(login)
 async def guard(request: Request, call_next):
     if (
         request.url.path
-        not in ("/api/test/userinfo", "/api/verify", "/api/app-notifications/send")
+        not in (
+            "/api/test/userinfo",
+            "/api/verify",
+            "/api/app-notifications/send",
+            "/api/room-identity/frame",
+            "/api/room-identity/issue",
+        )
         and request.method != "GET"
         and request.headers.get("X-21ID") != "1"
     ):

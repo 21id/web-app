@@ -5,7 +5,7 @@ import { api } from '../api'
 import type { Save, Student } from '../api'
 import { EmailSignIn, TelegramLink } from '../auth'
 import { CameraCapture } from '../components/camera'
-import { FaceCapture, FaceIntro, FacePractice } from '../components/face'
+import { FaceCapture, FaceIntro, FacePractice, RoomFaceSetting } from '../components/face'
 import { PhotoCrop } from '../components/photo-crop'
 import { Avatar, Button, Dialog, ErrorMessage, Heading, Jump, Panel } from '../components/ui'
 import { PeerProfile } from './peers'
@@ -132,6 +132,7 @@ export function Profile({ student, save, reload, faceAvailable, facePractice, bu
           <div className="row-copy"><strong>{t('21ID Face ID')}</strong><span>{student.face_enrolled ? (faceAvailable ? t('Enabled for sign-in') : t('Enrolled; sign-in unavailable')) : faceAvailable ? t('Camera-based sign-in') : facePractice ? t('Camera practice') : t('Unavailable')}</span></div>
           {student.face_enrolled ? <Button onClick={() => setFaceDialog('remove')} disabled={busy}>{t('Remove')}</Button> : <Button onClick={() => setFaceDialog('intro')}>{faceAvailable ? t('Set up') : facePractice ? t('Try practice') : t('View options')}</Button>}
         </div>
+        {student.face_enrolled && <RoomFaceSetting />}
         {student.telegram_linked === false && <div className="list-row"><span className="tile-icon"><Send size={19} aria-hidden /></span><div className="row-copy"><strong>Telegram</strong><span>{t('Link your Telegram account to sign in with the bot.')}</span></div><TelegramLink account={student.id} /></div>}
       </Panel>
     </div>

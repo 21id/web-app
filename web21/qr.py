@@ -11,14 +11,19 @@ router = APIRouter(prefix="/api/qr")
 
 
 class Scan(BaseModel):
-    token: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+    token: str = Field(
+        pattern=r"^(?:[A-Za-z0-9_-]{43}|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+    )
 
     def pending(self):
-        return {
+        query = {
             "scan": hashlib.sha256(self.token.encode()).hexdigest(),
             "state": "pending",
             "expires_at": {"$gt": now()},
         }
+        if len(self.token) == 36:
+            query["purpose"] = "terminal"
+        return query
 
 
 class Decision(Scan):
@@ -54,6 +59,17 @@ def decide(payload: Decision, request: Request):
     ):
         raise HTTPException(403, "Approve this request with a passkey")
     if payload.approve:
+        credential = device["members"].get(str(user["_id"]))
+        if (
+            len(payload.token) == 36
+            and isinstance(credential, str)
+            and credential.startswith("face:")
+        ):
+            raise HTTPException(
+                403,
+                "Face ID sessions cannot approve a terminal sign-in. "
+                "Sign in with school email, Telegram or a passkey.",
+            )
         decision = {
             "state": "approved",
             "subject": str(user["_id"]),

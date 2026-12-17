@@ -215,3 +215,40 @@ export function FaceCapture({ nickname, enroll = false, account, consent = true,
       : !cameraError && <Button icon={Camera} variant="primary" disabled={!ready || phase !== 'idle'} onClick={() => { void record() }}>{phase === 'starting' ? t('Starting…') : phase === 'checking' ? t('Checking…') : t('Start camera check')}</Button>}</div>
   </div>
 }
+
+type RoomFace = { enabled: boolean; enrolled: boolean }
+
+/** Separate, revocable opt-in to being recognised by door cameras (only offered once Face ID is enrolled). */
+export function RoomFaceSetting() {
+  const t = useT()
+  const [state, setState] = useState<RoomFace | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    api<RoomFace>('/face/room').then(next => { if (active) setState(next) }).catch(() => { if (active) setState(null) })
+    return () => { active = false }
+  }, [])
+  if (!state?.enrolled) return null
+  async function change(enable: boolean) {
+    setBusy(true)
+    setError('')
+    try {
+      await api('/face/room', enable ? 'PUT' : 'DELETE')
+      setState({ enrolled: true, enabled: enable })
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t('Something went wrong. Please try again.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return <div className="list-row">
+    <span className="tile-icon"><Camera size={19} aria-hidden /></span>
+    <div className="row-copy">
+      <strong>{t('Room door camera')}</strong>
+      <span>{state.enabled ? t('Door cameras can recognise you in rooms you booked. Turn your head when asked.') : t('Let door cameras recognise you in rooms you booked. Nothing is stored from the camera.')}</span>
+      <ErrorMessage>{error}</ErrorMessage>
+    </div>
+    <Button onClick={() => change(!state.enabled)} disabled={busy}>{state.enabled ? t('Turn off') : t('Turn on')}</Button>
+  </div>
+}
