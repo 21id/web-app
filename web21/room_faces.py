@@ -145,7 +145,9 @@ def reset(camera_id=None):
 
 
 def _prune(now):
-    for key in [k for k, s in _states.items() if s["expires"] <= now and not s.get("until")]:
+    for key in [
+        k for k, s in _states.items() if s["expires"] <= now and not s.get("until")
+    ]:
         del _states[key]
     while len(_states) >= MAX_STATES:
         _states.pop(next(iter(_states)))
@@ -220,7 +222,11 @@ def identify(settings, db, camera_id, frame, candidates, horizontal, vertical, m
         _prune(now)
         steps = []
         for _ in range(STEPS):
-            steps.append(secrets.choice([d for d in ("left", "right") if not steps or d != steps[-1]]))
+            steps.append(
+                secrets.choice(
+                    [d for d in ("left", "right") if not steps or d != steps[-1]]
+                )
+            )
         _states[camera_id] = {
             "nickname": nick,
             "base": pose,

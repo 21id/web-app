@@ -39,9 +39,7 @@ def _match(row, query):
 
 def make_db(opt_in=("alex", "bob"), verified=("alex", "bob")):
     ids = {"alex": ALEX, "bob": BOB}
-    users = [
-        {"_id": ids[n], "nickname": n, "is_verified": n in verified} for n in ids
-    ]
+    users = [{"_id": ids[n], "nickname": n, "is_verified": n in verified} for n in ids]
     refs = {"alex": [1.0, 0.0], "bob": [0.0, 1.0]}
     profiles = []
     for n in ids:

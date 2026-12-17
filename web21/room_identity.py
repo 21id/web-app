@@ -156,7 +156,14 @@ def _face(state, camera_id, frame, candidates, horizontal, vertical, mode):
         return {"status": "idle"}
     try:
         result = identify(
-            state.settings, state.db, camera_id, frame, candidates, horizontal, vertical, mode
+            state.settings,
+            state.db,
+            camera_id,
+            frame,
+            candidates,
+            horizontal,
+            vertical,
+            mode,
         )
     except Exception:
         return {"status": "idle"}
@@ -189,7 +196,11 @@ def identify_frame(state, camera_id, frame, candidates, horizontal, vertical, mo
         user = consume_code(state.db, text)
         nickname = user.get("nickname", "").lower() if user else ""
         if user and nickname in candidates:
-            return {"status": "approved", "subject": str(user["_id"]), "nickname": nickname}
+            return {
+                "status": "approved",
+                "subject": str(user["_id"]),
+                "nickname": nickname,
+            }
         return {"status": "denied"}
     if not candidates:
         return {"status": "idle"}
@@ -205,7 +216,10 @@ async def frame(
     x_mode: Literal["auto", "button"] = Header(),
     x_candidates: str = Header(default=""),
 ):
-    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "image/jpeg":
+    if (
+        request.headers.get("content-type", "").split(";")[0].strip().lower()
+        != "image/jpeg"
+    ):
         raise HTTPException(415, "Send image/jpeg")
     if not _CAMERA.fullmatch(x_camera_id):
         raise HTTPException(422, "X-Camera-Id: invalid")
@@ -233,7 +247,9 @@ def _process(state, data, camera_id, candidates, horizontal, vertical, mode):
     frame = decode(data)
     if frame is None:
         raise HTTPException(422, "Unreadable frame")
-    return identify_frame(state, camera_id, frame, candidates, horizontal, vertical, mode)
+    return identify_frame(
+        state, camera_id, frame, candidates, horizontal, vertical, mode
+    )
 
 
 @router.get("/resolve")

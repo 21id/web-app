@@ -85,7 +85,10 @@ def test_qr_code_is_single_use_and_matches_resolved_subject(svc):
         "/api/room-identity/resolve?nickname=Student",
         headers={"Authorization": "Bearer " + IDENT},
     ).json()
-    assert resolved == {"subject": str(user(app.state.db)["_id"]), "nickname": "student"}
+    assert resolved == {
+        "subject": str(user(app.state.db)["_id"]),
+        "nickname": "student",
+    }
     frame = jpeg(code["code"])
     ok = post(svc, frame).json()
     assert ok == {"status": "approved", **resolved}
@@ -98,16 +101,24 @@ def test_qr_outside_roster_or_expired_is_denied_and_burned(svc):
     assert post(svc, jpeg(code), candidates="other").json() == {"status": "denied"}
     assert app.state.db.web_room_codes.count_documents({}) == 0
     code = issue(svc).json()["code"]
-    app.state.db.web_room_codes.update_many({}, {"$set": {"expires_at": now() - timedelta(seconds=1)}})
+    app.state.db.web_room_codes.update_many(
+        {}, {"$set": {"expires_at": now() - timedelta(seconds=1)}}
+    )
     assert post(svc, jpeg(code)).json() == {"status": "denied"}
 
 
 def test_unverified_user_never_gets_code_or_approval(svc):
-    app.state.db.user.update_one({"nickname": "student"}, {"$set": {"is_verified": False}})
+    app.state.db.user.update_one(
+        {"nickname": "student"}, {"$set": {"is_verified": False}}
+    )
     assert issue(svc).status_code == 404
-    assert svc.get(
-        "/api/room-identity/resolve?nickname=student", headers={"Authorization": "Bearer " + IDENT}
-    ).status_code == 404
+    assert (
+        svc.get(
+            "/api/room-identity/resolve?nickname=student",
+            headers={"Authorization": "Bearer " + IDENT},
+        ).status_code
+        == 404
+    )
 
 
 def test_issue_uses_separate_bot_token_and_one_live_code(svc):
@@ -121,7 +132,14 @@ def test_issue_uses_separate_bot_token_and_one_live_code(svc):
     issue(svc)
     issue(svc)
     assert app.state.db.web_room_codes.count_documents({}) == 1
-    assert svc.post("/api/room-identity/issue", json={"telegram_id": "123"}, headers={"Authorization": "Bearer " + BOT}).status_code == 422
+    assert (
+        svc.post(
+            "/api/room-identity/issue",
+            json={"telegram_id": "123"},
+            headers={"Authorization": "Bearer " + BOT},
+        ).status_code
+        == 422
+    )
 
 
 @pytest.mark.parametrize(
@@ -142,9 +160,15 @@ def test_frame_input_is_validated(svc, kwargs, status):
 
 
 def test_frame_size_and_dimensions_are_bounded(svc):
-    assert post(svc, b"\xff\xd8" + b"0" * (room_identity.MAX_FRAME_BYTES)).status_code == 413
+    assert (
+        post(svc, b"\xff\xd8" + b"0" * (room_identity.MAX_FRAME_BYTES)).status_code
+        == 413
+    )
     assert post(svc, b"not a jpeg").status_code == 422
-    ok, buf = cv2.imencode(".jpg", np.zeros((room_identity.MAX_SIDE + 8, room_identity.MAX_SIDE + 8), np.uint8))
+    ok, buf = cv2.imencode(
+        ".jpg",
+        np.zeros((room_identity.MAX_SIDE + 8, room_identity.MAX_SIDE + 8), np.uint8),
+    )
     assert ok
     huge = buf.tobytes()
     assert len(huge) <= room_identity.MAX_FRAME_BYTES
@@ -166,8 +190,12 @@ def fake_faces(monkeypatch, result):
     calls = []
     module = ModuleType("web21.room_faces")
 
-    def identify(settings, db, camera_id, frame, candidates, horizontal, vertical, mode):
-        calls.append((camera_id, frame.shape[2], candidates, horizontal, vertical, mode))
+    def identify(
+        settings, db, camera_id, frame, candidates, horizontal, vertical, mode
+    ):
+        calls.append(
+            (camera_id, frame.shape[2], candidates, horizontal, vertical, mode)
+        )
         return result
 
     module.identify = identify
@@ -177,7 +205,9 @@ def fake_faces(monkeypatch, result):
 
 def test_faces_in_auto_and_button_and_result_is_revalidated(svc, monkeypatch):
     subject = str(user(app.state.db)["_id"])
-    calls = fake_faces(monkeypatch, {"status": "approved", "subject": subject, "nickname": "student"})
+    calls = fake_faces(
+        monkeypatch, {"status": "approved", "subject": subject, "nickname": "student"}
+    )
     assert post(svc, jpeg(), mode="auto").json()["status"] == "approved"
     assert calls[-1][5] == "auto"
     calls.clear()
@@ -212,13 +242,18 @@ def test_face_left_right_pass_through(svc, monkeypatch):
     assert post(svc, jpeg(), mode="button").json() == {"status": "left"}
 
 
-@pytest.mark.parametrize("scale,border,quality", [(2, 20, 90), (3, 40, 70), (4, 30, 95), (6, 60, 60), (8, 16, 85)])
+@pytest.mark.parametrize(
+    "scale,border,quality",
+    [(2, 20, 90), (3, 40, 70), (4, 30, 95), (6, 60, 60), (8, 16, 85)],
+)
 def test_qr_text_decodes_varied_real_jpegs(scale, border, quality):
     for n in range(12):
         text = "21room:" + ("aB3_-" * 9)[: 22 + n * 2] + str(n)
         img = cv2.QRCodeEncoder.create().encode(text)
         img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
-        img = cv2.copyMakeBorder(img, border, border, border, border, cv2.BORDER_CONSTANT, value=255)
+        img = cv2.copyMakeBorder(
+            img, border, border, border, border, cv2.BORDER_CONSTANT, value=255
+        )
         ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])
         assert ok
         frame = room_identity.decode(buf.tobytes())
