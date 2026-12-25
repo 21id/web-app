@@ -15,7 +15,17 @@ from pydantic import Field, model_validator
 from pymongo.errors import DuplicateKeyError
 from redis.exceptions import RedisError
 
-from .administration import Input, audit, operator
+from .administration import (
+    Input,
+    audit,
+    matching,
+    operator,
+    revision,
+    revision_changed,
+)
+from .developers import Problem
+from .developers import actor as acting_student
+from .developers import audit as app_event
 from .sessions import now
 
 router = APIRouter(prefix="/api")
@@ -23,9 +33,18 @@ PLACEHOLDER = re.compile(r"{{([A-Za-z_][A-Za-z0-9_]{0,39})}}")
 # Requests are retained for at least 30 days; durable outbox fingerprints also
 # prevent replay after request expiry, including jobs still waiting for delivery.
 REQUEST_RETENTION = timedelta(days=30)
+# Values may not carry anything a chat app would turn into a link: schemes,
+# domains in any alphabet (punycode included), IPv4 and IPv6 addresses.
 URL_VALUE = re.compile(
-    r"(?i)(?:[a-z][a-z0-9+.-]*:|www\.|(?:[\w-]+\.)+[a-z]{2,}(?:\b|/)|@|[/\\]{2}|^[/\\])"
+    r"(?i)(?:[a-z][a-z0-9+.-]*:|www\.|@|[/\\]{2}|^[/\\]"
+    r"|[^\s./]\.(?:xn--[a-z0-9-]+|[^\W\d_]{2,})(?![\w-])"
+    r"|(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)"
+    r"|[0-9a-f]{0,4}::[0-9a-f]{0,4}|(?:[0-9a-f]{1,4}:){3,}[0-9a-f]{1,4})"
 )
+# The template content a reviewer decides on.
+REVIEWED = ("text", "fields")
+PENDING_LIMIT = 5
+PAGE = 100
 
 
 def indexes(db):
@@ -72,7 +91,13 @@ class TemplateCreate(Input):
 class TemplateView(TemplateCreate):
     id: UUID
     app_id: UUID
+    app_name: str
     status: Literal["pending", "approved", "rejected", "revoked"]
+    revision: str
+
+
+class Decision(Input):
+    revision: str = Field(max_length=64)
 
 
 class Send(Input):
@@ -106,13 +131,16 @@ def set_preference(payload: Preference, request: Request):
     return payload
 
 
-def view(row):
+def view(db, row):
+    app = db.web_apps.find_one({"_id": row["app_id"]}, {"name": 1}) or {}
     return TemplateView(
         id=row["_id"],
         app_id=row["app_id"],
+        app_name=app.get("name", ""),
         text=row["text"],
         fields=row["fields"],
         status=row["status"],
+        revision=revision(row, REVIEWED),
     )
 
 
@@ -135,7 +163,9 @@ def render(template, values):
                 unicodedata.category(c).startswith("C") or c in "\u2028\u2029"
                 for c in value
             )
-            or URL_VALUE.search(unicodedata.normalize("NFKC", value))
+            or URL_VALUE.search(
+                unicodedata.normalize("NFKC", value).replace("\u3002", ".")
+            )
         ):
             raise HTTPException(422, "Invalid string value")
         if type(value) in (int, float) and (
@@ -151,12 +181,15 @@ def render(template, values):
 
 @router.post("/apps/{app_id}/notification-templates", response_model=TemplateView)
 def submit(app_id: UUID, payload: TemplateCreate, request: Request):
-    state, actor = operator(request, required=False)
+    state, actor = request.app.state, acting_student(request)
     app = state.db.web_apps.find_one(
         {"_id": str(app_id), "owner": actor, "status": "approved"}
     )
     if not app:
         raise HTTPException(404, "Approved owned application not found")
+    pending = {"app_id": str(app_id), "status": "pending"}
+    if state.db.web_app_notice_templates.count_documents(pending) >= PENDING_LIMIT:
+        raise Problem(429, "too_many_templates", "Wait for the review first")
     row = {
         "_id": str(uuid4()),
         "app_id": str(app_id),
@@ -166,12 +199,13 @@ def submit(app_id: UUID, payload: TemplateCreate, request: Request):
         "created_at": now(),
     }
     state.db.web_app_notice_templates.insert_one(row)
-    return view(row)
+    app_event(request, "app.template.submit", str(app_id), template_id=row["_id"])
+    return view(state.db, row)
 
 
 @router.get("/apps/{app_id}/notification-templates", response_model=list[TemplateView])
 def list_templates(app_id: UUID, request: Request):
-    state, actor = operator(request, required=False)
+    state, actor = request.app.state, acting_student(request)
     app = state.db.web_apps.find_one(
         {"_id": str(app_id), "owner": actor, "status": "approved"}
     )
@@ -180,24 +214,38 @@ def list_templates(app_id: UUID, request: Request):
     rows = state.db.web_app_notice_templates.find(
         {"app_id": str(app_id), "owner": actor}
     )
-    return [view(row) for row in rows.sort("created_at", -1).limit(100)]
+    return [view(state.db, row) for row in rows.sort("created_at", -1).limit(100)]
 
 
 @router.get("/admin/notification-templates", response_model=list[TemplateView])
 def review_queue(
     request: Request,
     status: Literal["pending", "approved", "rejected", "revoked"] | None = None,
+    after: UUID | None = None,
 ):
     state, _ = operator(request)
+    templates = state.db.web_app_notice_templates
     # Independent bounds keep approved templates reachable even with a full
-    # pending queue. An explicit status returns at most 100 templates.
+    # pending queue. A page holds at most 100 templates of one status; `after`
+    # is the last template id of the previous page.
     statuses = (status,) if status else ("pending", "approved")
+    later = {}
+    if after:
+        last = templates.find_one({"_id": str(after)})
+        if not status or not last:
+            raise HTTPException(422, "Refresh the list")
+        later = {
+            "$or": [
+                {"created_at": {"$gt": last["created_at"]}},
+                {"created_at": last["created_at"], "_id": {"$gt": last["_id"]}},
+            ]
+        }
     return [
-        view(row)
+        view(state.db, row)
         for selected in statuses
-        for row in state.db.web_app_notice_templates.find({"status": selected})
-        .sort("created_at", 1)
-        .limit(100)
+        for row in templates.find({"status": selected, **later})
+        .sort([("created_at", 1), ("_id", 1)])
+        .limit(PAGE)
     ]
 
 
@@ -208,6 +256,7 @@ def review_queue(
 def review(
     template_id: UUID,
     decision: Literal["approve", "reject", "revoke"],
+    payload: Decision,
     request: Request,
 ):
     state, actor = operator(request)
@@ -215,15 +264,23 @@ def review(
         decision
     ]
     previous = "approved" if decision == "revoke" else "pending"
-    row = state.db.web_app_notice_templates.find_one_and_update(
-        {"_id": str(template_id), "status": previous},
+    templates = state.db.web_app_notice_templates
+    seen = templates.find_one({"_id": str(template_id)})
+    if seen and payload.revision != revision(seen, REVIEWED):
+        raise revision_changed()
+    row = templates.find_one_and_update(
+        {
+            "_id": str(template_id),
+            "status": previous,
+            **(matching(seen, REVIEWED) if seen else {}),
+        },
         {"$set": {"status": status, "reviewed_by": actor, "reviewed_at": now()}},
         return_document=True,
     )
     if not row:
         raise HTTPException(409, "Template is not eligible for this decision")
     audit(state, actor, "app_notice." + decision, template_id)
-    return view(row)
+    return view(state.db, row)
 
 
 def bearer(state, request):
@@ -326,7 +383,14 @@ def send(payload: Send, request: Request):
             },
             session=session,
         )
-        if not recipient:
+        if not recipient or db.user_blocks.find_one(
+            {
+                "user_id": recipient["_id"],
+                "blocked_kind": "app",
+                "blocked_id": app["_id"],
+            },
+            session=session,
+        ):
             # Deliberately indistinguishable from accepted delivery; never expose directory membership.
             return
         stamp = now()

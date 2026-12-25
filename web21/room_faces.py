@@ -10,9 +10,13 @@ matching (``web_profiles.face_room_at``) can match. A match alone never
 approves: the person must also turn their head in a short random sequence of
 left/right moves, so a still photo is not enough.
 
-Statuses: ``idle`` (nothing to do), ``left``/``right`` (ask for that head turn,
-pose measured in the image like ``face_engine``), ``approved`` (+subject,
-nickname) and ``denied``.
+Statuses: ``idle`` (nothing to do), ``left``/``right`` (ask for that head turn),
+``approved`` (+subject, nickname) and ``denied``.
+
+``left`` expects the nose to move towards the image's left edge. That is the
+person's own left only if the door camera delivers mirrored frames; browser
+capture in ``face_engine`` is unmirrored and uses the opposite sign. Nothing in
+the camera firmware states which applies, so verify on the real device.
 """
 
 import math
@@ -31,7 +35,6 @@ MIN_FRAME_GAP = 0.15
 DENY_COOLDOWN = 5.0
 MAX_STATES = 256
 MARGIN = 0.05
-TURN = 0.12
 MIN_FACE_FRACTION = 0.18
 _NICK = re.compile(r"^[a-z]{1,8}$")
 _CAMERA = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
@@ -103,13 +106,11 @@ def _analyze(settings, frame, horizontal, vertical):
             or abs(cy - h / 2) > h * vertical / 200
         ):
             return None
-        eye1, eye2, nose = face[4:6], face[6:8], face[8:10]
-        width = abs(float(eye2[0] - eye1[0]))
-        if width < 20:
+        head = face_engine.pose(face)
+        if head is None:
             return None
-        pose = float(nose[0] - (eye1[0] + eye2[0]) / 2) / width
         feature = recognizer.feature(recognizer.alignCrop(frame, face)).flatten()
-        return pose, feature.tolist()
+        return head[0], feature.tolist()
     finally:
         face_engine._decoder_slot.release()
 
@@ -156,8 +157,7 @@ def _prune(now):
 def identify(settings, db, camera_id, frame, candidates, horizontal, vertical, mode):
     """One frame in, one contract dict out. ``frame`` is a BGR ndarray.
 
-    Face sign-in always needs a second factor, so a door match that grants on its own
-    stays off unless the operator explicitly sets ``face_room_standalone``.
+    A door match that grants on its own stays off unless the operator explicitly sets ``face_room_standalone``.
     """
     if not getattr(settings, "face_room_standalone", False):
         return {"status": "denied"}
@@ -207,7 +207,9 @@ def identify(settings, db, camera_id, frame, candidates, horizontal, vertical, m
                 return _deny(camera_id, now)
             want = state["steps"][state["index"]]
             delta = pose - state["base"]
-            if (want == "left" and delta < -TURN) or (want == "right" and delta > TURN):
+            if (want == "left" and delta < -face_engine.TURN_X) or (
+                want == "right" and delta > face_engine.TURN_X
+            ):
                 state["index"] += 1
                 if state["index"] >= len(state["steps"]):
                     del _states[camera_id]
@@ -220,7 +222,9 @@ def identify(settings, db, camera_id, frame, candidates, horizontal, vertical, m
                 # Come back to the baseline before the next turn counts.
                 state["base"] = pose
                 return {"status": state["steps"][state["index"]]}
-            if (want == "left" and delta > TURN) or (want == "right" and delta < -TURN):
+            if (want == "left" and delta > face_engine.TURN_X) or (
+                want == "right" and delta < -face_engine.TURN_X
+            ):
                 return _deny(camera_id, now)
             return {"status": want}
         if nick is None:

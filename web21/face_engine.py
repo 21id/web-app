@@ -15,11 +15,59 @@ from threading import Lock
 MAX_CAPTURE_BYTES = 12 * 1024 * 1024
 MAX_EDGE = 1280
 MAX_PIXELS = 1280 * 720
+# Turn thresholds, as nose offset relative to eye distance / eye-to-mouth height.
+TURN_X = 0.12
+TURN_Y = 0.09
+# The browser records one "look straight" segment and then one per direction.
+SEGMENT_SECONDS = 2.4
+SAMPLE_OFFSETS = (0.9, 1.3, 1.7, 2.0)
+# 20 seconds at 60 fps with headroom; bounds decoding when timestamps are broken.
+MAX_FRAMES = 1500
 WEBM_CODECS = frozenset(("VP80", "VP90", "vp08", "vp09"))
 MP4_CODECS = frozenset(("avc1", "avc3", "h264", "H264"))
 
 _ready = None
 _decoder_slot = Lock()
+
+
+class CaptureError(Exception):
+    """A rejected capture. ``code`` is safe to show: it never carries a score."""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def pose(face):
+    """Nose offset from the eye midpoint in a YuNet row, or None if the face is too small."""
+    eye1, eye2, nose, mouth1, mouth2 = [face[i : i + 2] for i in (4, 6, 8, 10, 12)]
+    eye_mid = (eye1 + eye2) / 2
+    mouth_mid = (mouth1 + mouth2) / 2
+    width = abs(float(eye2[0] - eye1[0]))
+    height = abs(float(mouth_mid[1] - eye_mid[1]))
+    if width < 20 or height < 15:
+        return None
+    return (
+        float(nose[0] - eye_mid[0]) / width,
+        float(nose[1] - eye_mid[1]) / height,
+    )
+
+
+def turned(direction, center, current):
+    """Whether the head moved in ``direction``, meaning the person's OWN left/right.
+
+    The recording is not mirrored (only the on-screen preview is), so turning to
+    one's own left moves the nose towards the right edge of the image.
+    """
+    dx, dy = current[0] - center[0], current[1] - center[1]
+    return bool(
+        {
+            "left": dx > TURN_X,
+            "right": dx < -TURN_X,
+            "up": dy < -TURN_Y,
+            "down": dy > TURN_Y,
+        }[direction]
+    )
 
 
 def _capture_dir():
@@ -124,16 +172,17 @@ def _size_allowed(width, height):
 
 
 def inspect(cfg, raw, directions):
+    """Return the face embedding of a clip that follows ``directions``."""
     import cv2
 
     if not raw or len(raw) > MAX_CAPTURE_BYTES:
-        return None
+        raise CaptureError("video_invalid")
     if raw.startswith(b"\x1a\x45\xdf\xa3"):
         codecs = WEBM_CODECS
     elif raw[4:8] == b"ftyp":
         codecs = MP4_CODECS
     else:
-        return None
+        raise CaptureError("video_invalid")
 
     _, directory, detector, recognizer, _ = _engine(cfg)
     # Keep the mutable model instances exclusive even if the request is cancelled
@@ -153,7 +202,7 @@ def inspect(cfg, raw, directions):
                     cv2.CAP_FFMPEG,
                     [cv2.CAP_PROP_N_THREADS, 1],
                 ):
-                    return None
+                    raise CaptureError("video_unreadable")
                 # Container metadata is an early filter, not a native decoder sandbox:
                 # probing can allocate, and the bitstream may change resolution.
                 return _inspect_frames(
@@ -165,88 +214,100 @@ def inspect(cfg, raw, directions):
         _decoder_slot.release()
 
 
+def _frames_at(cap, targets):
+    """Decode in order and yield ``(segment, frame)`` at each target time.
+
+    Browser WebM/MP4 recordings often carry no duration, frame count or seek
+    index, so only per-frame timestamps are used. Each frame serves one target.
+    """
+    import cv2
+
+    origin = None
+    pending = 0
+    for _ in range(MAX_FRAMES):
+        if not cap.grab():
+            return
+        stamp = cap.get(cv2.CAP_PROP_POS_MSEC)
+        if not math.isfinite(stamp):
+            raise CaptureError("video_unreadable")
+        if origin is None:
+            origin = stamp
+        elapsed = (stamp - origin) / 1000
+        if elapsed < targets[pending][1]:
+            continue
+        segment = targets[pending][0]
+        ok, frame = cap.retrieve()
+        if not ok:
+            raise CaptureError("video_unreadable")
+        yield segment, frame
+        while pending < len(targets) and targets[pending][1] <= elapsed:
+            pending += 1
+        if pending == len(targets):
+            return
+
+
 def _inspect_frames(cfg, cap, detector, recognizer, codecs, directions):
     import cv2
     import numpy as np
 
-    fps = cap.get(cv2.CAP_PROP_FPS)
-    count = cap.get(cv2.CAP_PROP_FRAME_COUNT)
     codec = cap.get(cv2.CAP_PROP_FOURCC)
     if (
-        not math.isfinite(fps)
-        or not 5 <= fps <= 60
-        or not math.isfinite(count)
-        or not fps * 8 <= count <= fps * 20
-        or not math.isfinite(codec)
+        not math.isfinite(codec)
         or not 0 <= codec <= 0xFFFFFFFF
         or int(codec).to_bytes(4, "little").decode("latin-1") not in codecs
         or not _size_allowed(
             cap.get(cv2.CAP_PROP_FRAME_WIDTH), cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
         )
     ):
-        return None
-    samples = []
-    for index in range(5):
-        poses = []
-        features = []
-        for offset in (0.9, 1.3, 1.7, 2.0):
-            if not cap.set(cv2.CAP_PROP_POS_MSEC, (index * 2.4 + offset) * 1000):
-                return None
-            ok, frame = cap.read()
-            if not ok:
-                continue
-            if frame.ndim != 3 or frame.shape[2] != 3:
-                return None
-            h, w = frame.shape[:2]
-            if not _size_allowed(w, h):
-                return None
-            detector.setInputSize((w, h))
-            _, faces = detector.detect(frame)
-            if faces is None or len(faces) != 1 or not np.isfinite(faces[0]).all():
-                return None
-            face = faces[0]
-            eye1, eye2, nose, mouth1, mouth2 = [
-                face[i : i + 2] for i in (4, 6, 8, 10, 12)
-            ]
-            eye_mid = (eye1 + eye2) / 2
-            mouth_mid = (mouth1 + mouth2) / 2
-            width = abs(float(eye2[0] - eye1[0]))
-            height = abs(float(mouth_mid[1] - eye_mid[1]))
-            if width < 20 or height < 15:
-                return None
-            poses.append(
-                (
-                    (float(nose[0] - eye_mid[0])) / width,
-                    (float(nose[1] - eye_mid[1])) / height,
-                )
-            )
-            features.append(
-                recognizer.feature(recognizer.alignCrop(frame, face)).flatten()
-            )
-        if len(poses) < 3:
-            return None
-        samples.append((np.median(poses, axis=0), np.mean(features, axis=0)))
-    center = samples[0][0]
-    for direction, (pose, _) in zip(directions, samples[1:], strict=True):
-        dx, dy = pose - center
-        if not {
-            "left": dx < -0.12,
-            "right": dx > 0.12,
-            "up": dy < -0.09,
-            "down": dy > 0.09,
-        }[direction]:
-            return None
-    reference = samples[0][1]
+        raise CaptureError("video_unreadable")
+    segments = len(directions) + 1
+    targets = [
+        (index, index * SEGMENT_SECONDS + offset)
+        for index in range(segments)
+        for offset in SAMPLE_OFFSETS
+    ]
+    poses = [[] for _ in range(segments)]
+    features = [[] for _ in range(segments)]
+    for index, frame in _frames_at(cap, targets):
+        if frame.ndim != 3 or frame.shape[2] != 3:
+            raise CaptureError("video_unreadable")
+        h, w = frame.shape[:2]
+        if not _size_allowed(w, h):
+            raise CaptureError("video_unreadable")
+        detector.setInputSize((w, h))
+        _, faces = detector.detect(frame)
+        if faces is None or not len(faces):
+            raise CaptureError("no_face")
+        if len(faces) > 1:
+            raise CaptureError("multiple_faces")
+        face = faces[0]
+        if not np.isfinite(face).all():
+            raise CaptureError("no_face")
+        head = pose(face)
+        if head is None:
+            raise CaptureError("face_too_small")
+        poses[index].append(head)
+        features[index].append(
+            recognizer.feature(recognizer.alignCrop(frame, face)).flatten()
+        )
+    if any(len(samples) < 3 for samples in poses):
+        raise CaptureError("video_too_short")
+    medians = [np.median(samples, axis=0) for samples in poses]
+    for direction, current in zip(directions, medians[1:], strict=True):
+        if not turned(direction, medians[0], current):
+            raise CaptureError("movement_not_matched")
+    embeddings = [np.mean(samples, axis=0) for samples in features]
+    reference = embeddings[0]
     norm = np.linalg.norm(reference)
     if not math.isfinite(norm) or norm <= 0:
-        return None
-    for _, embedding in samples[1:]:
+        raise CaptureError("not_verified")
+    for embedding in embeddings[1:]:
         denominator = norm * np.linalg.norm(embedding)
         if not math.isfinite(denominator) or denominator <= 0:
-            return None
+            raise CaptureError("not_verified")
         score = float(np.dot(reference, embedding) / denominator)
         if not math.isfinite(score) or score < cfg.face_threshold:
-            return None
+            raise CaptureError("not_verified")
     return reference.tolist()
 
 

@@ -1,21 +1,25 @@
 """Community permissions are checked on each read and mutation."""
 
+import re
 import secrets
 from collections import Counter
 from datetime import timedelta
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import Field, field_validator
 
 from .administration import (
     Input,
     Manager,
     audit,
+    changes,
     events,
     global_role,
     names,
+    next_offset,
+    offset,
     operator,
     person,
     set_manager,
@@ -100,7 +104,13 @@ def attach(key: str, request: Request):
 
 
 @router.get("")
-def listing(request: Request, scope: Literal["assigned", "global"] | None = None):
+def listing(
+    request: Request,
+    scope: Literal["assigned", "global"] | None = None,
+    q: str = Query("", max_length=100),
+    after: str = "",
+    limit: int = Query(100, ge=1, le=100),
+):
     state, actor = operator(request, required=scope == "global")
     db = state.db
     query = (
@@ -112,14 +122,23 @@ def listing(request: Request, scope: Literal["assigned", "global"] | None = None
             ]
         }
     )
+    query = {**query, "community_id": {"$type": "string", "$ne": ""}}
+    if q.strip():
+        query["title"] = {"$regex": re.escape(q.strip()), "$options": "i"}
+    start = offset(after)
+    found = list(
+        db.chat.find(query)
+        .sort([("title", 1), ("_id", 1)])
+        .skip(start)
+        .limit(limit + 1)
+    )
     rows = [
         {
             "id": r["community_id"],
             "title": r.get("title") or "Telegram group",
             "role": role(state, actor, r, assigned=scope == "assigned"),
         }
-        for r in db.chat.find(query)
-        if r.get("community_id")
+        for r in found[:limit]
     ]
     former = [
         {
@@ -138,7 +157,12 @@ def listing(request: Request, scope: Literal["assigned", "global"] | None = None
             {"owner_id": actor, "expires_at": {"$gt": now()}}
         )
     ]
-    return dict(rows=rows, former=former, drafts=drafts)
+    return dict(
+        rows=rows,
+        former=former,
+        drafts=drafts,
+        next=next_offset(start, limit, found),
+    )
 
 
 class Subscription(Input):
@@ -220,6 +244,7 @@ def detail(
             if r.get("user_id"):
                 event["target"] = ", ".join(names(db, [r["user_id"]]))
             history.append(event)
+    audit(state, actor, "community.view", key)
     return dict(
         role=role(state, actor, row, assigned=scope == "assigned"),
         settings=Policy.model_validate(settings),
@@ -251,7 +276,16 @@ def configure(key: str, payload: Policy, request: Request):
         values.pop("category", None)
         values.pop("public_url", None)
     state.db.chat.update_one({"_id": row["_id"]}, {"$set": values})
-    audit(state, actor, "community.settings", key)
+    # Free text and rule objects are recorded as changed, not copied.
+    plain = {k: v for k, v in values.items() if isinstance(v, (bool, int))}
+    audit(
+        state,
+        actor,
+        "community.settings",
+        key,
+        fields=sorted(k for k, v in values.items() if row.get(k) != v),
+        **changes(row, plain),
+    )
 
 
 class Moderation(Input):

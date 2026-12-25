@@ -2,11 +2,12 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 from typing import Literal
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import boto3
 import httpx
 from fastapi import FastAPI, HTTPException, Request, UploadFile
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -14,11 +15,18 @@ from pymongo import MongoClient
 from redis import Redis
 
 from . import (
+    admin_audit,
+    admin_reviews,
+    admin_students,
     administration,
+    app_actions,
+    app_keys,
     app_notifications,
     card_registry,
     communities,
     community_groups,
+    community_search,
+    delegated_messages,
     developers,
     directory,
     face,
@@ -27,21 +35,25 @@ from . import (
     issuance_keys,
     join_links,
     onboarding,
+    onboarding_steps,
     peers,
     physical,
+    platform_api,
     public_profile,
     room_identity,
     school,
+    security_events,
+    students,
     tribes,
     verification,
 )
-from .apps import CONSENTS, Application, grants
-from .cards import display_card, indexes, issue
+from .apps import CONSENTS, grants
+from .cards import display_card, indexes, issue_card
 from .config import Settings
 from .multicard import Multicard
-from .photos import upload
+from .photos import photo_url, upload
 from .qr import router as qr_router
-from .sessions import current, login, now
+from .sessions import current, device_filter, end_face_sessions, login, now
 
 
 async def reconcile_issuance(state, stopped):
@@ -69,6 +81,21 @@ async def lifespan(app: FastAPI):
         state.redis = Redis.from_url(config.redis_url, socket_timeout=3)
         state.otp_secret = config.otp_key.encode()
         indexes(state.db)
+        for module in (
+            admin_students,
+            admin_audit,
+            admin_reviews,
+            app_actions,
+            app_keys,
+            platform_api,
+            delegated_messages,
+            security_events,
+            face,
+        ):
+            if hasattr(module, "indexes"):
+                await module.indexes(state.db)
+        if not config.face_enabled:
+            end_face_sessions(state.db)
         state.hydra = hydra
         state.s3 = boto3.client(
             "s3", endpoint_url=config.s3_endpoint, region_name=config.s3_region
@@ -136,6 +163,17 @@ for module in (
     peers,
     room_identity,
     school,
+    students,
+    onboarding_steps,
+    community_search,
+    admin_students,
+    admin_audit,
+    admin_reviews,
+    app_actions,
+    app_keys,
+    platform_api,
+    delegated_messages,
+    security_events,
 ):
     app.include_router(module.router)
 app.post("/api/login")(login)
@@ -152,6 +190,8 @@ async def guard(request: Request, call_next):
             "/api/room-identity/frame",
             "/api/room-identity/issue",
         )
+        # Bearer-only API: no portal cookie, so no CSRF header either.
+        and not request.url.path.startswith("/api/v1/")
         and request.method != "GET"
         and request.headers.get("X-21ID") != "1"
     ):
@@ -159,6 +199,21 @@ async def guard(request: Request, call_next):
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+# Added last so it is outermost and answers preflight requests itself.
+app.middleware("http")(platform_api.cors)
+
+
+@app.exception_handler(HTTPException)
+async def coded(request, exc):
+    if not isinstance(exc.detail, dict):
+        return await http_exception_handler(request, exc)
+    return JSONResponse(
+        {**exc.detail, "detail": exc.detail["message"]},
+        status_code=exc.status_code,
+        headers=exc.headers,
+    )
 
 
 @app.exception_handler(RequestValidationError)
@@ -173,6 +228,7 @@ async def invalid(request, exc):
 def config():
     return {
         "bot_username": app.state.settings.bot_username,
+        "telegram_bot_id": getattr(app.state.settings, "telegram_bot_id", None),
         "face_available": face.available(app.state.settings),
         "face_practice": getattr(app.state, "synthetic_demo", False)
         and not face.available(app.state.settings),
@@ -184,13 +240,14 @@ class Profile(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(max_length=80)
     surname: str = Field(max_length=80)
-    phone_number: str = Field(pattern=r"^(?:\+?[0-9 ()-]{5,25})?$")
+    # Edited with the other contacts; untouched when omitted.
+    phone_number: str = Field("", pattern=r"^(?:\+?[0-9 ()-]{5,25})?$")
     isic: str = Field(pattern=r"^[A-Za-z0-9 -]{0,32}$")
 
 
 class LanguagePreference(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    language: Literal["ru", "en", "uz"]
+    language: Literal["en", "ru", "uz", "uz_new", "tg"]
 
 
 @app.get("/api/me")
@@ -201,15 +258,6 @@ def me(request: Request):
     uid = user["_id"]
     key = str(uid)
     profile = db.web_profiles.find_one({"_id": uid}) or {}
-    photo = (
-        state.s3.generate_presigned_url(
-            "get_object",
-            Params={"Bucket": state.settings.s3_bucket, "Key": profile["photo"]},
-            ExpiresIn=600,
-        )
-        if profile.get("photo")
-        else ""
-    )
     campus = user["campus"]["short_name"]
     tribe = db.web_tribes.find_one({"campus": campus, "members": uid})
     devices = [
@@ -219,20 +267,7 @@ def me(request: Request):
             "last_seen": d["last_seen"],
             "current": d["_id"] == device["_id"],
         }
-        for d in db.web_devices.find(
-            {
-                "$or": [
-                    {
-                        "members." + key: {
-                            "$in": ["email", "face"]
-                            + ([user["telegram_id"]] if user.get("telegram_id") else [])
-                        }
-                    },
-                    {"members." + key: {"$regex": "^(passkey|id_card):"}},
-                ],
-                "expires": {"$gt": now()},
-            }
-        )
+        for d in db.web_devices.find(device_filter(user))
     ]
     apps = [
         developers.present(db, a)
@@ -261,6 +296,7 @@ def me(request: Request):
                     a["device_hint"] for a in approvals if a.get("device_hint")
                 )
             )
+            grant["last_used_at"] = developers.last_used(db, key, grant["client_id"])
         available = True
     except HTTPException:
         permissions = []
@@ -281,7 +317,7 @@ def me(request: Request):
             )
             if chat.get("title")
         ],
-        "photo_url": photo,
+        "photo_url": photo_url(state, profile.get("photo")) or "",
         **{k: profile.get(k, user.get(k)) or "" for k in Profile.model_fields},
         "card": display_card(db.web_cards.find_one({"_id": uid}, {"_id": 0})),
         "devices": devices,
@@ -302,7 +338,7 @@ def me(request: Request):
 def update(profile: Profile, request: Request):
     uid = current(request)[2]["_id"]
     app.state.db.web_profiles.update_one(
-        {"_id": uid}, {"$set": profile.model_dump()}, upsert=True
+        {"_id": uid}, {"$set": profile.model_dump(exclude_unset=True)}, upsert=True
     )
 
 
@@ -321,9 +357,7 @@ def photo(file: UploadFile, request: Request):
 @app.post("/api/card")
 def card(request: Request):
     user = current(request)[2]
-    db = app.state.db
-    with db.client.start_session() as session:
-        session.with_transaction(lambda s: issue(db, user, s))
+    issue_card(app.state.db, user)
 
 
 @app.post("/api/accounts/{key}/main")
@@ -334,6 +368,17 @@ def switch(key: str, request: Request):
     app.state.db.web_devices.update_one(
         {"_id": device["_id"], "members." + key: device["members"][key]},
         {"$set": {"main": key}},
+    )
+
+
+def audit(request, uid, action, **meta):
+    security_events.write(
+        app.state.db,
+        action=action,
+        actor_id=uid,
+        subject_id=uid,
+        request=request,
+        meta=meta,
     )
 
 
@@ -351,12 +396,14 @@ def remove_account(key: str, request: Request):
     device, users, _ = current(request)
     if key in users:
         unlink(device["_id"], key, users[key])
+        audit(request, users[key]["_id"], "auth.account.unlink")
 
 
 @app.delete("/api/devices/{key}")
 def revoke_device(key: UUID, request: Request):
     user = current(request)[2]
     unlink(str(key), str(user["_id"]), user)
+    audit(request, user["_id"], "auth.session.revoke")
 
 
 @app.delete("/api/grants/{key}")
@@ -370,47 +417,4 @@ def revoke_grant(key: str, request: Request):
     app.state.db.web_disconnected.replace_one(
         {"_id": str(uid) + ":" + key}, {"at": now()}, upsert=True
     )
-
-
-@app.post("/api/apps")
-def create(payload: Application, request: Request):
-    uid = current(request)[2]["_id"]
-    apps = app.state.db.web_apps
-    if apps.count_documents({"owner": uid, "status": "pending"}) >= 10:
-        raise HTTPException(429, "Too many pending requests")
-    developers.check_scopes(app.state, payload.scopes)
-    row = {
-        "_id": str(uuid4()),
-        "owner": uid,
-        "client_id": "",
-        "status": "pending",
-        "test_client_id": str(uuid4()),
-        "test_enabled": True,
-        **payload.model_dump(),
-    }
-    developers.provision(app.state, row)
-    apps.insert_one(row)
-    return developers.present(app.state.db, row)
-
-
-@app.put("/api/apps/{key}")
-def edit(key: UUID, payload: Application, request: Request):
-    row = developers.own(request, key)
-    developers.check_scopes(app.state, payload.scopes)
-    query = {"_id": str(key), "owner": row["owner"], "status": "pending"}
-    apps = app.state.db.web_apps
-    if not apps.update_one(query, {"$set": {"status": "editing"}}).matched_count:
-        raise HTTPException(409, "Only pending requests can be edited")
-    updating = bool(row.get("test_client_id"))
-    row.update(
-        payload.model_dump(),
-        test_client_id=row.get("test_client_id") or str(uuid4()),
-        test_enabled=True,
-    )
-    try:
-        developers.provision(app.state, row, edit=updating)
-    except HTTPException:
-        apps.update_one({"_id": str(key)}, {"$set": {"status": "pending"}})
-        raise
-    apps.replace_one({"_id": str(key), "status": "editing"}, row)
-    app.state.db.web_test_tokens.delete_one({"_id": str(key)})
+    audit(request, uid, "oauth.consent.revoke", app=key)

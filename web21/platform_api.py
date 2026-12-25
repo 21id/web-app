@@ -1,0 +1,427 @@
+"""The bearer API under /api/v1: student data, action introspection, sandbox.
+
+`python -m web21.platform_api register-docs-client <redirect_uri>...` registers
+the first-party docs client in Hydra.
+"""
+
+import argparse
+from datetime import UTC, datetime
+from typing import Annotated, Any
+
+import httpx
+from fastapi import APIRouter, Depends, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from . import (
+    app_actions,
+    app_keys,
+    app_notifications,
+    delegated_messages,
+    developers,
+    directory,
+    students,
+)
+from .apps import client_path
+from .cards import display_card
+from .config import Settings
+from .developers import Problem
+from .onboarding import digest
+from .platform_auth import bearer_token, docs_client, introspect, require, scopes_of
+from .platform_auth import student as find_student
+from .sessions import now
+
+router = APIRouter(prefix="/api/v1")
+INTROSPECT_PATH = "/api/v1/actions/introspect"
+
+
+# Cross-app actions
+
+
+class Token(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=1, max_length=8192)
+
+
+def test_token(db, raw):
+    """The app behind a live `21test_` token."""
+    proof = db.web_test_tokens.find_one(
+        {"hash": digest(raw), "expires_at": {"$gt": now()}}
+    )
+    if not proof:
+        return None, None
+    app = db.web_apps.find_one({"_id": proof["_id"], "test_enabled": True})
+    return app, proof
+
+
+def token_holder(state, raw):
+    """(app, claims, sandbox) for any token a provider may be handed, else None."""
+    db = state.db
+    if raw.startswith("21test_"):
+        app, proof = test_token(db, raw)
+        if not app:
+            return None
+        claims = {
+            "sub": "test-" + app["test_client_id"],
+            "client_id": app["test_client_id"],
+            "scope": " ".join(app["scopes"]),
+            "exp": int(proof["expires_at"].timestamp()),
+        }
+        return app, claims, True
+    claims = introspect(state, raw)
+    if not claims:
+        return None
+    client_id = claims["client_id"]
+    app = db.web_apps.find_one({"client_id": client_id, "status": "approved"})
+    if app:
+        return (app, claims, False) if find_student(db, claims.get("sub")) else None
+    app = db.web_apps.find_one(
+        {
+            "test_client_id": client_id,
+            "test_enabled": True,
+            "status": {"$nin": ["suspended", "rejected"]},
+        }
+    )
+    if not app:
+        return None
+    # A test client only ever sees its pairwise subject.
+    subject = claims.get("obfuscated_subject") or claims.get("sub")
+    return app, {**claims, "sub": subject}, True
+
+
+@router.post("/actions/introspect")
+def introspect_actions(payload: Token, request: Request):
+    """A provider learns only about its own actions on a token, never anything else."""
+    state = request.app.state
+    provider, mode = app_keys.authenticate(state.db, request)
+    inactive = {"active": False}
+    holder = token_holder(state, payload.token)
+    if not holder:
+        return inactive
+    app, claims, sandbox = holder
+    # A live key never sees a sandbox token, and a test key sees nothing else.
+    if sandbox != (mode == "test"):
+        return inactive
+    if not sandbox and provider["status"] != "approved":
+        return inactive
+    requested = scopes_of(claims) & set(app["scopes"])
+    mine = sorted(
+        row["_id"]
+        for row in state.db.app_actions.find(
+            {
+                "_id": {"$in": list(requested)},
+                "app_id": provider["_id"],
+                "status": {"$ne": "rejected"} if sandbox else "approved",
+            }
+        )
+    )
+    if not mine:
+        return inactive
+    expires = claims.get("exp")
+    return {
+        "active": True,
+        "sub": claims.get("sub"),
+        "client_id": claims["client_id"],
+        "client_name": app["name"],
+        "scopes": mine,
+        "sandbox": sandbox,
+        "expires_at": datetime.fromtimestamp(expires, UTC) if expires else None,
+    }
+
+
+# Student data for approved apps
+
+
+@router.get("/directory")
+def search_directory(
+    request: Request,
+    caller: Annotated[tuple, Depends(require("directory:read"))],
+    q: str = "",
+    campus: str | None = None,
+    wave: str | None = None,
+    tribe: str | None = None,
+    parallel: str | None = None,
+    after: str | None = None,
+    limit: int = 20,
+):
+    user, app = caller
+    if (
+        len(q) > 80
+        # Username lookup is for signed-in students on the portal only.
+        or q.strip().startswith("@")
+        or parallel not in (None, "", "core", "intensive")
+        or (not 1 <= limit <= 50)
+        or len(after or "") > 200
+    ):
+        raise Problem(422, "invalid_query", "Check the search filters")
+    directory.throttle(request.app.state, f"v1-directory:{app['_id']}:{user['_id']}", 1)
+    return directory.search(
+        request.app.state,
+        q=q,
+        campus=campus,
+        wave=wave,
+        tribe=tribe,
+        parallel=parallel,
+        after=after,
+        limit=limit,
+    )
+
+
+@router.get("/me/contacts")
+def my_contacts(
+    request: Request, caller: Annotated[tuple, Depends(require("contacts:read"))]
+):
+    return students.contacts(request.app.state.db, caller[0])
+
+
+@router.get("/me/communities")
+def my_communities(
+    request: Request, caller: Annotated[tuple, Depends(require("communities:read"))]
+):
+    rows = request.app.state.db.chat.find(
+        {"community_id": {"$in": caller[0].get("communities", [])}},
+        {"community_id": 1, "title": 1},
+    )
+    return {
+        "items": [
+            {"id": str(row["community_id"]), "title": row["title"]}
+            for row in rows
+            if row.get("title")
+        ]
+    }
+
+
+@router.get("/me/card")
+def my_card(request: Request, caller: Annotated[tuple, Depends(require("card:read"))]):
+    card = display_card(
+        request.app.state.db.web_cards.find_one({"_id": caller[0]["_id"]})
+    )
+    return {
+        "card": {key: card.get(key) for key in ("student_id", "document", "issued_at")}
+        if card
+        else None
+    }
+
+
+@router.get("/me/school")
+def my_school(
+    request: Request, caller: Annotated[tuple, Depends(require("school:read"))]
+):
+    user = caller[0]
+    return {
+        "campus": directory.campus_of(user),
+        "wave": user.get("wave_name") or None,
+        "parallel": directory.parallel_kind(user.get("parallel")),
+        "tribe": directory.tribes_of(request.app.state.db, [user]).get(user["_id"]),
+        "school_status": user.get("school_status"),
+    }
+
+
+# Sandbox: synthetic data only
+
+TEST_STUDENTS: tuple[dict[str, Any], ...] = tuple(
+    {
+        "nickname": nickname,
+        "photo_url": None,
+        "campus": "Sandbox Campus",
+        "wave": "SANDBOX",
+        "parallel": parallel,
+        "tribe": "Sandbox Tribe",
+    }
+    for nickname, parallel in (
+        ("testanna", "core"),
+        ("testbek", "core"),
+        ("testcora", "intensive"),
+    )
+)
+
+
+def sandbox(scope=None):
+    """The app behind a `21test_` token or a test client's access token."""
+
+    def check(request: Request):
+        state = request.app.state
+        raw = bearer_token(request)
+        holder = token_holder(state, raw)
+        if not holder or not holder[2]:
+            raise Problem(401, "invalid_token", "A sandbox token is required")
+        app, claims, _ = holder
+        if scope and (scope not in scopes_of(claims) or scope not in app["scopes"]):
+            raise Problem(403, "insufficient_scope", f"Permission {scope} is required")
+        return app
+
+    return check
+
+
+@router.get("/sandbox/students")
+def sandbox_students(app: Annotated[dict, Depends(sandbox())]):
+    return {"items": TEST_STUDENTS}
+
+
+@router.get("/sandbox/directory")
+def sandbox_directory(
+    app: Annotated[dict, Depends(sandbox("directory:read"))], q: str = ""
+):
+    prefix = q.strip().lower()
+    return {
+        "items": [s for s in TEST_STUDENTS if s["nickname"].startswith(prefix)],
+        "next": None,
+    }
+
+
+@router.get("/sandbox/me/contacts")
+def sandbox_contacts(app: Annotated[dict, Depends(sandbox("contacts:read"))]):
+    return {
+        "telegram": "test_student",
+        "phone": "+12025550100",
+        "other": [],
+        "sharing": {"telegram": "students", "phone": "nobody", "other": "nobody"},
+    }
+
+
+@router.get("/sandbox/me/communities")
+def sandbox_communities(app: Annotated[dict, Depends(sandbox("communities:read"))]):
+    return {"items": [{"id": "sandbox", "title": "Sandbox community"}]}
+
+
+@router.get("/sandbox/me/card")
+def sandbox_card(app: Annotated[dict, Depends(sandbox("card:read"))]):
+    return {
+        "card": {
+            "student_id": "00 000 001",
+            "document": "DTST 000001",
+            "issued_at": "2026-01-01T00:00:00Z",
+        }
+    }
+
+
+@router.get("/sandbox/me/school")
+def sandbox_school(app: Annotated[dict, Depends(sandbox("school:read"))]):
+    return {
+        "campus": "Sandbox Campus",
+        "wave": "SANDBOX",
+        "parallel": "core",
+        "tribe": "Sandbox Tribe",
+        "school_status": "ACTIVE",
+    }
+
+
+@router.post("/sandbox/messages", status_code=202)
+def sandbox_message(
+    payload: app_notifications.Send,
+    request: Request,
+    app: Annotated[dict, Depends(sandbox("messages:send"))],
+):
+    """Check a template and its values. Nothing is delivered or counted."""
+    row = request.app.state.db.web_app_notice_templates.find_one(
+        {
+            "_id": str(payload.template_id),
+            "app_id": app["_id"],
+            "status": {"$in": ["pending", "approved"]},
+        }
+    )
+    if not row:
+        raise Problem(404, "template_not_found", "Template not found")
+    text = app_notifications.render(
+        app_notifications.TemplateCreate(text=row["text"], fields=row["fields"]),
+        payload.values,
+    )
+    return {"id": str(payload.idempotency_key), "status": "accepted", "text": text}
+
+
+# App management for the docs console: the portal's own handlers.
+
+for method, path, handler, status in (
+    ("GET", "", developers.list_apps, 200),
+    ("POST", "", developers.create, 200),
+    ("PUT", "/{key}", developers.edit, 200),
+    ("POST", "/{key}/secret", developers.rotate_secret, 200),
+    ("GET", "/{key}/consent-preview", developers.consent_preview, 200),
+    ("POST", "/{key}/testers", developers.invite, 200),
+    ("POST", "/{key}/test-token", developers.token, 200),
+    ("GET", "/{key}/actions", app_actions.list_actions, 200),
+    ("POST", "/{key}/actions", app_actions.declare, 201),
+    ("PATCH", "/{key}/actions/{scope}", app_actions.change, 200),
+    ("GET", "/{key}/keys", app_keys.list_keys, 200),
+    ("POST", "/{key}/keys", app_keys.create_key, 201),
+    ("DELETE", "/{key}/keys/{key_id}", app_keys.revoke_key, 204),
+    ("GET", "/{app_id}/notification-templates", app_notifications.list_templates, 200),
+    ("POST", "/{app_id}/notification-templates", app_notifications.submit, 200),
+    ("GET", "/{key}/message-limits", delegated_messages.limits, 200),
+):
+    router.add_api_route(
+        "/apps" + path,
+        handler,
+        methods=[method],
+        status_code=status,
+        dependencies=[Depends(docs_client)],
+        name="v1_" + handler.__name__,
+    )
+
+
+# CORS for the docs site only
+
+
+async def cors(request: Request, call_next):
+    """Let exactly the docs origin call the bearer API. No cookies are allowed."""
+    path = request.url.path
+    origin = request.headers.get("Origin")
+    allowed = (
+        origin
+        and origin == request.app.state.settings.docs_origin
+        and (path.startswith("/api/v1/") or path == "/api/openapi.json")
+        # Introspection takes a server's API key; no browser may call it.
+        and path != INTROSPECT_PATH
+    )
+    if not allowed:
+        return await call_next(request)
+    headers = {"Access-Control-Allow-Origin": origin, "Vary": "Origin"}
+    if request.method == "OPTIONS":
+        return Response(
+            status_code=204,
+            headers={
+                **headers,
+                "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE",
+                "Access-Control-Allow-Headers": "Authorization, Content-Type",
+                "Access-Control-Max-Age": "600",
+            },
+        )
+    response = await call_next(request)
+    response.headers.update(headers)
+    return response
+
+
+# Operator command
+
+
+def register_docs_client(hydra: httpx.Client, settings, redirect_uris):
+    """Create or update the public PKCE client of the docs console."""
+    client = {
+        "client_id": settings.docs_client_id,
+        "client_name": "21ID Docs",
+        "token_endpoint_auth_method": "none",
+        "grant_types": ["authorization_code"],
+        "response_types": ["code"],
+        "scope": "openid profile apps:manage",
+        "redirect_uris": redirect_uris,
+        "allowed_cors_origins": [settings.docs_origin],
+        "metadata": {"tier": "first-party"},
+    }
+    response = hydra.post("/admin/clients", json=client)
+    if response.status_code == 409:
+        response = hydra.put(client_path(settings.docs_client_id), json=client)
+    response.raise_for_status()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers(dest="command", required=True)
+    register = commands.add_parser("register-docs-client")
+    register.add_argument("redirect_uris", nargs="+")
+    args = parser.parse_args()
+    settings = Settings()
+    with httpx.Client(base_url=settings.hydra_admin, timeout=4) as hydra:
+        register_docs_client(hydra, settings, args.redirect_uris)
+
+
+if __name__ == "__main__":
+    main()

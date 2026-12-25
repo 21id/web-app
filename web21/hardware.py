@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import Field
 
 from .administration import Input
+from .client_ip import client_ip
 from .onboarding import digest, limited
 from .sessions import active_member, attach, current, now, session
 
@@ -30,10 +31,12 @@ ROUTES = {
     "card/issue": "/auth/hardware/card/issue",
     "proof/consume": "/auth/hardware/proof/consume",
     "qr/approve": "/auth/hardware/qr/approve",
+    "factors/revoke": "/auth/hardware/factors/revoke",
 }
 
 
-def call(state, path, **payload):
+def call(state, path, origin: Request | None = None, actor=None, **payload):
+    """`origin` and `actor` are who the auth service should audit instead of this server."""
     cfg = state.settings
     route = ROUTES.get(path)
     if route is None:
@@ -41,11 +44,19 @@ def call(state, path, **payload):
     token = getattr(cfg, "hardware_portal_token", "")
     if len(token) < 32:
         raise HTTPException(503, "Device authentication is not configured")
+    headers = {"Authorization": "Bearer " + token}
+    if origin is not None:
+        headers["X-Client-IP"] = client_ip(origin)
+        # Header values must be ASCII.
+        agent = origin.headers.get("user-agent", "")[:512]
+        headers["X-Client-User-Agent"] = agent.encode("ascii", "replace").decode()
+    if actor is not None:
+        headers["X-Actor-ID"] = str(actor)
     try:
         result = httpx.post(
             cfg.auth_internal + route,
             json=payload,
-            headers={"Authorization": "Bearer " + token},
+            headers=headers,
             timeout=12,
         )
         if result.status_code in (400, 403, 404, 409, 410, 422, 429):
@@ -81,14 +92,23 @@ def binding(request):
 @router.post("/devices")
 def devices(request: Request):
     return call(
-        request.app.state, "passkey/list", subject=str(current(request)[2]["_id"])
+        request.app.state,
+        "passkey/list",
+        origin=request,
+        subject=str(current(request)[2]["_id"]),
     )
 
 
 @router.post("/revoke")
 def revoke(request: Request, payload: Device):
     user = current(request)[2]
-    call(request.app.state, "passkey/revoke", subject=str(user["_id"]), id=payload.id)
+    call(
+        request.app.state,
+        "passkey/revoke",
+        origin=request,
+        subject=str(user["_id"]),
+        id=payload.id,
+    )
     member = "members." + str(user["_id"])
     request.app.state.db.web_devices.update_many(
         {member: "passkey:" + payload.id}, {"$unset": {member: ""}}
@@ -104,12 +124,11 @@ def options(
     params = {"binding": digest(secret)}
     if kind == "register":
         params["subject"] = str(current(request)[2]["_id"])
-    limited(
-        state, "hardware:" + digest(request.client.host if request.client else ""), 2
-    )
+    limited(state, "hardware:" + digest(client_ip(request)), 2)
     result = call(
         state,
         "card/options" if kind == "card" else "passkey/" + kind + "/options",
+        origin=request,
         **params,
     )
     response.set_cookie(
@@ -121,7 +140,11 @@ def options(
 def complete(request, response, result):
     state = request.app.state
     checked = call(
-        state, "proof/consume", binding=binding(request), proof=result["proof"]
+        state,
+        "proof/consume",
+        origin=request,
+        binding=binding(request),
+        proof=result["proof"],
     )
     user = state.db.user.find_one(
         {"_id": ObjectId(checked["subject"]), "is_verified": True}
@@ -144,6 +167,7 @@ def poll(payload: Ceremony, request: Request, response: Response):
     result = call(
         request.app.state,
         "card/poll",
+        origin=request,
         ceremony=payload.ceremony,
         binding=binding(request),
     )
@@ -165,6 +189,7 @@ def verify(
     result = call(
         request.app.state,
         "passkey/" + kind + "/verify",
+        origin=request,
         binding=binding(request),
         **params,
     )
@@ -179,6 +204,7 @@ def cancel(payload: Ceremony, request: Request):
     return call(
         request.app.state,
         "card/cancel",
+        origin=request,
         ceremony=payload.ceremony,
         binding=binding(request),
     )
@@ -207,7 +233,7 @@ def begin_qr(payload: Scan, request: Request, response: Response):
     secret = secrets.token_urlsafe(32)
     params = scan_binding(request, payload.scan, secret)
     limited(state, "hardware:qr:" + params["subject"], 2)
-    result = call(state, "passkey/login/options", **params)
+    result = call(state, "passkey/login/options", origin=request, **params)
     response.set_cookie(
         COOKIE, secret, max_age=120, secure=True, httponly=True, samesite="strict"
     )
@@ -223,6 +249,7 @@ def sign_qr(payload: SignScan, request: Request, response: Response):
     result = call(
         request.app.state,
         "passkey/login/verify",
+        origin=request,
         **params,
         ceremony=payload.ceremony,
         credential=payload.credential,
@@ -232,6 +259,7 @@ def sign_qr(payload: SignScan, request: Request, response: Response):
     call(
         request.app.state,
         "qr/approve",
+        origin=request,
         scan=payload.scan,
         binding=params["binding"],
         proof=result["proof"],
@@ -245,7 +273,7 @@ def phone_start(request: Request, response: Response):
     state = request.app.state
     limited(
         state,
-        "hardware:phone:" + digest(request.client.host if request.client else ""),
+        "hardware:phone:" + digest(client_ip(request)),
         2,
     )
     scan = secrets.token_urlsafe(32)

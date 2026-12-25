@@ -1,22 +1,33 @@
 """Shared, server-side resource authorization and audit trails."""
 
+import hashlib
+import json
+import re
+from collections import Counter
+from contextvars import ContextVar
 from itertools import islice
 from typing import Literal
 from uuid import UUID
 
 from bson import ObjectId
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from pymongo.errors import DuplicateKeyError
 
-from . import apps, cards, developers
+from . import apps, cards, developers, security_events, sessions
 from .sessions import current, now
 
 router = APIRouter(prefix="/api/admin")
+# Set by `operator`, so every audit entry carries the address and browser.
+REQUEST: ContextVar[Request | None] = ContextVar("admin_request", default=None)
 
 
 class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class Reason(Input):
+    reason: str = Field(min_length=4, max_length=240)
 
 
 def global_role(state, actor):
@@ -28,15 +39,120 @@ def global_role(state, actor):
 def operator(request, *, required=True):
     state = request.app.state
     actor = current(request)[2]["_id"]
+    REQUEST.set(request)
     if required and not global_role(state, actor):
+        security_events.write(
+            state.db,
+            action="admin.access",
+            outcome="denied",
+            actor_id=actor,
+            request=request,
+            meta={"path": request.url.path},
+        )
         raise HTTPException(403, "Global administrator access required")
     return state, actor
 
 
-def audit(state, actor, action, target, **details):
-    state.db.admin_audit.insert_one(
-        dict(actor=actor, action=action, target=str(target), at=now(), **details)
+def problem(status, code, message):
+    """An error the interface translates by its code."""
+    return HTTPException(status, {"code": code, "message": message})
+
+
+def reason_required():
+    return problem(422, "reason_required", "Write why, at least 4 characters.")
+
+
+def action_unavailable():
+    return problem(409, "action_unavailable", "This review action is unavailable.")
+
+
+def revision(row, fields):
+    """Names the content a reviewer saw; a decision must send it back."""
+    content = json.dumps([row.get(f) for f in fields], sort_keys=True, default=str)
+    return hashlib.sha256(content.encode()).hexdigest()[:32]
+
+
+def matching(row, fields):
+    """Keeps the reviewed content unchanged in the update that decides on it."""
+    return {f: row.get(f) for f in fields}
+
+
+def revision_changed():
+    return problem(
+        409, "revision_changed", "This changed after you opened it. Reload and check."
     )
+
+
+def audit(state, actor, action, target, *, subject=None, **details):
+    """Per-record history plus the shared security trail.
+
+    Details must never hold personal or secret values.
+    """
+    state.db.admin_audit.insert_one(
+        dict(
+            actor=actor,
+            action=action,
+            target=str(target),
+            at=now(),
+            **({} if subject is None else {"subject": subject}),
+            **details,
+        )
+    )
+    name = action
+    if global_role(state, actor) and not action.startswith("admin."):
+        name = "admin." + action
+    security_events.write(
+        state.db,
+        action=name,
+        actor_id=actor,
+        subject_id=subject,
+        request=REQUEST.get(),
+        meta={"target": str(target), **details},
+    )
+
+
+def changes(before, after):
+    """Flat before/after values of the fields that differ."""
+    result = {}
+    for field in after:
+        if before.get(field) != after[field]:
+            result["before_" + field] = before.get(field)
+            result["after_" + field] = after[field]
+    return result
+
+
+def offset(after):
+    """Opaque list cursor of the small administrative lists."""
+    if not after:
+        return 0
+    if not after.isdigit() or len(after) > 9:
+        raise HTTPException(422, "after: invalid")
+    return int(after)
+
+
+def next_offset(start, limit, rows):
+    """`rows` was read with `limit + 1`."""
+    return str(start + limit) if len(rows) > limit else None
+
+
+def student_search(db, term):
+    """A `user` query matching nickname, names, Telegram username or id."""
+    term = term.strip()[:64]
+    if not term:
+        return {}
+    search = {"$regex": re.escape(term.lstrip("@")), "$options": "i"}
+    profiles = [
+        r["_id"]
+        for r in db.web_profiles.find(
+            {"$or": [{"name": search}, {"surname": search}]}, {"_id": 1}
+        ).limit(500)
+    ]
+    conditions: list[dict] = [
+        {k: search} for k in ("nickname", "name", "surname", "telegram_username")
+    ] + [{"_id": {"$in": profiles}}]
+    if term.isdigit() and len(term) <= 16:
+        conditions.append({"telegram_id": int(term)})
+    return {"$or": conditions}
 
 
 def oid(key):
@@ -104,20 +220,70 @@ class WaveConfiguration(Input):
     number: int = Field(ge=0, le=999, strict=True)
 
 
+def wave_prefix(campus_number, wave_number):
+    return f"{campus_number:02} {wave_number:03} "
+
+
+def issued_per_prefix(db):
+    """Cards per campus and wave, read from the card numbers in one pass."""
+    return Counter(
+        row["student_id"][:7]
+        for row in db.web_cards.find({}, {"_id": 0, "student_id": 1})
+        if row.get("student_id")
+    )
+
+
 @router.get("/card-settings")
 def card_settings(request: Request):
     state, _ = operator(request)
     db = state.db
+    campuses = list(db.web_campuses.find().sort("number", 1))
+    numbers = {row["_id"]: row["number"] for row in campuses}
+    issued = issued_per_prefix(db)
+    waves = []
+    for row in db.web_waves.find().sort([("campus", 1), ("number", 1)]):
+        cards_count = issued[wave_prefix(numbers.get(row["campus"], 0), row["number"])]
+        waves.append(
+            dict(
+                campus=row["campus"],
+                wave=row["wave"],
+                number=row["number"],
+                cards=cards_count,
+                editable=not cards_count,
+            )
+        )
+    configured = {(row["campus"], row["wave"]) for row in waves}
+    detected = db.user.aggregate(
+        [
+            {
+                "$match": {
+                    "campus.short_name": {"$type": "string", "$ne": ""},
+                    "wave_name": {"$type": "string", "$ne": ""},
+                }
+            },
+            {
+                "$group": {
+                    "_id": {"campus": "$campus.short_name", "wave": "$wave_name"},
+                    "students": {"$sum": 1},
+                }
+            },
+        ]
+    )
+    missing = sorted(
+        (
+            dict(**row["_id"], students=row["students"])
+            for row in detected
+            if (row["_id"]["campus"], row["_id"]["wave"]) not in configured
+        ),
+        key=lambda row: (row["campus"], row["wave"]),
+    )
     return dict(
         campuses=[
             dict(name=row["_id"], number=row["number"], code=row["code"])
-            for row in db.web_campuses.find().sort("number", 1)
+            for row in campuses
         ],
-        waves=list(
-            db.web_waves.find({}, {"_id": 0, "campus": 1, "wave": 1, "number": 1}).sort(
-                [("campus", 1), ("number", 1)]
-            )
-        ),
+        waves=waves,
+        missing=missing,
         tribes=[
             dict(
                 campus=row["campus"],
@@ -139,206 +305,43 @@ def configure_wave(payload: WaveConfiguration, request: Request):
         raise HTTPException(
             404, "Campus and wave not found in School 21 student records"
         )
-    try:
-        cards.configure(db, payload.campus, payload.code, payload.wave, payload.number)
-    except ValueError:
-        raise HTTPException(409, "Campus already has a different code") from None
-    except DuplicateKeyError:
-        raise HTTPException(
-            409, "Campus code or wave number is already assigned"
-        ) from None
-    audit(state, actor, "cards.configure_wave", payload.campus, wave=payload.wave)
-
-
-@router.get("/audit")
-def recent(request: Request):
-    state, _ = operator(request)
-    return [
-        dict(actor=str(r["actor"]), action=r["action"], target=r["target"], at=r["at"])
-        for r in state.db.admin_audit.find().sort("at", -1).limit(80)
-    ]
-
-
-@router.get("/students")
-def students(request: Request, q: str = "", after: str = ""):
-    state, actor = operator(request)
-    db = state.db
-    import re
-
-    query: dict = {}
-    term = q.strip()[:64]
-    if term:
-        search = {"$regex": re.escape(term.lstrip("@")), "$options": "i"}
-        profiles = [
-            r["_id"]
-            for r in db.web_profiles.find(
-                {"$or": [{"name": search}, {"surname": search}]}
-            ).limit(500)
-        ]
-        conditions: list[dict] = [
-            {k: search} for k in ("nickname", "name", "surname", "telegram_username")
-        ] + [{"_id": {"$in": profiles}}]
-        if term.isdigit() and len(term) <= 16:
-            conditions.append({"telegram_id": int(term)})
-        query["$or"] = conditions
-    if after:
-        query["_id"] = {"$gt": oid(after)}
-    audit(state, actor, "directory.search", "students")
-    result = []
-    for u in db.user.find(query).sort("_id", 1).limit(40):
-        uid = u["_id"]
-        p = db.web_profiles.find_one({"_id": uid}) or {}
-        result.append(
-            dict(
-                id=str(uid),
-                nickname=u["nickname"],
-                verified=u.get("is_verified", False),
-                campus=(u.get("campus") or {}).get("short_name", ""),
-                memberships=[
-                    c.get("title") or c["community_id"]
-                    for c in db.chat.find(
-                        {"community_id": {"$in": u.get("communities", [])}}
-                    )
-                ],
-                telegram_id=u.get("telegram_id"),
-                photo=photo(state, p.get("photo")),
-                **{
-                    k: p.get(k) or u.get(k) or ""
-                    for k in ("name", "surname", "phone_number", "personal_email")
-                },
-            )
+    # Checked first: configuring takes a campus serial before the insert.
+    if db.web_campuses.find_one({"code": payload.code, "_id": {"$ne": payload.campus}}):
+        raise problem(409, "campus_code_taken", "Campus code is already assigned.")
+    site = db.web_campuses.find_one({"_id": payload.campus})
+    if site and site["code"] != payload.code:
+        raise problem(
+            409, "campus_code_differs", "Campus already has a different code."
         )
-    return result
-
-
-@router.get("/students/{key}")
-def activity(key: str, request: Request):
-    state, actor = operator(request)
-    db = state.db
-    uid = oid(key)
-    u = db.user.find_one({"_id": uid})
-    if not u:
-        raise HTTPException(404, "Unknown student")
-    audit(state, actor, "student.view", uid)
-    return dict(
-        events=events(db.student_events.find({"subject": uid}).sort("at", -1))
-        + events(db.audit.find({"user_id": key}).sort("at", -1))
-        + events(db.admin_audit.find({"target": key}).sort("at", -1)),
-        pending=[
-            dict(method=r["method"], expires_at=r["expires_at"])
-            for r in db.web_logins.find(
-                {"nickname": u["nickname"], "expires_at": {"$gt": now()}}
+    wave = db.web_waves.find_one({"campus": payload.campus, "wave": payload.wave})
+    try:
+        if wave and wave["number"] != payload.number:
+            prefix = wave_prefix(site["number"], wave["number"])
+            if db.web_counters.find_one(
+                {"_id": f"wave:{wave['_id']}"}
+            ) or db.web_cards.find_one({"student_id": {"$regex": "^" + prefix}}):
+                raise problem(409, "wave_in_use", "Cards already use this wave number.")
+            db.web_waves.update_one(
+                {"_id": wave["_id"]}, {"$set": {"number": payload.number}}
             )
-        ],
-        attempts=[
-            {
-                k: r.get(k)
-                for k in ("method", "status", "created_at", "delivered", "fail_reason")
-            }
-            for r in db.auth_attempt.find({"user_id": key})
-            .sort("created_at", -1)
-            .limit(30)
-        ],
-        migration=bool(
-            db.student_pending_migrations.find_one(
-                {"subject": uid, "status": "pending", "expires_at": {"$gt": now()}}
+        else:
+            cards.configure(
+                db, payload.campus, payload.code, payload.wave, payload.number
             )
+    except DuplicateKeyError:
+        raise problem(
+            409, "wave_number_taken", "Wave number is already assigned."
+        ) from None
+    audit(
+        state,
+        actor,
+        "cards.configure_wave",
+        payload.campus,
+        wave=payload.wave,
+        **changes(
+            {"number": wave["number"] if wave else None}, {"number": payload.number}
         ),
     )
-
-
-class StudentChange(Input):
-    action: Literal[
-        "telegram", "verify", "invalidate", "cancel_auth", "cancel_migration"
-    ]
-    telegram_id: int | None = Field(None, strict=True, gt=0, lt=2**52)
-    reason: str = Field(min_length=4, max_length=240)
-
-
-@router.post("/students/{key}")
-def change(key: str, payload: StudentChange, request: Request):
-    state, actor = operator(request)
-    db = state.db
-    uid = oid(key)
-    user = db.user.find_one({"_id": uid})
-    if not user:
-        raise HTTPException(404, "Unknown student")
-    action = payload.action
-    if action in ("telegram", "invalidate", "verify") and global_role(state, uid):
-        raise HTTPException(
-            403, "Manage administrator identities through deployment settings"
-        )
-    audit(state, actor, "student.request." + action, uid, reason=payload.reason)
-    if action == "telegram":
-        prior = user.get("telegram_id")
-        try:
-            updated = db.user.update_one(
-                {"_id": uid, "telegram_id": prior},
-                {
-                    "$set": {"telegram_id": payload.telegram_id},
-                    "$unset": {"telegram_username": ""},
-                },
-            )
-        except DuplicateKeyError:
-            raise HTTPException(409, "Telegram account already linked") from None
-        if not updated.matched_count:
-            raise HTTPException(409, "Student changed. Reload.")
-        db.community_id_refresh.update_one(
-            {"_id": uid},
-            {
-                "$set": {"status": "pending", "updated_at": now()},
-                "$inc": {"revision": 1},
-                "$unset": {"claim": "", "claimed_at": ""},
-            },
-            upsert=True,
-        )
-    if action in ("verify", "invalidate"):
-        db.user.update_one(
-            {"_id": uid},
-            {
-                "$set": {"is_verified": action == "verify", "verified_at": now()},
-                "$unset": {"invite_otp": "", "invite_expires_at": ""},
-            },
-        )
-    if action in ("cancel_auth", "invalidate", "telegram"):
-        db.auth_attempt.update_many(
-            {
-                "user_id": key,
-                "completed": False,
-                "status": {"$in": ["pending", "approved"]},
-            },
-            {
-                "$set": {
-                    "status": "locked",
-                    "fail_reason": "not_me",
-                    "completed": True,
-                    "tries_left": 0,
-                }
-            },
-        )
-        db.web_logins.delete_many({"nickname": user["nickname"]})
-        db.web_handoffs.delete_many({"subject": uid})
-        db.web_links.delete_many({"subject": uid})
-        db.web_onboarding.delete_many(
-            {"nickname": user["nickname"], "status": "pending"}
-        )
-        db.auth_qr.update_many(
-            {"subject": key, "state": "approved"}, {"$set": {"state": "denied"}}
-        )
-    if action in ("telegram", "invalidate"):
-        db.web_devices.update_many(
-            {"members." + key: {"$exists": True}}, {"$unset": {"members." + key: ""}}
-        )
-    if action != "verify":
-        for kind in (
-            ["auth", "migration"]
-            if action in ("telegram", "invalidate")
-            else [action.removeprefix("cancel_")]
-        ):
-            db.student_cancellations.insert_one(
-                dict(subject=uid, kind=kind, status="pending", created_at=now())
-            )
-    audit(state, actor, "student." + action, uid)
 
 
 class Manager(Input):
@@ -359,28 +362,101 @@ def set_manager(state, actor, collection, row, payload):
         actor,
         collection.name + (".remove_manager" if payload.remove else ".add_manager"),
         row["_id"],
+        subject=target,
         manager=target,
     )
 
 
+SORTS = {
+    "oldest": [("created_at", 1), ("_id", 1)],
+    "newest": [("created_at", -1), ("_id", -1)],
+    "name": [("name", 1), ("_id", 1)],
+}
+
+
 @router.get("/apps")
-def applications(request: Request, scope: Literal["assigned", "global"] | None = None):
+def applications(
+    request: Request,
+    scope: Literal["assigned", "global"] | None = None,
+    status: Literal["pending", "approved", "rejected", "suspended", "changes"]
+    | None = None,
+    sort: Literal["oldest", "newest", "name"] = "oldest",
+    after: str = "",
+    limit: int = Query(40, ge=1, le=100),
+):
     state, actor = operator(request, required=scope == "global")
     db = state.db
-    query = (
+    reviewer = global_role(state, actor)
+    query: dict = (
         {}
-        if scope != "assigned" and global_role(state, actor)
+        if scope != "assigned" and reviewer
         else {"$or": [{"owner": actor}, {"manager_ids": actor}]}
     )
-    return [present_application(db, actor, row) for row in db.web_apps.find(query)]
+    if status == "changes":
+        query.update(status="approved", change={"$exists": True})
+    elif status:
+        query["status"] = (
+            {"$in": ["pending", "approving"]} if status == "pending" else status
+        )
+    start = offset(after)
+    rows = list(db.web_apps.find(query).sort(SORTS[sort]).skip(start).limit(limit + 1))
+    if reviewer and scope != "assigned":
+        audit(state, actor, "apps.list", "apps")
+    return dict(
+        items=[present_application(db, actor, row, reviewer) for row in rows[:limit]],
+        next=next_offset(start, limit, rows),
+        total=db.web_apps.count_documents(query),
+    )
 
 
-def present_application(db, actor, row):
+REVIEWED = (*apps.Application.model_fields, "change")
+# Decisions on content, as opposed to switching a live app off and on.
+NEEDS_REVISION = (
+    "approve",
+    "reject",
+    "accept-change",
+    "reject-change",
+    "reviewed",
+    "unreviewed",
+)
+
+
+def review_actions(row):
+    """Only what is valid for the current state."""
+    status = row.get("status")
+    if status == "pending":
+        return ["approve", "reject"]
+    if status == "approving":
+        return ["approve"]
+    if status == "suspended":
+        return ["restore"]
+    if status != "approved":
+        return []
+    result = [
+        "suspend",
+        "unreviewed" if row.get("security_reviewed") else "reviewed",
+    ]
+    if row.get("change"):
+        result += ["accept-change", "reject-change"]
+    return result
+
+
+def present_application(db, actor, row, reviewer):
     item = developers.present(db, row)
+    change = row.get("change")
     item.update(
         managers=names(db, row.get("manager_ids", [])),
         owner=actor == row.get("owner"),
-        change=row.get("change"),
+        change=change,
+        changes=[
+            dict(field=field, old=row.get(field), new=value)
+            for field, value in (change or {}).items()
+            if row.get(field) != value
+        ],
+        actions=review_actions(row) if reviewer else [],
+        revision=revision(row, REVIEWED),
+        review_reason=row.get("review_reason", ""),
+        security_reviewed=row.get("security_reviewed", False),
         activity=events(
             db.audit.find(
                 {
@@ -400,7 +476,9 @@ def application(
 ):
     state, actor = operator(request, required=scope == "global")
     row = app_row(state, actor, key, assigned=scope == "assigned")
-    return present_application(state.db, actor, row)
+    reviewer = global_role(state, actor)
+    audit(state, actor, "app.view", key)
+    return present_application(state.db, actor, row, reviewer)
 
 
 def app_row(state, actor, key, owner=False, *, assigned=False):
@@ -436,6 +514,11 @@ def request_change(key: UUID, payload: apps.Application, request: Request):
     audit(state, actor, "app.change_request", key)
 
 
+class Review(Input):
+    reason: str = Field("", max_length=500)
+    revision: str = Field("", max_length=64)
+
+
 @router.post("/apps/{key}/{action}")
 def review(
     key: UUID,
@@ -450,33 +533,59 @@ def review(
         "unreviewed",
     ],
     request: Request,
+    payload: Review | None = None,
 ):
     state, actor = operator(request)
     row = app_row(state, actor, key)
     status = row["status"]
+    reason = payload.reason if payload else ""
+    if action not in review_actions(row):
+        raise action_unavailable()
+    seen = payload.revision if payload else ""
+    if action in NEEDS_REVISION and seen != revision(row, REVIEWED):
+        raise revision_changed()
+    if action in ("reject", "reject-change", "suspend") and len(reason) < 4:
+        raise reason_required()
+    if action == "suspend":
+        sessions.require_recent(request)
     path = "/admin/clients/" + str(key)
     audit(state, actor, "app.request." + action, key)
     query = {"_id": str(key), "status": status}
-    update = {}
+    if action in NEEDS_REVISION:
+        query.update(matching(row, REVIEWED))
+    update: dict = {}
     try:
-        if action == "approve" and status in ("pending", "approving"):
+        if action == "approve":
             developers.check_scopes(state, row["scopes"])
-            apps.approve(state.db, state.hydra, str(key))
-        elif action in ("reviewed", "unreviewed") and status == "approved":
+            apps.approve(state.db, state.hydra, str(key), match=matching(row, REVIEWED))
+            state.db.web_apps.update_one(
+                {"_id": str(key)}, {"$unset": {"review_reason": ""}}
+            )
+        elif action in ("reviewed", "unreviewed"):
             apps.set_security_review(state.hydra, str(key), action == "reviewed")
             update = {"$set": {"security_reviewed": action == "reviewed"}}
-        elif action == "reject" and status == "pending":
-            update = {"$set": {"status": "rejected", "test_enabled": False}}
-        elif action == "suspend" and status == "approved":
-            state.hydra.delete(path).raise_for_status()
+        elif action == "reject":
+            update = {
+                "$set": {
+                    "status": "rejected",
+                    "test_enabled": False,
+                    "review_reason": reason,
+                }
+            }
+        elif action == "suspend":
+            removed = state.hydra.delete(path)
+            # Already gone means an earlier attempt stopped half way.
+            if removed.status_code != 404:
+                removed.raise_for_status()
             update = {
                 "$set": {
                     "status": "suspended",
                     "test_enabled": False,
                     "security_reviewed": False,
+                    "review_reason": reason,
                 }
             }
-        elif action == "restore" and status == "suspended":
+        elif action == "restore":
             state.hydra.post(
                 "/admin/clients", json=apps.client_definition(row, str(key))
             ).raise_for_status()
@@ -484,29 +593,43 @@ def review(
                 "$set": {
                     "status": "approved",
                     "test_enabled": bool(row.get("test_client_id")),
-                }
+                },
+                "$unset": {"review_reason": ""},
             }
-        elif (
-            action in ("accept-change", "reject-change")
-            and status == "approved"
-            and row.get("change")
-        ):
-            query["change"] = row["change"]
-            update = {"$unset": {"change": ""}}
-            if action == "accept-change":
-                developers.check_scopes(state, row["change"]["scopes"])
-                state.hydra.put(
-                    path, json=apps.client_definition(row["change"], str(key))
-                ).raise_for_status()
-                update["$set"] = {**row["change"], "security_reviewed": False}
+        elif action == "reject-change":
+            update = {"$unset": {"change": ""}, "$set": {"review_reason": reason}}
         else:
-            raise HTTPException(409, "This review action is unavailable")
+            updated = {**row, **row["change"]}
+            developers.check_scopes(state, updated["scopes"])
+            state.hydra.put(
+                path, json=apps.client_definition(updated, str(key))
+            ).raise_for_status()
+            # Before the record changes, so a failure leaves the change retryable.
+            if row.get("test_client_id"):
+                developers.sync_test_client(state, updated)
+            update = {
+                "$set": {**row["change"], "security_reviewed": False},
+                "$unset": {"change": "", "review_reason": ""},
+            }
+    except apps.Stale:
+        raise revision_changed() from None
     except ValueError, apps.httpx.HTTPError:
         raise HTTPException(
             502, "OAuth registration failed. Check the client in Hydra."
         ) from None
     if update and not state.db.web_apps.update_one(query, update).matched_count:
-        raise HTTPException(409, "Application changed. Reload before reviewing.")
+        raise revision_changed()
     if action in ("reject", "suspend", "accept-change"):
         state.db.web_test_tokens.delete_one({"_id": str(key)})
-    audit(state, actor, "app." + action, key)
+    after = state.db.web_apps.find_one({"_id": str(key)}) or {}
+    fields = ("status", "security_reviewed", *apps.Application.model_fields)
+    diff = changes(row, {f: after[f] for f in fields if f in after})
+    audit(
+        state,
+        actor,
+        "app." + action,
+        key,
+        subject=row.get("owner"),
+        fields=sorted(k.removeprefix("after_") for k in diff if k.startswith("after_")),
+        **diff,
+    )

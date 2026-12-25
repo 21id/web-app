@@ -14,11 +14,25 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
 
-from . import face_engine
-from .sessions import attach, current, now, session
+from . import face_engine, security_events
+from .client_ip import client_ip
+from .sessions import attach, current, now, require_recent, session
 
 router = APIRouter(prefix="/api")
 FLOW_COOKIE = "__Host-21flow"
+DAY = 86400
+# Email codes per day. A stranger can only spend their own address's share of an
+# account. Addresses are shared behind campus NAT, so theirs are high.
+SENDS_PER_SOURCE = 10
+SENDS_PER_NICKNAME = 40
+SENDS_PER_IP = 100
+FAILURES_PER_IP = 50
+# Start the expiry together with the counter, so it can never be left without one.
+SPEND = (
+    "local used = redis.call('INCR', KEYS[1]) "
+    "if used == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end "
+    "return used"
+)
 
 
 def digest(value: str):
@@ -52,6 +66,34 @@ def limited(state, key, seconds):
         raise HTTPException(429, "Please wait before trying again.")
 
 
+def check_budget(state, key, limit):
+    """Refuse once `limit` uses of `key` were spent in the current window."""
+    if getattr(state, "synthetic_demo", False):
+        return
+    try:
+        used = state.redis.get("budget:web:" + key)
+    except RedisError:
+        raise HTTPException(503, "Sign-in temporarily unavailable") from None
+    if used and int(used) >= limit:
+        raise HTTPException(
+            429,
+            {
+                "code": "sign_in_budget_spent",
+                "message": "Too many attempts. Use another sign-in method.",
+            },
+        )
+
+
+def spend_budget(state, key, window=DAY):
+    """Atomically count one use and return the total in the current window."""
+    if getattr(state, "synthetic_demo", False):
+        return 0
+    try:
+        return state.redis.eval(SPEND, 1, "budget:web:" + key, window)
+    except RedisError:
+        raise HTTPException(503, "Sign-in temporarily unavailable") from None
+
+
 def begin(request, response, nickname, method, **extra):
     binding = secrets.token_urlsafe(32)
     response.set_cookie(
@@ -80,13 +122,20 @@ def match(request, key, state="new"):
 
 
 def send_email(settings, nickname, code):
+    deliver(
+        settings,
+        nickname,
+        "21ID sign-in code",
+        f"Your 21ID sign-in code is {code}. It expires in five minutes. Never share it with anyone. If you did not request it, ignore this email.",
+    )
+
+
+def deliver(settings, nickname, subject, body):
     message = EmailMessage()
     message["To"] = nickname + "@student.21-school.ru"
     message["From"] = settings.smtp_sender
-    message["Subject"] = "21ID sign-in code"
-    message.set_content(
-        f"Your 21ID sign-in code is {code}. It expires in five minutes. Never share it with anyone. If you did not request it, ignore this email."
-    )
+    message["Subject"] = subject
+    message.set_content(body)
     try:
         with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=8) as smtp:
             smtp.starttls(context=ssl.create_default_context())
@@ -94,6 +143,16 @@ def send_email(settings, nickname, code):
             smtp.send_message(message)
     except OSError, smtplib.SMTPException:
         raise HTTPException(503, "Email delivery is unavailable") from None
+
+
+LINK_NOTICE = """A link to connect Telegram to your 21ID account was just created.
+Если это были не вы, откройте 21ID, завершите все сеансы и напишите в поддержку.
+
+EN: If this was not you, open 21ID, end all sessions and contact support.
+UZ: Agar bu siz bo‘lmasangiz, 21ID’ni oching, barcha seanslarni yakunlang va yordamga yozing.
+УЗ: Агар бу сиз бўлмасангиз, 21ID’ни очинг, барча сеансларни якунланг ва ёрдамга ёзинг.
+TG: Агар ин шумо набудед, 21ID-ро кушоед, ҳамаи сеансҳоро ба анҷом расонед ва ба дастгирӣ нависед.
+"""
 
 
 def mac(state, key, code):
@@ -122,10 +181,19 @@ def start(payload: Nickname, request: Request, response: Response):
     ):
         raise HTTPException(503, "School email sign-in is not configured")
     nick = payload.nickname.lower()
-    limited(state, "email:" + nick, 60)
-    limited(
-        state, "email-ip:" + digest(request.client.host if request.client else ""), 3
+    source = digest(client_ip(request))
+    check_budget(state, "email-fail-ip:" + source, FAILURES_PER_IP)
+    sends = (
+        (f"email-send:{nick}:{source}", SENDS_PER_SOURCE),
+        ("email-send:" + nick, SENDS_PER_NICKNAME),
+        ("email-send-ip:" + source, SENDS_PER_IP),
     )
+    for key, limit in sends:
+        check_budget(state, key, limit)
+    limited(state, f"email:{nick}:{source}", 60)
+    limited(state, "email-ip:" + source, 3)
+    for key, _ in sends:
+        spend_budget(state, key)
     row = begin(request, response, nick, "email", tries=5)
     code = f"{secrets.randbelow(1000000):06d}"
     state.db.web_logins.update_one(
@@ -182,12 +250,28 @@ def complete(request, response, row):
 def verify(payload: Code, request: Request, response: Response):
     state = request.app.state
     query = {**match(request, payload.id), "method": "email", "tries": {"$gt": 0}}
+    address = digest(client_ip(request))
+    source = "email-fail-ip:" + address
+    check_budget(state, source, FAILURES_PER_IP)
     row = state.db.web_logins.find_one_and_update(query, {"$inc": {"tries": -1}})
     if not row or not hmac.compare_digest(
         row["mac"], mac(state, payload.id, payload.code)
     ):
-        if row:
+        if not row:
+            # An unknown id guesses nothing: throttle it, never charge the shared address.
+            limited(state, "email-unknown:" + address, 1)
+        else:
+            spend_budget(state, source)
             record_event(state.db, row["nickname"], "email.verify", "failed")
+            user = state.db.user.find_one({"nickname": row["nickname"]}, {"_id": 1})
+            security_events.write(
+                state.db,
+                action="auth.signin",
+                outcome="failed",
+                subject_id=user["_id"] if user else None,
+                request=request,
+                method="email",
+            )
         raise HTTPException(400, "Invalid or expired code")
     if not state.db.web_logins.update_one(
         match(request, payload.id), {"$set": {"state": "verified"}}
@@ -230,9 +314,20 @@ def status(payload: Attempt, request: Request, response: Response):
     return {"status": "ready"}
 
 
+def warn_of_link(state, user):
+    """Tell the school address, which a stolen portal session does not control."""
+    cfg = state.settings
+    if getattr(state, "synthetic_demo", False) or not getattr(cfg, "smtp_host", ""):
+        return
+    try:
+        deliver(cfg, user["nickname"], "21ID: Telegram is being linked", LINK_NOTICE)
+    except HTTPException:
+        record_event(state.db, user["nickname"], "telegram.link_notice", "failed")
+
+
 @router.post("/telegram-link")
 def link(request: Request):
-    user = current(request)[2]
+    user = require_recent(request)
     if user.get("telegram_id"):
         raise HTTPException(409, "Telegram is already linked")
     state = request.app.state
@@ -242,6 +337,14 @@ def link(request: Request):
     state.db.web_links.delete_many({"subject": user["_id"]})
     state.db.web_links.insert_one(
         {"_id": digest(token), "subject": user["_id"], "expires_at": expires}
+    )
+    warn_of_link(state, user)
+    security_events.write(
+        state.db,
+        action="auth.recovery.telegram_link",
+        actor_id=user["_id"],
+        subject_id=user["_id"],
+        request=request,
     )
     return {"url": "https://t.me/id_21bot?start=link_" + token, "expires_at": expires}
 
@@ -279,6 +382,8 @@ def handoff(payload: Challenge, request: Request):
         "21id_portal"
     )
     hardware = method in {"passkey", "id_card"}
+    # When the student really signed in; omitted if this device cannot tell.
+    proof = device.get("face_reauth") or {}
     if hardware and not browser:
         raise HTTPException(403, "Start sign-in again from your application")
     request.app.state.db.web_handoffs.insert_one(
@@ -287,6 +392,11 @@ def handoff(payload: Challenge, request: Request):
             "subject": user["_id"],
             "challenge": payload.challenge,
             "method": method,
+            **(
+                {"auth_time": proof["at"]}
+                if proof.get("subject") == user["_id"]
+                else {}
+            ),
             **(
                 {"credential_id": credential_id} if hardware or method == "face" else {}
             ),
@@ -297,5 +407,13 @@ def handoff(payload: Challenge, request: Request):
             ),
             "expires_at": now() + timedelta(seconds=45),
         }
+    )
+    security_events.write(
+        request.app.state.db,
+        action="auth.handoff",
+        actor_id=user["_id"],
+        subject_id=user["_id"],
+        request=request,
+        method=method,
     )
     return {"token": token}
