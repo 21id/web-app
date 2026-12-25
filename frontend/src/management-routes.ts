@@ -1,6 +1,35 @@
+type AdminPage = 'students' | 'student' | 'cards' | 'card-registry' | 'card-series' | 'card-setup' | 'apps' | 'communities' | 'settings' | 'reports' | 'audit' | 'tribes' | 'missing'
+
+/** `redirect` is set when an old address was used and should be replaced by the current one. */
 export type ManagementRoute =
-  | { area: 'owner'; page: 'communities' | 'apps'; id?: string }
-  | { area: 'admin'; page: 'home' | 'communities' | 'apps' | 'settings' | 'students' | 'audit' | 'cards' | 'card-settings' | 'legacy-cards' | 'missing'; id?: string }
+  | { area: 'owner'; page: 'communities' | 'apps'; id?: string; redirect?: string }
+  | { area: 'admin'; page: AdminPage; id?: string; redirect?: string }
+
+const pages: Record<string, AdminPage> = {
+  '/admin/students': 'students',
+  '/admin/cards': 'cards',
+  '/admin/cards/registry': 'card-registry',
+  '/admin/cards/series': 'card-series',
+  '/admin/cards/setup': 'card-setup',
+  '/admin/settings': 'settings',
+  '/admin/settings/reports': 'reports',
+  '/admin/settings/audit': 'audit',
+  '/admin/settings/tribes': 'tribes',
+}
+
+const moved: Record<string, string> = {
+  '/admin/settings/students': '/admin/students',
+  '/admin/cards/settings': '/admin/cards/setup',
+  '/admin/cards/legacy': '/admin/cards',
+}
+
+const sections: Record<string, string> = {
+  students: '/admin/students',
+  cards: '/admin/cards',
+  apps: '/admin/apps',
+  communities: '/admin/communities',
+  audit: '/admin/settings/audit',
+}
 
 export function managementRoute(path: string, params: URLSearchParams, globalAdmin = false): ManagementRoute | undefined {
   const community = /^\/communities\/manage(?:\/([^/]+))?$|^\/communities\/([^/]+)$/.exec(path)
@@ -8,27 +37,27 @@ export function managementRoute(path: string, params: URLSearchParams, globalAdm
   const app = /^\/apps\/manage(?:\/([^/]+))?$/.exec(path)
   if (app) return { area: 'owner', page: 'apps', id: app[1] }
   if (path === '/admin') {
-    const id = params.get('community')
+    const community = params.get('community')
+    const id = community ? encodeURIComponent(community) : undefined
     const section = params.get('section')
     if (!globalAdmin && (!section || section === 'communities' || section === 'apps')) {
-      return { area: 'owner', page: section === 'apps' ? 'apps' : 'communities', id: id ? encodeURIComponent(id) : undefined }
+      const page = section === 'apps' ? 'apps' : 'communities'
+      return { area: 'owner', page, id, redirect: `/${page}/manage${id ? '/' + id : ''}` }
     }
-    if (id) return { area: 'admin', page: 'communities', id: encodeURIComponent(id) }
-    if (section === 'communities' || section === 'apps' || section === 'students' || section === 'cards' || section === 'audit') {
-      return { area: 'admin', page: section }
-    }
-    return { area: 'admin', page: 'home' }
+    if (id) return { area: 'admin', page: 'communities', id, redirect: `/admin/communities/${id}` }
+    const redirect = section && Object.hasOwn(sections, section) ? sections[section] : '/admin/students'
+    return { area: 'admin', page: pages[redirect] ?? (section as 'apps' | 'communities'), redirect }
   }
   if (!path.startsWith('/admin/')) return undefined
-  const resource = /^\/admin\/(communities|apps)(?:\/([^/]+))?$/.exec(path)
-  if (resource) return { area: 'admin', page: resource[1] === 'apps' ? 'apps' : 'communities', id: resource[2] }
-  const page = {
-    '/admin/settings': 'settings',
-    '/admin/settings/students': 'students',
-    '/admin/settings/audit': 'audit',
-    '/admin/cards': 'cards',
-    '/admin/cards/settings': 'card-settings',
-    '/admin/cards/legacy': 'legacy-cards',
-  } as const
-  return { area: 'admin', page: page[path as keyof typeof page] || 'missing' }
+  if (Object.hasOwn(moved, path)) {
+    const query = params.toString()
+    return { area: 'admin', page: pages[moved[path]], redirect: moved[path] + (query ? '?' + query : '') }
+  }
+  const resource = /^\/admin\/(communities|apps|students)(?:\/([^/]+))?$/.exec(path)
+  if (resource) {
+    const [, kind, id] = resource
+    if (kind === 'students') return { area: 'admin', page: id ? 'student' : 'students', id }
+    return { area: 'admin', page: kind === 'apps' ? 'apps' : 'communities', id }
+  }
+  return { area: 'admin', page: Object.hasOwn(pages, path) ? pages[path] : 'missing' }
 }
