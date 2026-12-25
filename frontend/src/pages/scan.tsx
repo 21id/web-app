@@ -1,90 +1,166 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { authorize } from './hardware'
 import { Fingerprint, AppWindow, Check, CircleCheck, ImagePlus, ScanLine, ShieldAlert, X } from 'lucide-react'
-import { api } from '../api'
+import { api, RequestError } from '../api'
 import type { QrPreview } from '../api'
-import { scopes } from '../applications'
 import { QrCamera, readQrImage } from '../components/qr-camera'
 import { Button, ErrorMessage, Heading, Panel } from '../components/ui'
+import { useLocale, useT } from '../i18n'
 import { qrToken, scanToken } from '../qr'
+import './scan.css'
 
 const invalidLink = 'This sign-in link is invalid. Get a new QR code from the other device.'
 
+/** The device that shows the code, as the server saw it; fields are null when unknown. */
+export type QrRequest = QrPreview & { device?: string | null; ip?: string | null; city?: string | null; country?: string | null }
+export type ScopeInfo = { id: string; titles: Record<string, string>; sensitive?: boolean; provider?: { name: string } | null }
+/** Why a code can no longer be used. */
+export type QrClosed = 'expired' | 'used'
+
+export function qrClosed(error: unknown): QrClosed | undefined {
+  const code = error instanceof RequestError ? error.code : undefined
+  return code === 'qr_expired' ? 'expired' : code === 'qr_used' ? 'used' : undefined
+}
+
+const errorTexts: Record<string, string> = {
+  qr_passkey_required: 'Approve this request with a passkey.',
+  qr_face_terminal: 'Face ID can’t approve a terminal sign-in. Sign in with Telegram, school email or a passkey.',
+}
+
 function message(error: unknown) {
+  const code = error instanceof RequestError ? error.code : undefined
+  if (code && Object.hasOwn(errorTexts, code)) return errorTexts[code]
   return error instanceof Error ? error.message : 'Unable to check this sign-in request.'
 }
 
-function Review({ token, account, reset, hardware }: { hardware?:boolean; token: string; account: string; reset: () => void }) {
-  const [preview, setPreview] = useState<QrPreview>()
+const focus = (node: HTMLElement | null) => node?.focus()
+
+export function QrOutcome({ outcome, passkey, reset }: { outcome: QrClosed | 'approved' | 'denied'; passkey?: boolean; reset: () => void }) {
+  const t = useT()
+  const [title, text] = {
+    approved: ['Sign-in approved', passkey ? 'Return to the other device to continue in the portal.' : 'Return to the other device to review the permissions and continue.'],
+    denied: ['Sign-in blocked', 'That device was not signed in. Never approve a code someone else sent you.'],
+    expired: ['Code expired', 'Refresh the QR code on the other device and scan it again.'],
+    used: ['Code already used', 'This code was answered before. If that wasn’t you, check your devices and sign out any you don’t know.'],
+  }[outcome]
+  return <Panel className="scan-panel" title={t(title)}>
+    <p className="muted" role="status" tabIndex={-1} ref={focus}>{t(text)}</p>
+    {outcome === 'used' && <a className="button secondary" href="/devices">{t('Open Devices')}</a>}
+    <Button onClick={reset}>{t('Scan another code')}</Button>
+  </Panel>
+}
+
+export function QrReview({ request, catalog, pending, error, hardware, decide, passkey }: {
+  request: QrRequest; catalog: ScopeInfo[]; pending: boolean; error: string; hardware?: boolean
+  decide: (approve: boolean) => void; passkey: () => void
+}) {
+  const t = useT()
+  const { locale } = useLocale()
+  const portal = request.purpose === 'portal_passkey'
+  const unknown = t('Unknown')
+  return <Panel className="scan-panel" title={t('Approve sign-in?')}>
+    <div className="scan-app"><div className="tile-icon"><AppWindow size={21} aria-hidden /></div><div><strong>{request.name}</strong><span>{request.domain}</span></div></div>
+    <p className="muted">{t(portal ? 'Approving signs you in to the portal on the device showing the QR code.' : 'Approving signs you in on the device showing the QR code. You’ll review and grant permissions on that device.')}</p>
+    <dl className="scan-device" aria-label={t('Requesting device')}>
+      <div><dt>{t('Device')}</dt><dd>{request.device || unknown}</dd></div>
+      <div><dt>{t('IP address')}</dt><dd>{request.ip || unknown}</dd></div>
+      <div><dt>{t('Place')}</dt><dd>{[request.city, request.country].filter(Boolean).join(', ') || unknown}</dd></div>
+    </dl>
+    {!portal && <div className="scan-scopes"><h3>{t('Requested permissions')}</h3>
+      {request.scopes.length ? <ul>{request.scopes.map(id => {
+        const scope = catalog.find(item => item.id === id)
+        return <li key={id}>{scope?.titles[locale] ?? scope?.titles.en ?? id}
+          {scope?.provider && ` ${t('(through {provider})', { provider: scope.provider.name })}`}
+          {scope?.sensitive && <strong> · {t('Sensitive')}</strong>}
+        </li>
+      })}</ul> : <p>{t('None requested.')}</p>}
+    </div>}
+    {request.secure ? <p className="chip secure-review"><CircleCheck size={18} aria-hidden />{t('Secure application')}</p> : <p className="scan-warning"><ShieldAlert size={20} aria-hidden />{t('This application has not been security reviewed.')}</p>}
+    <p className="muted">{t('Approve only if this is your own screen.')}</p>
+    <ErrorMessage>{error && t(error)}</ErrorMessage>
+    {pending && <p className="muted" role="status">{t('Sending your decision…')}</p>}
+    <div className="scan-actions">
+      <Button icon={X} variant="danger" disabled={pending} onClick={() => decide(false)}>{t('This isn’t me')}</Button>
+      {hardware && <Button icon={Fingerprint} disabled={pending} onClick={passkey}>{t('Approve with a passkey')}</Button>}
+      {!portal && <Button icon={Check} variant="primary" disabled={pending} onClick={() => decide(true)}>{t('Approve sign-in')}</Button>}
+      {portal && !hardware && <p>{t('Passkey sign-in is unavailable on this portal.')}</p>}
+    </div>
+  </Panel>
+}
+
+function Review({ token, account, reset, hardware }: { hardware?: boolean; token: string; account: string; reset: () => void }) {
+  const t = useT()
+  const [request, setRequest] = useState<QrRequest>()
+  const [catalog, setCatalog] = useState<ScopeInfo[]>([])
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
-  const [expired, setExpired] = useState(false)
-  const [decision, setDecision] = useState<boolean>()
+  const [outcome, setOutcome] = useState<QrClosed | 'approved' | 'denied'>()
+  const [attempt, setAttempt] = useState(0)
   const submitting = useRef(false)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void fetch('/auth/scopes', { cache: 'no-store', signal: controller.signal }).then(async response => {
+      const data: unknown = response.ok ? await response.json() : null
+      if (Array.isArray(data) && data.every(item => typeof item?.id === 'string' && item.titles)) setCatalog(data)
+    }).catch(() => undefined) // Permissions stay listed by their identifiers.
+    return () => controller.abort()
+  }, [])
 
   useEffect(() => {
     let active = true
     let expiry: ReturnType<typeof setTimeout> | undefined
-    void api<QrPreview>('/qr/preview', 'POST', { token }, account).then(value => {
+    setError('')
+    void api<QrRequest>('/qr/preview', 'POST', { token }, account).then(value => {
       if (!active) return
-      setPreview(value)
+      setRequest(value)
       const remaining = Date.parse(value.expires_at) - Date.now()
-      expiry = setTimeout(() => setExpired(true), Number.isFinite(remaining) ? Math.max(0, remaining) : 0)
-    }).catch((error: unknown) => { if (active) setError(message(error)) })
+      expiry = setTimeout(() => setOutcome(current => current ?? 'expired'), Number.isFinite(remaining) ? Math.max(0, remaining) : 0)
+    }).catch((error: unknown) => {
+      if (!active) return
+      const closed = qrClosed(error)
+      if (closed) setOutcome(closed)
+      else setError(message(error))
+    })
     return () => {
       active = false
       clearTimeout(expiry)
     }
-  }, [token, account])
+  }, [token, account, attempt])
 
-  async function decide(approve: boolean, biometric=false) {
-    if (!preview || expired || submitting.current) return
+  async function decide(approve: boolean, biometric = false) {
+    if (!request || submitting.current) return
     submitting.current = true
     setPending(true)
     setError('')
     try {
       if (biometric) await authorize('login', account, undefined, token)
       else await api('/qr/decision', 'POST', { token, approve }, account)
-      setDecision(approve)
+      setOutcome(approve ? 'approved' : 'denied')
     } catch (error) {
-      setError(message(error))
+      const closed = qrClosed(error)
+      if (closed) setOutcome(closed)
+      else setError(message(error))
     } finally {
       submitting.current = false
       setPending(false)
     }
   }
 
-  if (decision !== undefined) return <Panel className="scan-panel" title={decision ? 'Sign-in approved' : 'Sign-in denied'}>
-    <p className="muted" role="status">{decision ? (preview?.purpose === 'portal_passkey' ? 'Return to the other device to continue in the portal.' : 'Return to the other device to review the permissions and continue.') : 'This request can no longer be used to sign in.'}</p>
-    <Button onClick={reset}>Scan another code</Button>
+  if (outcome) return <QrOutcome outcome={outcome} passkey={request?.purpose === 'portal_passkey'} reset={reset} />
+
+  if (!request) return <Panel className="scan-panel">
+    <ErrorMessage>{error && t(error)}</ErrorMessage>
+    {error ? <div className="scan-actions"><Button variant="primary" onClick={() => setAttempt(attempt + 1)}>{t('Try again')}</Button><Button onClick={reset}>{t('Scan another code')}</Button></div>
+      : <p role="status">{t('Checking sign-in request…')}</p>}
   </Panel>
 
-  if (!preview) return <Panel className="scan-panel">
-    <ErrorMessage>{error}</ErrorMessage>
-    {error ? <Button onClick={reset}>Scan another code</Button> : <p role="status">Checking sign-in request…</p>}
-  </Panel>
-
-  return <Panel className="scan-panel" title="Approve sign-in?">
-    <div className="scan-app"><div className="tile-icon"><AppWindow size={21} aria-hidden /></div><div><strong>{preview.name}</strong><span>{preview.domain}</span></div></div>
-    <p className="muted">{preview.purpose === 'portal_passkey' ? 'Approving signs you in to the portal on the device showing the QR code.' : 'Approving signs you in on the device showing the QR code. You’ll review and grant permissions on that device.'}</p>
-    {preview.purpose !== 'portal_passkey' && <div className="scan-scopes"><h3>Requested permissions</h3>
-      {preview.scopes.length ? <ul>{preview.scopes.map(scope => <li key={scope}>{scopes.find(([id]) => id === scope)?.[1] ?? scope}</li>)}</ul> : <p>None requested.</p>}
-    </div>}
-    {preview.secure ? <p className="chip secure-review"><CircleCheck size={18} aria-hidden />Secure application</p> : <p className="scan-warning"><ShieldAlert size={20} aria-hidden />This application has not been security reviewed.</p>}
-    <ErrorMessage>{error || (expired ? 'This request expired. Get a new QR code from the other device.' : '')}</ErrorMessage>
-    {pending && <p className="muted" role="status">Sending your decision…</p>}
-    <div className="scan-actions">
-      {expired ? <Button disabled={pending} onClick={reset}>Scan another code</Button> : <>
-        <Button icon={X} disabled={pending} onClick={() => { void decide(false) }}>Deny</Button>
-        {hardware&&<Button icon={Fingerprint} disabled={pending} onClick={()=>void decide(true,true)}>Approve with a passkey</Button>}
-        {preview.purpose !== 'portal_passkey' && <Button icon={Check} variant="primary" disabled={pending} onClick={() => { void decide(true) }}>Approve sign-in</Button>}
-        {preview.purpose === 'portal_passkey' && !hardware && <p>Passkey sign-in is unavailable on this portal.</p>}
-      </>}
-    </div>
-  </Panel>
+  return <QrReview request={request} catalog={catalog} pending={pending} error={error} hardware={hardware}
+    decide={approve => { void decide(approve) }} passkey={() => { void decide(true, true) }} />
 }
 
-export function ScanPage({ account, hardware }: {hardware?:boolean; account: string }) {
+export function ScanPage({ account, hardware }: { hardware?: boolean; account: string }) {
+  const t = useT()
   const [token, setToken] = useState(() => qrToken(location.hash))
   const [camera, setCamera] = useState(false)
   const [reading, setReading] = useState(false)
@@ -125,14 +201,14 @@ export function ScanPage({ account, hardware }: {hardware?:boolean; account: str
   }
 
   return <>
-    <Heading title="Scan sign-in QR" subtitle="Use the QR code shown on the device you want to sign in to." />
+    <Heading title={t('Scan sign-in QR')} subtitle={t('Use the QR code shown on the device you want to sign in to.')} />
     {token ? <Review hardware={hardware} key={token} token={token} account={account} reset={() => {
       if (location.hash) history.replaceState(history.state, '', `${location.pathname}${location.search}`)
       setToken('')
     }} /> : <Panel className="scan-panel">
       {camera && <QrCamera onScan={scan} />}
-      <div className="scan-actions"><Button icon={ScanLine} variant={camera ? 'secondary' : 'primary'} disabled={reading} onClick={() => { setCamera(!camera); setError('') }}>{camera ? 'Stop camera' : 'Open camera'}</Button>
-        <Button icon={ImagePlus} disabled={reading} onClick={() => upload.current?.click()}>{reading ? 'Reading image…' : 'Upload QR image'}</Button>
+      <div className="scan-actions"><Button icon={ScanLine} variant={camera ? 'secondary' : 'primary'} disabled={reading} onClick={() => { setCamera(!camera); setError('') }}>{camera ? t('Stop camera') : t('Open camera')}</Button>
+        <Button icon={ImagePlus} disabled={reading} onClick={() => upload.current?.click()}>{reading ? t('Reading image…') : t('Upload QR image')}</Button>
         <input ref={upload} type="file" accept="image/*" hidden onChange={event => {
           const file = event.currentTarget.files?.[0]
           event.currentTarget.value = ''
@@ -143,10 +219,10 @@ export function ScanPage({ account, hardware }: {hardware?:boolean; account: str
         event.preventDefault()
         scan(String(new FormData(event.currentTarget).get('link') ?? ''))
       }}>
-        <label>Or paste a sign-in link<input name="link" type="url" inputMode="url" autoComplete="off" autoCapitalize="none" maxLength={400} required /></label>
-        <Button type="submit" disabled={reading}>Open link</Button>
+        <label>{t('Or paste a sign-in link')}<input name="link" type="url" inputMode="url" autoComplete="off" autoCapitalize="none" maxLength={400} required /></label>
+        <Button type="submit" disabled={reading}>{t('Open link')}</Button>
       </form>
-      <ErrorMessage>{error}</ErrorMessage>
+      <ErrorMessage>{error && t(error)}</ErrorMessage>
     </Panel>}
   </>
 }
