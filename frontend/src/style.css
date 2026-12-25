@@ -50,7 +50,9 @@ small { color: var(--muted); }
 .sidebar { display: flex; flex-direction: column; gap: 33px; align-self: start; position: sticky; top: 0; min-height: 100dvh; padding: max(32px, env(safe-area-inset-top)) 16px max(22px, env(safe-area-inset-bottom)); border-inline-end: 1px solid var(--line); background: #181919; }
 .home-link { display: flex; flex-direction: column; gap: 11px; align-items: start; padding-inline: 12px; }
 .sidebar nav { display: grid; gap: 5px; }
-.sidebar nav a { min-height: 44px; padding: 10px 12px; border-radius: 10px; color: var(--muted); display: flex; gap: 11px; align-items: center; font-size: .92rem; font-weight: 690; white-space: nowrap; }
+.sidebar nav a { min-height: 44px; padding: 10px 12px; border-radius: 10px; color: var(--muted); display: flex; gap: 11px; align-items: center; font-size: .92rem; font-weight: 690; line-height: 1.25; }
+.sidebar nav a svg { flex: none; }
+.sidebar nav a { overflow-wrap: anywhere; }
 .sidebar nav a:hover { background: var(--raised); color: var(--text); }
 .sidebar nav a[aria-current] { background: var(--accent-soft); color: var(--accent-text); }
 .sidebar-account { display: flex; align-items: center; gap: 11px; margin-top: auto; border-top: 1px solid var(--line); padding: 18px 5px 0; }
@@ -155,7 +157,6 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #131414; color
 .standalone-card h1 { font-size: clamp(2rem, 6vw, 2.75rem); }
 .standalone-card p { color: var(--muted); }
 .standalone-card p.notice { color: #ffd4da; }
-.telegram-widget { max-width: 100%; }
 
 .glass { background: var(--raised); border: 1px solid var(--glass-line); box-shadow: inset 0 1px 0 var(--glass-glow), 0 8px 30px #0006; }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -256,7 +257,6 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #131414; color
 .signin-methods, .signin-form, .standalone-card .face-capture { width: 100%; text-align: start; }
 .signin-methods { display: grid; gap: 8px; }
 .signin-methods .button { justify-content: flex-start; }
-.signin-methods .telegram-widget { text-align: center; }
 .signin-form { justify-items: stretch; }
 .signin-form > .button, .standalone-card .signin-back { justify-self: stretch; }
 .telegram-link { display: grid; justify-items: start; gap: 8px; }
@@ -297,8 +297,6 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #131414; color
 .test-token pre { margin: 7px 0; }
 .form.invite-tester { grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; margin-bottom: 9px; }
 .form.invite-tester > .button { min-height: 44px; }
-.connected-apps .panel-heading { margin-bottom: 4px; }
-.connected-apps .list-row:last-child { padding-bottom: 0; }
 @media (max-width: 840px) {
   .button.mobile-only { display: inline-flex; }
 }

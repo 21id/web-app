@@ -1,60 +1,57 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, LogIn, Mail, ScanFace, Send } from 'lucide-react'
 import {
-  api, nicknamePattern, waitForSignIn,
+  api, nicknamePattern, RequestError, waitForSignIn,
 } from './api'
-import type { AuthStatus, Student } from './api'
+import type { AuthStatus, Student, WebConfig } from './api'
+import { loadTelegramLogin, openTelegramLogin } from './telegram-login'
+import type { TelegramLoginApi, TelegramUser } from './telegram-login'
+import { RecentSignIn } from './components/recent-sign-in'
 import { HardwareLogin } from './pages/hardware'
 import { FaceCapture, FaceIntro } from './components/face'
 import { Brand, Button, ErrorMessage } from './components/ui'
 import { useT } from './i18n'
 
-type TelegramUser = Record<string, unknown>
-
 declare global {
   interface Window {
-    Telegram?: { WebApp?: {
+    Telegram?: { Login?: TelegramLoginApi; WebApp?: {
       initData: string
+      initDataUnsafe?: { start_param?: string }
       ready: () => void
       expand: () => void
       setHeaderColor?: (color: string) => void
       setBackgroundColor?: (color: string) => void
     } }
-    signIn21id?: (user: TelegramUser) => void
   }
 }
 
 export function TelegramLogin({ signIn }: { signIn: (user: TelegramUser) => Promise<void> }) {
   const t = useT()
-  const widget = useRef<HTMLDivElement>(null)
-  const [failed, setFailed] = useState(false)
-  const [bot, setBot] = useState('')
+  const [telegram, setTelegram] = useState<{ login: TelegramLoginApi; botId: number }>()
+  const [error, setError] = useState('')
+  const [configured, setConfigured] = useState(true)
+  const mounted = useRef(true)
   useEffect(() => {
-    let active = true
-    void api<{bot_username: string}>('/config').then(({bot_username}) => {
-      if (active) {
-        setBot(bot_username)
-        setFailed(!bot_username)
-      }
-    }).catch(() => { if (active) setFailed(true) })
-    return () => { active = false }
+    mounted.current = true
+    void Promise.all([loadTelegramLogin(), api<WebConfig>('/config')]).then(([login, { telegram_bot_id }]) => {
+      if (!mounted.current) return
+      if (telegram_bot_id) setTelegram({ login, botId: Number(telegram_bot_id) })
+      else setConfigured(false)
+    }).catch(() => { if (mounted.current) setError('Telegram login is unavailable. Please reload and try again.') })
+    return () => { mounted.current = false }
   }, [])
-  useEffect(() => {
-    const container = widget.current
-    if (!container || !bot) return
-    window.signIn21id = user => { void signIn(user) }
-    const script = document.createElement('script')
-    script.src = 'https://telegram.org/js/telegram-widget.js?22'
-    script.async = true
-    script.dataset.telegramLogin = bot
-    script.dataset.size = 'large'
-    script.dataset.userpic = 'false'
-    script.dataset.onauth = 'signIn21id(user)'
-    script.onerror = () => setFailed(true)
-    container.append(script)
-    return () => { container.replaceChildren(); delete window.signIn21id }
-  }, [bot, signIn])
-  return <><div ref={widget} className="telegram-widget" />{failed && <ErrorMessage>{t('Telegram login is unavailable. Please reload and try again.')}</ErrorMessage>}</>
+  function open() {
+    if (!telegram) return
+    setError('')
+    const opened = openTelegramLogin(telegram.login, telegram.botId, window, user => {
+      if (!mounted.current) return
+      if (user) void signIn(user)
+      else setError('Telegram sign-in was cancelled.')
+    })
+    if (!opened) setError('Allow pop-ups for this site, then try again.')
+  }
+  if (!configured) return null
+  return <><Button icon={Send} disabled={!telegram} onClick={open}>{t('Continue with Telegram')}</Button><ErrorMessage>{t(error)}</ErrorMessage></>
 }
 
 type SignInMethod = 'email' | 'face' | 'telegram'
@@ -72,15 +69,18 @@ export function TelegramLink({ account }: { account: string }) {
     return () => clearInterval(timer)
   }, [active])
   const [error, setError] = useState('')
+  const [reauth, setReauth] = useState(false)
   async function link() {
     setError('')
+    setReauth(false)
     setPending(true)
     try {
       const response = await api<{ url: string; expires_at: string }>('/telegram-link', 'POST', {}, account)
       setNow(Date.now())
       setLinkData(response)
     } catch (error) {
-      setError(error instanceof Error ? error.message : t('Could not create the link.'))
+      if (error instanceof RequestError && error.code === 'recent_sign_in_required') setReauth(true)
+      else setError(error instanceof Error ? error.message : t('Could not create the link.'))
     } finally {
       setPending(false)
     }
@@ -88,7 +88,8 @@ export function TelegramLink({ account }: { account: string }) {
 
   return <div className="telegram-link">
     {linkData && seconds > 0 ? <><a href={linkData.url} className="button primary" target="_blank" rel="noreferrer"><Send size={17} aria-hidden />{t('Open 21ID bot')}</a><small>{t('Link expires in {time}', { time: `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` })}</small></> : <Button icon={Send} disabled={pending} onClick={() => { void link() }}>{pending ? t('Preparing…') : t('Link Telegram')}</Button>}
-    <ErrorMessage>{error}</ErrorMessage>
+    {reauth && <RecentSignIn />}
+    <ErrorMessage>{t(error)}</ErrorMessage>
   </div>
 }
 
@@ -131,15 +132,15 @@ export function EmailSignIn({ nickname, complete }: { nickname: string; complete
       {challenge.demo_code && <p>{t('Local demo code')} <strong>{challenge.demo_code}</strong></p>}
       <label>{t('Verification code')}<input name="code" autoComplete="one-time-code" required maxLength={12} spellCheck={false} /></label>
     </> : <p>{t('Get a verification code at')} <strong>{nickname}@student.21-school.ru</strong>.</p>}
-    <ErrorMessage>{error}</ErrorMessage>
+    <ErrorMessage>{t(error)}</ErrorMessage>
     <Button variant="primary" type="submit" disabled={busy}>{busy ? t('Please wait…') : challenge ? t('Verify code') : t('Send code')}</Button>
     {challenge && <button className="text-button" type="button" disabled={busy} onClick={() => { setChallenge(undefined); setError('') }}>{t('Request a new code')}</button>}
   </form>
 }
 
-export function SignIn({ signIn, complete, error, waiting, retry, scan = false, initialMethod, hardware, faceAvailable, appName }: {
+export function SignIn({ signIn, complete, error, waiting, retry, scan = false, initialMethod, hardware, faceAvailable, telegramAvailable, appName }: {
   signIn: (user: TelegramUser) => Promise<void>; complete: () => Promise<void>; error: string; waiting: boolean;
-  retry: () => void; scan?: boolean; initialMethod?: SignInMethod; hardware?: boolean; faceAvailable?: boolean; appName?: string
+  retry: () => void; scan?: boolean; initialMethod?: SignInMethod; hardware?: boolean; faceAvailable?: boolean; telegramAvailable?: boolean; appName?: string
 }) {
   const t = useT()
   const [method, setMethod] = useState<SignInMethod | undefined>(initialMethod)
@@ -158,11 +159,11 @@ export function SignIn({ signIn, complete, error, waiting, retry, scan = false, 
     <Brand />
     <h1>{appName ? t('Sign in to {app}', { app: appName }) : scan ? t('Review a sign-in request') : t('Your School 21 identity')}</h1>
     {!method && <p>{appName || scan ? t('Choose how to sign in to your 21ID account.') : t('Sign in to view your student card and manage your 21ID account.')}</p>}
-    <ErrorMessage>{error}</ErrorMessage>
+    <ErrorMessage>{t(error)}</ErrorMessage>
     {waiting ? <p role="status">{t('Signing in…')}</p> : method === 'telegram' ? <div className="signin-methods">
       {miniApp ? <Button icon={LogIn} variant="primary" onClick={retry}>{t('Continue with Telegram')}</Button> : <TelegramLogin signIn={signIn} />}
     </div> : method === 'email' && identified ? <EmailSignIn nickname={nickname} complete={complete} />
-      : method === 'face' && identified && faceConsent ? <FaceCapture nickname={nickname} complete={complete} cancel={() => select('face')} />
+      : method === 'face' && identified && faceConsent ? <FaceCapture nickname={nickname} complete={complete} cancel={() => select()} />
       : method ? <form className="form signin-form" onSubmit={event => { event.preventDefault(); setIdentified(true) }}>
         <h2>{method === 'email' ? t('Sign in with school email') : t('Sign in with Face ID')}</h2>
         {method === 'face' && <p>{t('Use the camera to verify your enrolled face.')}</p>}
@@ -172,7 +173,7 @@ export function SignIn({ signIn, complete, error, waiting, retry, scan = false, 
         <Button icon={Mail} onClick={() => select('email')}>{t('Continue with school email')}</Button>
         {hardware && <HardwareLogin complete={complete}/>}
         {faceAvailable && <Button icon={ScanFace} onClick={() => select('face')}>{t('Continue with Face ID')}</Button>}
-        <Button icon={Send} onClick={() => select('telegram')}>{t('Continue with Telegram')}</Button>
+        {(telegramAvailable || miniApp) && <Button icon={Send} onClick={() => select('telegram')}>{t('Continue with Telegram')}</Button>}
       </div>}
     {method === 'face' && identified && !faceConsent && <FaceIntro available={faceAvailable} signingIn start={() => setFaceConsent(true)} close={() => select()} />}
     {!waiting && method && <Button className="signin-back" icon={ArrowLeft} onClick={() => select()}>{t('Other sign-in methods')}</Button>}
@@ -208,7 +209,7 @@ export function SignInHandoff({ student, challenge, appName, chooseAccount, swit
       {student.accounts.map(account => <label key={account.id}><input type="radio" name="account" value={account.id} checked={selected === account.id} onChange={() => setSelected(account.id)} />{account.nickname}</label>)}
     </fieldset> : <p>{t('You’re signed in as')} <strong>{student.nickname}</strong>.</p>}
     {student.telegram_linked === false && selected === student.id && <TelegramLink account={student.id} />}
-    <ErrorMessage>{error}</ErrorMessage>
+    <ErrorMessage>{t(error)}</ErrorMessage>
     <div className="signin-methods"><Button icon={ArrowRight} variant="primary" disabled={busy || !selected} onClick={() => { void proceed() }}>{busy ? t('Continuing…') : t('Continue to {app}', { app: appName })}</Button><Button disabled={busy} onClick={switchAccount}>{t('Use another account')}</Button></div>
     <form ref={form} method="post" action="/auth/portal/complete" hidden><input type="hidden" name="token" /></form>
   </div></main>

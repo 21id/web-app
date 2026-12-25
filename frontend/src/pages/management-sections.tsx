@@ -3,9 +3,11 @@ import type { FormEvent } from 'react'
 import { api } from '../api'
 import type { Method } from '../api'
 import { locales, useLocale, useT } from '../i18n'
+import type { Locale } from '../i18n'
 import { Button, Checkbox, ErrorMessage, Panel } from '../components/ui'
 
-type GroupNames = Partial<Record<'en' | 'ru' | 'uz', string>>
+type GroupNames = Partial<Record<Locale, string>>
+const nameLabels: Record<Locale, string> = { en: 'Name (English)', ru: 'Name (Russian)', uz: 'Name (Uzbek)', uz_new: 'Name (Uzbek, new alphabet)', tg: 'Name (Tajik)' }
 type Grouping = { id: string; name: string; names?: GroupNames; kind: string; community_ids: string[] }
 type CommunityGroups = { groups: Omit<Grouping, 'community_ids'>[]; selected: string[] }
 type LinkRules = { campuses: string[]; tribes: string[]; waves: string[]; student_ids: string[] }
@@ -53,17 +55,37 @@ export function GroupEditor({ row, communities, busy, save }: { row?: Grouping; 
   }}>
     <h3>{row ? row.name : t('New grouping')}</h3>
     <label>{t('Name')}<input name="name" required maxLength={100} defaultValue={row?.name} /></label>
-    {locales.map((locale) => <label key={locale}>{t({ en: 'Name (English)', ru: 'Name (Russian)', uz: 'Name (Uzbek)' }[locale])}<input name={'name_' + locale} maxLength={100} defaultValue={row?.names?.[locale]} /></label>)}
+    {locales.map((locale) => <label key={locale}>{t(nameLabels[locale])}<input name={'name_' + locale} maxLength={100} defaultValue={row?.names?.[locale]} /></label>)}
     <label>{t('Type')}<select name="kind" defaultValue={row?.kind || 'project'}>{['project', 'campus', 'tribe', 'other'].map((kind) => <option key={kind} value={kind}>{t(kind)}</option>)}</select></label>
     <fieldset className="manage-community-options"><legend>{t('Communities')}</legend>{communities.length ? communities.map((community) => <Checkbox key={community.id} name="community_ids" value={community.id} defaultChecked={row?.community_ids.includes(community.id)}>{community.title}</Checkbox>) : <p className="muted">{t('No communities available.')}</p>}</fieldset>
     <div className="manage-actions"><Button type="submit" disabled={busy}>{t('Save grouping')}</Button>{row && <Button disabled={busy} onClick={() => { if (window.confirm(t('Delete grouping “{name}”? Communities will not be deleted.', { name: row.name }))) void save(path + '/' + encodeURIComponent(row.id), 'DELETE') }}>{t('Delete grouping')}</Button>}</div>
   </form>
 }
+/** Saving a grouping replaces its whole membership, so every community must be listed. */
+function useAllCommunities(account: string) {
+  const [rows, setRows] = useState<{ id: string; title: string }[]>()
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    void (async () => {
+      const all: { id: string; title: string }[] = []
+      let after: string | null = null
+      do {
+        const page: { rows: { id: string; title: string }[]; next: string | null } = await api(`/admin/communities?scope=global&limit=100${after ? '&after=' + encodeURIComponent(after) : ''}`, 'GET', undefined, account)
+        all.push(...page.rows)
+        after = page.next
+      } while (after && active)
+      if (active) setRows(all)
+    })().catch((e: Error) => { if (active) setError(e.message) })
+    return () => { active = false }
+  }, [account])
+  return { rows, error }
+}
 export function CommunityGroupings({ account }: { account: string }) {
   const t = useT()
   const state = useSection<Grouping[]>('/admin/community-groups', account)
-  const communities = useSection<{ rows: { id: string; title: string }[] }>('/admin/communities?scope=global', account)
-  return <Panel title={t('Community groupings')}><p className="muted">{t('Organize communities by project, campus or tribe. Groupings do not grant access.')}</p>{state.notice}{communities.notice}{state.data && communities.data && <>{state.data.length === 0 && <p className="muted">{t('No groupings yet.')}</p>}{state.data.map((row) => <GroupEditor key={JSON.stringify(row)} row={row} communities={communities.data!.rows} busy={state.busy} save={state.save} />)}<GroupEditor communities={communities.data.rows} busy={state.busy} save={state.save} /></>}</Panel>
+  const communities = useAllCommunities(account)
+  return <Panel title={t('Community groupings')}><p className="muted">{t('Organize communities by project, campus or tribe. Groupings do not grant access.')}</p>{state.notice}<ErrorMessage>{communities.error}</ErrorMessage>{state.data && communities.rows && <>{state.data.length === 0 && <p className="muted">{t('No groupings yet.')}</p>}{state.data.map((row) => <GroupEditor key={JSON.stringify(row)} row={row} communities={communities.rows!} busy={state.busy} save={state.save} />)}<GroupEditor communities={communities.rows} busy={state.busy} save={state.save} /></>}</Panel>
 }
 export function CommunityGroupAssignments({ account, community, scope }: { account: string; community: string; scope: 'global' | 'assigned' }) {
   const t = useT()
@@ -80,7 +102,7 @@ export function CommunityGroupAssignments({ account, community, scope }: { accou
     }}>
       <fieldset className="manage-community-options" disabled={state.busy}>
         <legend>{t('Community groupings')}</legend>
-        {state.data.groups.length ? state.data.groups.map((group) => <Checkbox key={group.id} name="group_ids" value={group.id} defaultChecked={state.data!.selected.includes(group.id)}>{group.names?.[locale] || group.name} · {t(group.kind)}</Checkbox>) : <p className="muted">{t('No groupings yet.')}</p>}
+        {state.data.groups.length ? state.data.groups.map((group) => <Checkbox key={group.id} name="group_ids" value={group.id} defaultChecked={state.data!.selected.includes(group.id)}>{group.names?.[locale] || (locale === 'uz_new' && group.names?.uz) || group.name} · {t(group.kind)}</Checkbox>) : <p className="muted">{t('No groupings yet.')}</p>}
       </fieldset>
       <Button type="submit" disabled={state.busy}>{t('Save group assignments')}</Button>
     </form>}

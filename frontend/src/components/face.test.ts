@@ -1,12 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { secondFactorChallenge, submitFaceCode } from './face'
+import { RequestError } from '../api'
+import { cameraProblem, faceProblem, secondFactorChallenge, submitFaceCode } from './face'
 
 afterEach(() => vi.unstubAllGlobals())
 
 describe('face second factor', () => {
-  it('does not treat a matching face as a completed sign-in', () => {
-    expect(secondFactorChallenge({ status: 'second_factor', id: 'challenge-1', demo_code: '123456' }, false)).toEqual({ id: 'challenge-1', demo_code: '123456' })
+  it('signs in directly on a ready match, with no email code', () => {
     expect(secondFactorChallenge({ status: 'ready' }, false)).toBeUndefined()
+  })
+
+  it('asks for the email code only when the server answers second_factor', () => {
+    expect(secondFactorChallenge({ status: 'second_factor', id: 'challenge-1', demo_code: '123456' }, false)).toEqual({ id: 'challenge-1', demo_code: '123456' })
   })
 
   it('rejects a second-factor result for enrollment or without a challenge id', () => {
@@ -29,5 +33,32 @@ describe('face second factor', () => {
   it('surfaces a wrong code without completing', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ detail: 'Invalid code' }), { status: 400 })))
     await expect(submitFaceCode({ id: 'challenge-1' }, '000000', new AbortController().signal)).rejects.toThrow('Invalid code')
+  })
+})
+
+describe('face camera permission', () => {
+  it('tells a denied permission apart from a missing or busy camera', () => {
+    const failure = (name: string) => Object.assign(new Error(name), { name })
+    expect(cameraProblem(failure('NotAllowedError'))).toBe('denied')
+    expect(cameraProblem(failure('NotFoundError'))).toBe('missing')
+    expect(cameraProblem(failure('NotReadableError'))).toBe('busy')
+  })
+})
+
+describe('face retry', () => {
+  const retry = { id: 'challenge-1', directions: ['left', 'up'], expires_at: '2030-01-01T00:00:00Z' }
+
+  it('keeps the new directions so the student records again without starting over', () => {
+    const problem = faceProblem(new RequestError(403, 'no', 'movement_not_matched', { retry }))
+    expect(problem.retry).toEqual(retry)
+    expect(problem.tips.length).toBeGreaterThan(0)
+    expect(problem.blocked).toBe(false)
+    expect(problem.reauth).toBe(false)
+  })
+
+  it('honours the server wait, asks to sign in again and stops after too many failures', () => {
+    expect(faceProblem(new RequestError(429, 'slow', 'rate_limited', { retry_after: 12 })).waitSeconds).toBe(12)
+    expect(faceProblem(new RequestError(428, 'again', 'reauth_required')).reauth).toBe(true)
+    expect(faceProblem(new RequestError(429, 'no', 'too_many_failures')).blocked).toBe(true)
   })
 })
