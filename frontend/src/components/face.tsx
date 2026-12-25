@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { FormEvent } from 'react'
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Camera, ScanFace, ShieldCheck, UserRound, LockKeyhole } from 'lucide-react'
 import { api, RequestError, waitForSignIn } from '../api'
 import type { AuthStatus } from '../api'
@@ -13,6 +14,18 @@ const poses = {
   up: { text: 'Tilt your head up', Icon: ArrowUp },
   down: { text: 'Tilt your head down', Icon: ArrowDown },
 }
+/** A matching face alone never completes sign-in: only a ready status does. Returns the second-factor challenge, or undefined when the result is final. */
+export function secondFactorChallenge(result: AuthStatus, enroll: boolean) {
+  if (result.status !== 'second_factor') return undefined
+  if (enroll || !result.id) throw new Error('Face verification failed. Try again.')
+  return { id: result.id, demo_code: result.demo_code }
+}
+
+export async function submitFaceCode(second: { id: string }, code: string, signal: AbortSignal, account?: string) {
+  const result = await api<AuthStatus>('/face/verify', 'POST', { id: second.id, code: code.trim() }, account)
+  await waitForSignIn(second.id, result, signal)
+}
+
 type Pose = keyof typeof poses
 type Challenge = { id: string; directions: Pose[]; expires_at: string }
 
@@ -140,6 +153,9 @@ export function FaceCapture({ nickname, enroll = false, account, consent = true,
   const [step, setStep] = useState({ current: 0, length: 0, pose: 'center' as Pose })
   const [error, setError] = useState('')
   const [needsProof, setNeedsProof] = useState(false)
+  const [second, setSecond] = useState<{ id: string; demo_code?: string }>()
+  const [code, setCode] = useState('')
+  const [verifying, setVerifying] = useState(false)
   const cameraError = useFaceCamera(video, true)
   useEffect(() => () => operation.current?.abort(), [])
 
@@ -187,6 +203,14 @@ export function FaceCapture({ nickname, enroll = false, account, consent = true,
       data.append('id', challenge.id)
       data.append('video', clip, clip.type.includes('mp4') ? 'face.mp4' : 'face.webm')
       const result = await api<AuthStatus>('/face/finish', 'POST', data, account)
+      let challengeStep: ReturnType<typeof secondFactorChallenge>
+      try { challengeStep = secondFactorChallenge(result, enroll) } catch { throw new Error(t('Face verification failed. Try again.')) }
+      if (challengeStep) {
+        // A matching face is not enough: the same student must enter a school-email code.
+        if (video.current?.srcObject instanceof MediaStream) video.current.srcObject.getTracks().forEach(track => track.stop())
+        if (!signal.aborted) setSecond(challengeStep)
+        return
+      }
       await waitForSignIn(challenge.id, result, signal)
       if (!signal.aborted) await complete()
     } catch (error) {
@@ -200,6 +224,32 @@ export function FaceCapture({ nickname, enroll = false, account, consent = true,
       if (video.current) setPhase('idle')
     }
   }
+
+  async function verifyCode(event: FormEvent) {
+    event.preventDefault()
+    if (!second || operation.current) return
+    const controller = new AbortController()
+    operation.current = controller
+    setError('')
+    setVerifying(true)
+    try {
+      await submitFaceCode(second, code, controller.signal, account)
+      if (!controller.signal.aborted) await complete()
+    } catch (error) {
+      if (!controller.signal.aborted) setError(error instanceof Error ? error.message : t('Face verification failed. Try again.'))
+    } finally {
+      operation.current = null
+      setVerifying(false)
+    }
+  }
+
+  if (second) return <form className="form face-capture" onSubmit={e => { void verifyCode(e) }}>
+    <p>{t('Enter the code sent to')} <strong>{nickname}@student.21-school.ru</strong>.</p>
+    {second.demo_code && <p>{t('Local demo code')} <strong>{second.demo_code}</strong></p>}
+    <label>{t('Verification code')}<input value={code} onChange={e => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required maxLength={6} spellCheck={false} autoFocus /></label>
+    <ErrorMessage>{error}</ErrorMessage>
+    <div className="dialog-actions"><Button onClick={cancel}>{t('Cancel')}</Button><Button variant="primary" type="submit" disabled={verifying}>{verifying ? t('Please wait…') : t('Verify code')}</Button></div>
+  </form>
 
   const { text, Icon } = poses[step.pose]
   return <div className="form face-capture">

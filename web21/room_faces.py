@@ -154,7 +154,13 @@ def _prune(now):
 
 
 def identify(settings, db, camera_id, frame, candidates, horizontal, vertical, mode):
-    """One frame in, one contract dict out. ``frame`` is a BGR ndarray."""
+    """One frame in, one contract dict out. ``frame`` is a BGR ndarray.
+
+    Face sign-in always needs a second factor, so a door match that grants on its own
+    stays off unless the operator explicitly sets ``face_room_standalone``.
+    """
+    if not getattr(settings, "face_room_standalone", False):
+        return {"status": "denied"}
     if (
         not _CAMERA.match(camera_id or "")
         or mode not in ("auto", "button")

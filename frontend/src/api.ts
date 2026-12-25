@@ -56,7 +56,9 @@ export interface WebConfig {
 }
 
 export interface AuthStatus {
-  status: 'pending' | 'ready'
+  status: 'pending' | 'ready' | 'second_factor'
+  id?: string
+  demo_code?: string
 }
 
 export interface QrPreview {

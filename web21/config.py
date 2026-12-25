@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     face_recognizer: str = ""
     face_recognizer_sha256: str = ""
     face_encryption_key: str = ""
+    face_room_standalone: bool = False
     face_threshold: float | None = Field(default=None, gt=0, le=1)
     global_admin_ids: str = ""
     hardware_portal_token: str = ""

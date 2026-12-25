@@ -175,7 +175,8 @@ def test_frame_size_and_dimensions_are_bounded(svc):
     assert post(svc, huge).status_code == 422
 
 
-def test_busy_when_decoder_slots_are_taken(svc):
+def test_busy_when_decoder_slots_are_taken(svc, monkeypatch):
+    monkeypatch.setattr(app.state.settings, "face_room_standalone", True, raising=False)
     assert room_identity._slots.acquire(blocking=False)
     assert room_identity._slots.acquire(blocking=False)
     try:

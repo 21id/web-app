@@ -14,7 +14,18 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException
 
 from . import face_engine
-from .onboarding import Nickname, begin, complete, limited, match
+from .onboarding import (
+    Code,
+    Nickname,
+    begin,
+    complete,
+    digest,
+    limited,
+    mac,
+    match,
+    record_event,
+    send_email,
+)
 from .sessions import current, now
 
 router = APIRouter(prefix="/api/face")
@@ -73,6 +84,57 @@ def available(settings):
     return face_engine.available(settings)
 
 
+def second_factor_ready(state):
+    """Face sign-in is only offered when the school-email second factor can be delivered."""
+    cfg = state.settings
+    if getattr(state, "synthetic_demo", False):
+        return True
+    return bool(
+        getattr(cfg, "smtp_host", "")
+        and getattr(cfg, "smtp_sender", "")
+        and getattr(cfg, "smtp_login", "")
+        and getattr(cfg, "smtp_password", "")
+        and len(getattr(cfg, "otp_key", "")) >= 32
+    )
+
+
+def _second_factor(request, response, row):
+    """A matched face never opens a session: the same subject must also enter a school-email code."""
+    state = request.app.state
+    db = state.db
+    nick = row["nickname"]
+    if not second_factor_ready(state):
+        raise HTTPException(503, "Face sign-in needs school email. Use school email.")
+    limited(state, "face-email:" + nick, 60)
+    limited(
+        state,
+        "face-email-ip:" + digest(request.client.host if request.client else ""),
+        3,
+    )
+    code = f"{secrets.randbelow(1000000):06d}"
+    db.web_logins.update_one(
+        {"_id": row["_id"], "state": "checking"},
+        {
+            "$set": {
+                "state": "otp",
+                "tries": 5,
+                "mac": mac(state, row["_id"], code),
+                "expires_at": now() + timedelta(minutes=5),
+            }
+        },
+    )
+    if getattr(state, "synthetic_demo", False):
+        return {"status": "second_factor", "id": row["_id"], "demo_code": code}
+    try:
+        send_email(state.settings, nick, code)
+    except HTTPException:
+        db.web_logins.delete_one({"_id": row["_id"]})
+        record_event(db, nick, "face.second_factor", "failed")
+        raise
+    record_event(db, nick, "face.second_factor", "sent")
+    return {"status": "second_factor", "id": row["_id"]}
+
+
 @router.post("/start")
 def start(payload: Start, request: Request, response: Response):
     if not payload.consent:
@@ -106,6 +168,10 @@ def start(payload: Start, request: Request, response: Response):
                 428, "Sign in again with school email or Telegram before enrolling"
             )
     else:
+        if not second_factor_ready(state):
+            raise HTTPException(
+                503, "Face sign-in needs school email. Use school email."
+            )
         user = state.db.user.find_one({"nickname": nick, "is_verified": True})
         if not user or not state.db.web_profiles.find_one(
             {"_id": user["_id"], "face_reference": {"$exists": True}}
@@ -208,12 +274,43 @@ def finish(
         raise HTTPException(
             503, "Face verification unavailable. Use school email."
         ) from None
-    return complete(request, response, row)
+    return _second_factor(request, response, row)
 
 
 router.add_api_route(
     "/finish", finish, methods=["POST"], route_class_override=CaptureRoute
 )
+
+
+@router.post("/verify")
+def verify(payload: Code, request: Request, response: Response):
+    """Second factor of face sign-in: school-email code for the subject the face matched."""
+    state = request.app.state
+    if not available(state.settings):
+        raise HTTPException(503, "Face ID is unavailable")
+    row = state.db.web_logins.find_one_and_update(
+        {
+            **match(request, payload.id, "otp"),
+            "method": "face",
+            "enroll": False,
+            "tries": {"$gt": 0},
+        },
+        {"$inc": {"tries": -1}},
+    )
+    if not row or not hmac.compare_digest(
+        row.get("mac", ""), mac(state, payload.id, payload.code)
+    ):
+        if row:
+            record_event(state.db, row["nickname"], "face.second_factor", "failed")
+        raise HTTPException(400, "Invalid or expired code")
+    user = state.db.user.find_one({"nickname": row["nickname"], "is_verified": True})
+    if not user or user["_id"] != row["subject"]:
+        raise HTTPException(403, "Account unavailable")
+    if not state.db.web_logins.update_one(
+        match(request, payload.id, "otp"), {"$set": {"state": "verified"}}
+    ).modified_count:
+        raise HTTPException(410, "Code already used")
+    return complete(request, response, row)
 
 
 @router.delete("")

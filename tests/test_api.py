@@ -609,3 +609,75 @@ def test_face_oauth_handoff_pins_enrollment_generation(client, monkeypatch):
     handoff = db.web_handoffs.find_one()
     assert handoff["method"] == "face"
     assert handoff["credential_id"] == "2"
+
+
+def _enrolled_face(demo, monkeypatch):
+    from web21 import face_engine
+
+    demo.post("/api/login", json=signed())
+    monkeypatch.setattr(face_engine, "available", lambda cfg: True)
+    monkeypatch.setattr(face_engine, "inspect", lambda *args: [1.0, 0.0])
+    monkeypatch.setattr(face_engine, "encrypt", lambda cfg, value: "encrypted")
+    monkeypatch.setattr(face_engine, "decrypt", lambda cfg, value: [1.0, 0.0])
+    app.state.settings.face_threshold = 0.9
+    app.state.settings.face_encryption_key = "test-key"
+    start = demo.post(
+        "/api/face/start", json={"nickname": "student", "consent": True, "enroll": True}
+    )
+    files = {"video": ("a.webm", b"enroll", "video/webm")}
+    assert demo.post("/api/face/finish", data={"id": start.json()["id"]}, files=files).status_code == 200
+
+
+def _face_login(browser, payload=b"login"):
+    start = browser.post(
+        "/api/face/start", json={"nickname": "student", "consent": True, "enroll": False}
+    )
+    assert start.status_code == 200
+    return browser.post(
+        "/api/face/finish",
+        data={"id": start.json()["id"]},
+        files={"video": ("a.webm", payload, "video/webm")},
+    )
+
+
+def test_face_match_alone_never_signs_in(demo, monkeypatch):
+    _enrolled_face(demo, monkeypatch)
+    browser = TestClient(app, base_url="https://test", headers={"X-21ID": "1"})
+    result = _face_login(browser).json()
+    assert result["status"] == "second_factor" and result["demo_code"]
+    assert browser.get("/api/me").status_code == 401
+    assert browser.post("/api/email/status", json={"id": result["id"]}).status_code == 410
+    # a face row cannot be finished through the plain email endpoint
+    assert browser.post("/api/email/verify", json={"id": result["id"], "code": result["demo_code"]}).status_code == 400
+    assert browser.get("/api/me").status_code == 401
+    wrong = "000000" if result["demo_code"] != "000000" else "111111"
+    assert browser.post("/api/face/verify", json={"id": result["id"], "code": wrong}).status_code == 400
+    # the code is bound to the browser that did the face match
+    other = TestClient(app, base_url="https://test", headers={"X-21ID": "1"})
+    assert other.post("/api/face/verify", json={"id": result["id"], "code": result["demo_code"]}).status_code == 400
+    ok = browser.post("/api/face/verify", json={"id": result["id"], "code": result["demo_code"]})
+    assert ok.json() == {"status": "ready"}
+    assert browser.get("/api/me").status_code == 200
+    assert browser.post("/api/face/verify", json={"id": result["id"], "code": result["demo_code"]}).status_code == 400
+
+
+def test_face_second_factor_attempts_are_limited(demo, monkeypatch):
+    _enrolled_face(demo, monkeypatch)
+    browser = TestClient(app, base_url="https://test", headers={"X-21ID": "1"})
+    result = _face_login(browser, b"limits").json()
+    wrong = "000000" if result["demo_code"] != "000000" else "111111"
+    for _ in range(5):
+        assert browser.post("/api/face/verify", json={"id": result["id"], "code": wrong}).status_code == 400
+    assert browser.post("/api/face/verify", json={"id": result["id"], "code": result["demo_code"]}).status_code == 400
+    assert browser.get("/api/me").status_code == 401
+
+
+def test_face_sign_in_fails_closed_without_school_email(demo, monkeypatch):
+    _enrolled_face(demo, monkeypatch)
+    app.state.synthetic_demo = False
+    browser = TestClient(app, base_url="https://test", headers={"X-21ID": "1"})
+    start = browser.post(
+        "/api/face/start", json={"nickname": "student", "consent": True, "enroll": False}
+    )
+    assert start.status_code == 503
+    assert browser.get("/api/me").status_code == 401
