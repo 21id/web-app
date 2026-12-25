@@ -2,6 +2,20 @@ services:
   web-api:
     build: .
     env_file: [.env, .telegram.env]
+    # Face ID captures and uploads are spooled to memory, never to disk.
+    environment:
+      TMPDIR: /capture
+    tmpfs:
+      - /capture:size=64m,mode=0700,uid=65532,gid=65532,noexec,nosuid,nodev
+    # Operator-supplied face models; nothing is downloaded.
+    volumes:
+      - ${FACE_MODELS_DIR:-./models}:/models:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
+    cpus: 2
+    pids_limit: 256
     networks: [identity]
     restart: unless-stopped
   web-ui:
