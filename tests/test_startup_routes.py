@@ -30,7 +30,7 @@ def test_notification_send_requires_bearer_without_browser_header():
         "/api/app-notifications/send/",
         "/api/issuance/checkout",
         "/api/admin/issuance/keys/backup",
-        "/api/directory/visibility",
+        "/api/me/blocks",
     ],
 )
 def test_other_mutations_keep_browser_guard(path):

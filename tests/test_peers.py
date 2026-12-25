@@ -1,5 +1,4 @@
 from datetime import UTC, datetime
-from unittest.mock import Mock
 
 import pytest
 
@@ -10,10 +9,7 @@ from .test_login import signed
 
 
 @pytest.fixture
-def peers(client, monkeypatch):
-    monkeypatch.setattr(app.state, "synthetic_demo", False, raising=False)
-    monkeypatch.setattr(app.state, "redis", Mock(), raising=False)
-    app.state.redis.set.return_value = True
+def peers(client):
     assert client.post("/api/login", json=signed()).is_success
     db = app.state.db
     uid = db.user.find_one()["_id"]
@@ -32,68 +28,9 @@ def peers(client, monkeypatch):
     return client, db, uid, other
 
 
-def test_peers_require_verified_session(client):
-    for path in ("", "/visibility", "/chats", "/useful"):
-        assert (
-            client.get("/api/peers" + path, params={"q": "student"}).status_code == 401
-        )
-    assert (
-        client.patch("/api/peers/visibility", json={"visible": True}).status_code == 401
-    )
-
-
-def test_search_requires_opt_in_and_exact_case_insensitive_query(peers):
-    c, db, uid, other = peers
-    assert c.get("/api/peers/visibility").json() == {"visible": False}
-    assert c.get("/api/peers", params={"q": "ANOTHER"}).json() == []
-    # Public profile publication alone is not directory consent.
-    db.web_public_profiles.insert_one({"_id": other, "enabled": True})
-    assert c.get("/api/peers", params={"q": "@other_student"}).json() == []
-    db.web_peer_visibility.insert_one({"_id": other, "visible": True})
-    expected = [{"nickname": "another", "profile_url": "/@another"}]
-    assert c.get("/api/peers", params={"q": "ANOTHER"}).json() == expected
-    assert c.get("/api/peers", params={"q": "@OTHER_student"}).json() == expected
-    assert c.get("/api/peers", params={"q": "anoth"}).json() == []
-    assert c.get("/api/peers", params={"q": "@other"}).json() == []
-    assert c.get("/api/peers", params={"q": "unknown"}).json() == []
-    assert c.get("/api/peers", params={"q": ".*"}).status_code == 422
-    db.web_public_profiles.update_one({"_id": other}, {"$set": {"enabled": False}})
-    assert c.get("/api/peers", params={"q": "another"}).json() == [
-        {"nickname": "another", "profile_url": None}
-    ]
-    db.user.update_one({"_id": other}, {"$set": {"is_verified": False}})
-    assert c.get("/api/peers", params={"q": "another"}).json() == []
-    assert not db.web_peer_visibility.find_one({"_id": uid})
-
-
-def test_visibility_only_changes_current_account_and_persists(peers):
-    c, db, uid, other = peers
-    path = "/api/peers/visibility"
-    assert c.patch(path, json={"visible": True}).json() == {"visible": True}
-    assert c.get(path).json() == {"visible": True}
-    assert db.web_peer_visibility.find_one({"_id": uid})["visible"] is True
-    assert not db.web_peer_visibility.find_one({"_id": other})
-    assert (
-        c.patch(
-            path, json={"visible": False}, headers={"X-21ID-Account": str(other)}
-        ).status_code
-        == 409
-    )
-    assert c.patch(path, json={"visible": "true"}).status_code == 422
-    assert (
-        c.patch(path, json={"visible": True, "user_id": str(other)}).status_code == 422
-    )
-    assert c.patch(path, json={"visible": False}).is_success
-    assert c.get(path).json() == {"visible": False}
-
-
-def test_lookup_rate_limit_is_account_scoped(peers):
-    c, db, uid, other = peers
-    app.state.redis.set.return_value = False
-    assert c.get("/api/peers", params={"q": "another"}).status_code == 429
-    app.state.redis.set.assert_called_with(
-        "rl:web:peer-search:" + str(uid), "1", nx=True, ex=2
-    )
+def test_community_projections_require_verified_session(client):
+    for path in ("/chats", "/useful"):
+        assert client.get("/api/peers" + path).status_code == 401
 
 
 def test_chat_memberships_and_listings_do_not_leak_private_groups(peers):

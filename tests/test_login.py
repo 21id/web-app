@@ -46,10 +46,12 @@ def handoff_request(monkeypatch):
         app=SimpleNamespace(
             state=SimpleNamespace(
                 settings=settings,
-                db=SimpleNamespace(web_handoffs=handoffs),
+                db=SimpleNamespace(web_handoffs=handoffs, security_events=Mock()),
             )
         ),
         cookies={"__Host-21id_portal": "browser-binding"},
+        headers={},
+        client=None,
     )
     device = {"members": {"subject": "face:generation"}}
     monkeypatch.setattr(

@@ -88,6 +88,12 @@ def test_engine_bound_to_other_config_is_unavailable(ready_engine):
         face_engine._engine(other)
 
 
+def _rejection(cfg, raw):
+    with pytest.raises(face_engine.CaptureError) as error:
+        face_engine.inspect(cfg, raw, [])
+    return error.value.code
+
+
 @pytest.mark.parametrize(
     "width, height",
     [
@@ -122,17 +128,17 @@ def test_maximum_declared_size_is_accepted_at_the_boundary():
         b"\x00\x00\x00\x18" + b"\x00" * 4 + b"xxxx" + b"\x00" * 8,
     ],
 )
-def test_unrecognised_or_empty_media_returns_none_before_decoding(
+def test_unrecognised_or_empty_media_is_rejected_before_decoding(
     fake_cv2, ready_engine, raw
 ):
-    assert face_engine.inspect(ready_engine, raw, []) is None
+    assert _rejection(ready_engine, raw) == "video_invalid"
     assert _ClosedCapture.instances == []
 
 
 def test_oversized_media_is_rejected_before_decoding(fake_cv2, ready_engine):
     raw = WEBM_MAGIC + b"\x00" * face_engine.MAX_CAPTURE_BYTES
 
-    assert face_engine.inspect(ready_engine, raw, []) is None
+    assert _rejection(ready_engine, raw) == "video_invalid"
     assert _ClosedCapture.instances == []
 
 
@@ -158,7 +164,7 @@ def test_decoder_slot_released_after_closed_capture(
     slot = Lock()
     monkeypatch.setattr(face_engine, "_decoder_slot", slot)
 
-    assert face_engine.inspect(ready_engine, WEBM_MAGIC, []) is None
+    assert _rejection(ready_engine, WEBM_MAGIC) == "video_unreadable"
 
     assert slot.locked() is False
     assert len(_ClosedCapture.instances) == 1

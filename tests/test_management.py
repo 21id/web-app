@@ -5,9 +5,12 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import pytest
+from bson import ObjectId
 
+from web21.administration import revision
 from web21.main import app
 from web21.onboarding import digest
+from web21.physical import REVIEWED
 from web21.sessions import now
 
 from .test_api import client as client
@@ -38,8 +41,8 @@ def test_restrict_directory_and_cancel(portal):
     assert c.get(path).status_code == 403
     assert c.get("/api/admin/audit").status_code == 403
     state.settings.global_admin_ids = str(me)
-    assert c.get(path + "?q=888").json()[0]["nickname"] == "other"
-    assert c.get(path + "?q=oth").json()[0]["id"] == str(other)
+    assert c.get(path + "?q=888").json()["items"][0]["nickname"] == "other"
+    assert c.get(path + "?q=oth").json()["items"][0]["id"] == str(other)
     assert c.get(path, headers={"X-21ID-Account": str(other)}).status_code == 409
     db = state.db
     db.auth_attempt.insert_one(
@@ -138,12 +141,19 @@ def test_app_manager_cannot_approve_or_delegate(portal):
         )
     )
     path = "/api/admin/apps/" + key
-    assert c.get("/api/admin/apps").json()[0]["id"] == key
+    assert c.get("/api/admin/apps").json()["items"][0]["id"] == key
     assert c.post(path + "/manager", json={"nickname": "student"}).status_code == 403
     assert c.post(path + "/approve").status_code == 403
     state.settings.global_admin_ids = str(me)
-    assert c.post(path + "/reject").is_success
+    seen = {"revision": c.get(path).json()["revision"]}
+    assert c.post(path + "/reject", json=seen).status_code == 422
+    assert c.post(path + "/suspend", json={"reason": "not live"}).status_code == 409
+    assert db.web_apps.find_one()["status"] == "pending"
+    body = {**seen, "reason": "broken callback"}
+    assert c.post(path + "/reject", json=body).is_success
     assert db.web_apps.find_one()["status"] == "rejected"
+    assert db.web_apps.find_one()["review_reason"] == "broken callback"
+    assert c.post(path + "/approve").status_code == 409
 
 
 def test_physical_print_snapshot_and_lifecycle(portal, monkeypatch):
@@ -160,7 +170,7 @@ def test_physical_print_snapshot_and_lifecycle(portal, monkeypatch):
     )
     db.web_campuses.insert_one({"_id": "TAS", "number": 1, "code": "TAS"})
     path = "/api/physical"
-    assert c.get(path + "?admin=true").status_code == 403
+    assert c.get("/api/admin/card-registry").status_code == 403
     payload = dict(
         version=c.get(path).json()["version"], approve=True, card_type="21ID Original"
     )
@@ -182,7 +192,10 @@ def test_physical_print_snapshot_and_lifecycle(portal, monkeypatch):
     key = str(row["_id"])
 
     def act(action, **kw):
-        return c.post(path + "/" + key, json=dict(action=action, **kw)).status_code
+        row = db.physical_cards.find_one({"_id": ObjectId(key)})
+        seen = revision(row, REVIEWED)
+        body = dict(action=action, reason="synthetic reason", revision=seen, **kw)
+        return c.post(path + "/" + key, json=body).status_code
 
     assert act("approve") == 403
     state.settings.global_admin_ids = str(me)
@@ -212,7 +225,9 @@ def test_physical_print_snapshot_and_lifecycle(portal, monkeypatch):
     db.physical_cards.update_one({}, {"$set": {"key_ref": "vault-private-reference"}})
     assert act("issue") == 200
     assert act("activate") == 200
-    assert "vault-private-reference" not in c.get(path + "?admin=true").text
+    detail = c.get("/api/admin/card-registry/" + key)
+    assert detail.json()["actions"] == ["revoke", "replace"]
+    assert "vault-private-reference" not in detail.text
     assert act("replace") == 200
     assert db.physical_cards.find_one()["status"] == "revoked"
     assert "open_subject" not in db.physical_cards.find_one()
@@ -396,7 +411,7 @@ def test_assigned_management_scope_and_global_authorization(portal):
 
     def check_assigned():
         scope = "?scope=assigned"
-        assert [a["id"] for a in c.get(apps + scope).json()] == [managed_app]
+        assert [a["id"] for a in c.get(apps + scope).json()["items"]] == [managed_app]
         assert c.get(apps + "/" + managed_app + scope).status_code == 200
         assert c.get(apps + "/" + unrelated_app + scope).status_code == 403
         assert [g["id"] for g in c.get(groups + scope).json()["rows"]] == ["assigned"]
@@ -406,7 +421,7 @@ def test_assigned_management_scope_and_global_authorization(portal):
     check_assigned()
     state.settings.global_admin_ids = str(me)
     check_assigned()
-    assert len(c.get(apps + "?scope=global").json()) == 2
+    assert c.get(apps + "?scope=global").json()["total"] == 2
     assert len(c.get(groups + "?scope=global").json()["rows"]) == 2
     assert c.get(apps + "/" + unrelated_app + "?scope=global").status_code == 200
     assert c.get(groups + "/unrelated?scope=global").json()["role"] == "admin"
@@ -428,7 +443,8 @@ def test_card_settings_require_admin_and_keep_issued_numbers(portal):
     assert c.post(path + "/waves", json=settings).status_code == 200
     assert c.get(path).json() == dict(
         campuses=[dict(name="TAS", code="TAS", number=1)],
-        waves=[dict(campus="TAS", wave="26_01_TAS", number=1)],
+        waves=[dict(campus="TAS", wave="26_01_TAS", number=1, cards=0, editable=True)],
+        missing=[],
         tribes=[],
     )
     card = dict(_id=me, student_id="01 001 001", document="DTAS 000001")
@@ -465,9 +481,13 @@ def test_physical_application_edge_cases(portal, monkeypatch):
     key = str(db.physical_cards.find_one()["_id"])
     state.settings.global_admin_ids = str(me)
 
-    def act(action, **kw):
-        return c.post(path + "/" + key, json=dict(action=action, **kw)).status_code
+    def act(action, reason="synthetic reason", **kw):
+        row = db.physical_cards.find_one({"_id": ObjectId(key)})
+        seen = revision(row, REVIEWED)
+        body = dict(action=action, reason=reason, revision=seen, **kw)
+        return c.post(path + "/" + key, json=body).status_code
 
+    assert act("reject", reason="") == 422
     assert act("replace") == 409  # nothing to revoke before approval
     assert act("reject") == 200
     assert act("approve") == 409  # terminal
