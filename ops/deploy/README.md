@@ -75,7 +75,8 @@ The database user of web-api needs the new collection rights listed in the web-a
 
 ## New environment names
 
-Empty or unset means the default. Secrets are set in Dokploy only.
+Omit optional settings to use their defaults. An empty value is not the same as omitting a
+boolean or number. Secrets are set in Dokploy only.
 
 | Service | Name | Note |
 | --- | --- | --- |
@@ -87,12 +88,13 @@ Empty or unset means the default. Secrets are set in Dokploy only.
 | auth-api | `DOCS_CLIENT_ID` | `21id-docs`; same value as web-app. |
 | auth-api | `LIMIT_TARGET_STARTS`, `KNOWN_SOURCE_SECONDS` | Sign-in limits; defaults `10`, `2592000`. |
 | web-app | `TRUSTED_PROXIES` | Default: loopback and private networks. Narrow it. |
-| web-app | `DOCS_ORIGIN`, `DOCS_CLIENT_ID` | `https://docs.21id.uz`, `21id-docs`. |
+| web-app | `DOCS_ORIGIN`, `DOCS_CLIENT_ID` | `https://docs.21id.uz`, `21id-docs`. Match `docsUrl` and `clientId` in auth-api's `docs/site/config.json` when changing the docs origin or client. |
+| web-app | `GLOBAL_ADMIN_IDS` | Comma-separated Mongo ObjectIds of portal operators. Set this for operators who review apps, actions, message templates and reports. |
 | web-app | `FACE_EMAIL_CODE` | `false`; `true` needs SMTP. |
 | web-app | `FACE_MODELS_DIR` | Host directory mounted at `/models`; default `./models`. |
 | bot | `WEBHOOK_BASE_URL`, `WEBHOOK_SECRET_TOKEN`, `WEBHOOK_SECRET_TOKEN_PREVIOUS`, `WEBHOOK_LISTEN_HOST`, `WEBHOOK_LISTEN_PORT` | Already read by the bot; now passed by its production compose file. |
 | docs | `DOCS_HOST`, `TRAEFIK_NETWORK`, `TRAEFIK_ENTRYPOINT`, `TRAEFIK_CERT_RESOLVER` | Use the server's real Traefik names. |
-| status | `STATUS_HOST`, `STATUS_CPUS`, `STATUS_MEMORY`, `TRAEFIK_*` | See the status README. |
+| status | `STATUS_HOST`, `STATUS_CPUS`, `STATUS_MEMORY`, `TRAEFIK_NETWORK`, `TRAEFIK_ENTRYPOINT`, `TRAEFIK_CERT_RESOLVER` | See the status README. |
 
 ## Trusted proxy CIDR
 
@@ -119,7 +121,8 @@ the smart-device calls from is not known. Restrict it to that address once it is
 Face ID stays off unless you decide to turn it on. To enable it, follow
 `docs/camera-sign-in.md` and the web-app README: provision the OpenCV YuNet and SFace ONNX files
 in `FACE_MODELS_DIR` (nothing is downloaded automatically), verify their origin and license, set
-`FACE_DETECTOR`, `FACE_RECOGNIZER`, both `*_SHA256` hashes, `FACE_ENCRYPTION_KEY` and a
+`FACE_DETECTOR`, `FACE_RECOGNIZER`, `FACE_DETECTOR_SHA256`, `FACE_RECOGNIZER_SHA256`,
+`FACE_ENCRYPTION_KEY` and a
 calibrated `FACE_THRESHOLD`, then set `FACE_ENABLED=true` and `FACE_SIGNIN_ENABLED=true`.
 The `web-api` user (65532) must be able to read the files.
 
