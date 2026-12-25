@@ -1,32 +1,16 @@
-.hub{display:grid;gap:12px;color:#e8e8ee}
-.hub-tabs{display:grid;grid-template-columns:1fr 1fr;background:#14141a;border-radius:12px;padding:4px;gap:4px}
-.hub-tabs button{background:none;border:0;color:#9a9aa8;padding:10px;border-radius:9px;font:inherit;font-weight:600;cursor:pointer}
-.hub-tabs button span{margin-left:6px;opacity:.7;font-weight:500}
-.hub-tabs button[aria-selected=true]{background:#2a2a34;color:#fff}
-.hub-tools{display:flex;gap:8px;flex-wrap:wrap}
-.hub-search{flex:1 1 200px;display:flex;align-items:center;gap:8px;background:#14141a;border-radius:10px;padding:0 12px;color:#9a9aa8}
-.hub-search input{flex:1;min-width:0;background:none;border:0;color:#fff;font:inherit;padding:10px 0;outline:0}
-.hub-refresh,.hub-manage{display:inline-flex;align-items:center;gap:6px;background:#14141a;color:#e8e8ee;border:0;border-radius:10px;padding:0 12px;min-height:40px;font:inherit;text-decoration:none;cursor:pointer}
-.hub-refresh:disabled{opacity:.6}
-.hub-filters{display:grid;gap:10px}
-.hub-campus{display:grid;gap:4px;font-size:.8rem;color:#9a9aa8}
-.hub-campus select{background:#14141a;color:#fff;border:1px solid #2a2a34;border-radius:10px;padding:0 12px;min-height:44px;font:inherit;font-size:1rem}
-.hub-heading{margin:6px 2px 0;font-size:1.5rem;font-weight:700;color:#fff}
-.hub-heading span{font-size:.95rem;font-weight:600;color:#9a9aa8;background:#14141a;border-radius:999px;padding:2px 10px;margin-left:6px;vertical-align:middle}
-.hub-chips{display:flex;gap:6px;overflow-x:auto;padding:2px 2px 4px;scroll-padding-left:2px}
-.hub-chips button{flex:none;background:#14141a;color:#c8c8d4;border:1px solid #2a2a34;border-radius:999px;padding:8px 14px;font:inherit;font-size:.85rem;cursor:pointer}
-.hub-chips button[aria-pressed=true]{background:#fff;color:#111}
-.hub-group h3{margin:8px 2px 6px;font-size:.78rem;text-transform:uppercase;letter-spacing:.06em;color:#9a9aa8}
-.hub-group ul{list-style:none;margin:0;padding:0;background:#14141a;border:1px solid #2a2a34;border-radius:16px;overflow:hidden}
-.hub-row{display:flex;align-items:center;gap:12px;padding:12px;min-height:56px;border-bottom:1px solid #2a2a34}
-.hub-icon{flex:none;display:grid;place-items:center;width:38px;height:38px;border-radius:11px;background:#23233a;color:#8ab4ff}
-.hub-text{flex:1;min-width:0;display:grid;gap:2px}
-.hub-row:last-child{border:0}
-.hub-title{overflow-wrap:anywhere;font-weight:600;color:#fff}
-.hub-text small{color:#9a9aa8}
-.hub-open{display:inline-flex;align-items:center;gap:4px;color:#fff;text-decoration:none;background:#2a2a34;border:1px solid #3a3a48;border-radius:10px;padding:8px 12px;min-height:36px;font-size:.85rem}
-.hub-empty{color:#9a9aa8;text-align:center;padding:24px 0}
-.hub button:focus-visible,.hub a:focus-visible{outline:2px solid #8ab4ff;outline-offset:2px}
-.hub-tabs{width:100%}
-.hub-open+.hub-open,.hub-row .hub-open{flex:none}
-@media (max-width:480px){.hub-row{padding:8px 10px;gap:8px}.hub-open{padding:6px 8px}}
+.hub { display: grid; gap: 12px; }
+.directory-filters.hub-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hub-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); overflow: hidden; }
+.hub-row { display: flex; align-items: center; gap: 12px; min-height: 68px; padding: 10px 14px; }
+.hub-row + .hub-row { border-top: 1px solid var(--line); }
+.hub-icon { display: grid; flex: none; place-items: center; width: 38px; height: 38px; border-radius: 11px; background: var(--accent-soft); color: var(--accent-text); }
+.hub-text { display: grid; flex: 1; justify-items: start; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.hub-description { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--muted); font-size: .86rem; }
+.hub-mine { color: var(--accent-text); }
+.hub-row .button { flex: none; }
+.hub-own { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 0 14px; }
+.hub-own summary { min-height: 44px; align-content: center; cursor: pointer; font-weight: 700; }
+.hub-own ul { margin: 0; padding: 0 0 12px 18px; overflow-wrap: anywhere; line-height: 1.8; }
+.hub-empty { margin: 0; padding: 24px 0; color: var(--muted); text-align: center; }
+.hub-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; }
+@media (max-width: 480px) { .hub-row { gap: 8px; padding: 8px 10px; } .hub-icon { display: none; } }

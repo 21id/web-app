@@ -1,10 +1,11 @@
-import { lazy, Suspense, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { CreditCard, ExternalLink, Globe2, Info, RotateCw } from 'lucide-react'
+import { ExternalLink, Globe2, Info, RotateCw } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
-import type { Save, Student } from '../api'
+import { api } from '../api'
+import type { Student } from '../api'
 import { VerificationCode } from './verify'
-import { Button, Dialog, Empty, Heading, Panel } from '../components/ui'
+import { Button, Dialog, Heading, Panel } from '../components/ui'
 import { publicProfileUrl } from './public-profile'
 import { PhysicalIssuance } from './issuance'
 import { useT } from '../i18n'
@@ -26,6 +27,43 @@ const CardArtwork = lazy(async () => {
 })
 
 type IssuedCard = NonNullable<Student['card']>
+
+/** Issues the card (idempotent). Returns '' once it exists, otherwise why it could not be issued. */
+export async function issueCard(account: string, reload: () => Promise<void>): Promise<string> {
+  try {
+    const { card_error } = await api<{ card_error: string | null }>('/onboarding/complete', 'POST', undefined, account)
+    if (card_error) return card_error
+    await reload()
+    return ''
+  } catch {
+    return 'failed'
+  }
+}
+
+export function useCardIssue(student: Student, reload: () => Promise<void>) {
+  const [error, setError] = useState('')
+  const missingCard = !student.card
+  const issue = useCallback(() => {
+    setError('')
+    void issueCard(student.id, reload).then(setError)
+  }, [student.id, reload])
+  useEffect(() => { if (missingCard) issue() }, [missingCard, issue])
+  return { error, retry: issue }
+}
+
+const issueErrors: Record<string, string> = {
+  card_not_configured: 'Your campus or wave is not set up for cards yet. An admin has to add it. You can ask through Help in the bot.',
+  card_numbers_exhausted: 'There are no card numbers left for your wave. Please ask an admin through Help in the bot.',
+}
+
+export function CardIssueState({ error, retry }: { error: string; retry: () => void }) {
+  const t = useT()
+  if (!error) return <p role="status" className="muted">{t('Issuing your card…')}</p>
+  return <>
+    <p className="notice" role="alert">{t(issueErrors[error] ?? 'We could not issue your card. Please try again.')}</p>
+    <Button icon={RotateCw} onClick={retry}>{t('Try again')}</Button>
+  </>
+}
 
 function CardValue({ x, y, width, value }: { x: number; y: number; width: number; value?: string }) {
   const text = value || missing
@@ -142,10 +180,10 @@ function CardBack({ student, card, active }: { student: Student; card: IssuedCar
   </div>
 }
 
-export function CardPage({ student, save, busy }: { student: Student; save: Save; busy: boolean }) {
+export function CardPage({ student, reload }: { student: Student; reload: () => Promise<void> }) {
   const t = useT()
   const [tab, setTab] = useState<Tab>(initialTab)
-  const [confirmIssue, setConfirmIssue] = useState(false)
+  const issue = useCardIssue(student, reload)
   const [expanded, setExpanded] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [verificationInfo, setVerificationInfo] = useState(false)
@@ -214,6 +252,7 @@ export function CardPage({ student, save, busy }: { student: Student; save: Save
         {viewport}
         <footer><p>{t('Drag to rotate or tap to flip.')}</p><Button icon={RotateCw} onClick={flip}>{back ? t('Show front') : t('Show back')}</Button></footer>
       </Dialog> : viewport}
+      {!student.photo_url && <p className="muted">{t('Your card shows your initials until you add a photo.')} <a href="/">{t('Add a photo')}</a></p>}
       <div className="id-card-actions">
         <Button icon={RotateCw} variant="primary" aria-controls="student-card" onClick={flip}>{back ? t('Show front') : t('Show back & QR')}</Button>
         <Button icon={Globe2} onClick={() => setShareOpen(true)}>{t('Public profile')}</Button>
@@ -231,19 +270,7 @@ export function CardPage({ student, save, busy }: { student: Student; save: Save
           <p>{t('Show this code when someone needs to verify your student card. The code can be used once and expires after 60 seconds.')}</p>
         </Dialog>}
       </Panel>
-    </div> : <>
-      <Panel className="center-panel">
-        <Empty icon={CreditCard} title={t('Issue your digital card')}>{t('Use your card to verify your School 21 student identity.')}</Empty>
-        <Button icon={CreditCard} variant="primary" disabled={busy} onClick={() => setConfirmIssue(true)}>{busy ? t('Issuing…') : t('Issue digital card')}</Button>
-      </Panel>
-      {confirmIssue && <Dialog title={t('Issue your digital card?')} close={() => setConfirmIssue(false)}>
-        <p>{t('Your card will be assigned a document number and will appear here.')}</p>
-        <div className="dialog-actions">
-          <Button onClick={() => setConfirmIssue(false)}>{t('Cancel')}</Button>
-          <Button variant="primary" onClick={() => { setConfirmIssue(false); void save('/card', 'POST', {}) }}>{t('Confirm issuance')}</Button>
-        </div>
-      </Dialog>}
-    </>}
+    </div> : <Panel className="center-panel"><CardIssueState {...issue} /></Panel>}
   </>
   const select = (next: Tab) => {
     setTab(next)

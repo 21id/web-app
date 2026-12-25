@@ -1,20 +1,16 @@
 import { useState } from 'react'
-import { BookUser, Globe, ShieldCheck, AppWindow, ChevronRight, CreditCard, Ellipsis, KeyRound, Laptop, Link2, ScanLine, UserRound, Users, UsersRound } from 'lucide-react'
+import { Globe, ShieldCheck, AppWindow, ChevronRight, CreditCard, Ellipsis, KeyRound, Laptop, Link2, ScanLine, Search, UserRound, Users } from 'lucide-react'
 import type { Student } from '../api'
 import { useT } from '../i18n'
 import { Avatar, Brand, Dialog } from './ui'
 
 interface NavLink { href: string; text: string; icon: typeof UserRound; short?: string }
 
-const peersLink: NavLink = { href: '/peers', text: 'Peers', icon: Users }
 const mainLinks: NavLink[] = [
   { href: '/', text: 'Profile', icon: UserRound },
   { href: '/card', text: 'Student card', short: 'Card', icon: CreditCard },
-  peersLink,
-  { href: '/communities', text: 'Communities', short: 'Catalog', icon: UsersRound },
-  { href: '/directory', text: 'Search', icon: BookUser },
+  { href: '/search', text: 'Search', icon: Search },
 ]
-const mobileLinks = [mainLinks[0], mainLinks[1], mainLinks[4], mainLinks[3]]
 
 const moreLinks: NavLink[] = [
   { href: '/public-profile', text: 'Public profile', icon: Globe },
@@ -34,10 +30,10 @@ export function AccountNavigation({ path, student }: { path: string; student: St
   const t = useT()
   const [moreOpen, setMoreOpen] = useState(false)
   const accountLinks = student.global_admin ? [...moreLinks, adminLink] : moreLinks
-  const sheetLinks = [peersLink, ...accountLinks]
-  const navPath = path === '/physical' || path.startsWith('/physical/') ? '/card' : path
+  const navPath = path === '/physical' || path.startsWith('/physical/') ? '/card'
+    : path === '/communities' || path.startsWith('/students/') ? '/search' : path
   const active = [...mainLinks, ...accountLinks].sort((a, b) => b.href.length - a.href.length).find(({ href }) => navPath === href || href !== '/' && navPath.startsWith(href + '/'))?.href ?? navPath
-  const onMorePage = sheetLinks.some(({ href }) => href === active)
+  const onMorePage = accountLinks.some(({ href }) => href === active)
 
   return <>
     <aside className="sidebar">
@@ -51,8 +47,8 @@ export function AccountNavigation({ path, student }: { path: string; student: St
       <a href="/" className="home-link"><Brand /></a>
       <a href="/scan" className="icon-button mobile-scan" aria-label={t('Scan sign-in QR')} aria-current={active === '/scan' ? 'page' : undefined}><ScanLine size={22} aria-hidden /></a>
     </header>
-    <nav className="mobile-nav glass" style={{ gridTemplateColumns: 'repeat(5, minmax(0, 1fr))' }} aria-label={t('Student account')}>
-      {mobileLinks.map(({ href, text, short, icon: Icon }) => <a key={href} className="mobile-nav-item" style={{ minWidth: 0 }} href={href} aria-label={short ? t(text) : undefined} aria-current={href === active ? 'page' : undefined}>
+    <nav className="mobile-nav glass" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }} aria-label={t('Student account')}>
+      {mainLinks.map(({ href, text, short, icon: Icon }) => <a key={href} className="mobile-nav-item" style={{ minWidth: 0 }} href={href} aria-label={short ? t(text) : undefined} aria-current={href === active ? 'page' : undefined}>
         <span className="mobile-nav-icon"><Icon size={20} aria-hidden /></span><span style={labelStyle}>{t(short ?? text)}</span>
       </a>)}
       <button className="mobile-nav-item" type="button" data-active={onMorePage} style={{ minWidth: 0 }} aria-haspopup="dialog" aria-expanded={moreOpen} aria-controls={moreOpen ? 'mobile-more' : undefined} onClick={() => setMoreOpen(true)}>
@@ -61,7 +57,7 @@ export function AccountNavigation({ path, student }: { path: string; student: St
     </nav>
     {moreOpen && <Dialog id="mobile-more" title={t('More')} className="mobile-sheet glass" close={() => setMoreOpen(false)}>
       <nav className="mobile-more-links" aria-label={t('More account options')}>
-        {sheetLinks.map(({ href, text, icon: Icon }) => <a key={href} href={href} aria-current={href === active ? 'page' : undefined}>
+        {accountLinks.map(({ href, text, icon: Icon }) => <a key={href} href={href} aria-current={href === active ? 'page' : undefined}>
           <span className="tile-icon"><Icon size={19} aria-hidden /></span><span>{t(text)}</span><ChevronRight size={17} aria-hidden />
         </a>)}
       </nav>
