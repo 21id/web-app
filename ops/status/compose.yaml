@@ -1,0 +1,44 @@
+name: 21id-status
+
+# Public status page. Deploy as its own Dokploy compose application; see README.md.
+services:
+  uptime-kuma:
+    image: louislam/uptime-kuma:2.5.13@sha256:d4cc60d8f4f2b103425ae4206ddbb2f2cc8f01b3280c7b9f9b4f1a5dc9eb279e
+    restart: unless-stopped
+    volumes:
+      - uptime-kuma-data:/app/data
+    networks: [proxy]
+    healthcheck:
+      test: ["CMD", "extra/healthcheck"]
+      interval: 60s
+      timeout: 30s
+      retries: 5
+      start_period: 180s
+    deploy:
+      resources:
+        limits:
+          cpus: ${STATUS_CPUS:-0.50}
+          memory: ${STATUS_MEMORY:-512M}
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=${TRAEFIK_NETWORK:?set the Traefik network name}
+      - traefik.http.routers.21id-status.rule=Host(`${STATUS_HOST:-status.21id.uz}`)
+      - traefik.http.routers.21id-status.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}
+      - traefik.http.routers.21id-status.tls=true
+      - traefik.http.routers.21id-status.tls.certresolver=${TRAEFIK_CERT_RESOLVER:?set the certificate resolver name}
+      - traefik.http.services.21id-status.loadbalancer.server.port=3001
+
+volumes:
+  uptime-kuma-data:
+
+networks:
+  proxy:
+    external: true
+    name: ${TRAEFIK_NETWORK:?set the Traefik network name}

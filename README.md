@@ -19,7 +19,10 @@ Grant the portal collection-scoped privileges in the shared database. The bot an
 | --- | --- |
 | Read, write, and `createIndex` | Existing portal collections (explicit collection names, not a `web_*` wildcard), `physical_cards` |
 | `find`, `insert`, `update`, `remove` | `web_community_groups` |
-| `find`, `insert`, `update` | `web_peer_visibility`, `web_school_tribe_memberships` |
+| `find`, `insert`, `update` | `web_school_tribe_memberships`, `community_suggestions` |
+| `find`, `insert`, `remove`, and `createIndex` | `user_blocks` |
+| `find`, `insert`, and `createIndex` | `peer_actions` |
+| `find`, `update` | `notification_pauses` |
 | `find`, `update` | `web_community_join_links` |
 | `find`, `insert` | `web_community_join_link_jobs` |
 | Read, insert, and `createIndex` | `admin_audit`, `community_drafts` |
@@ -34,7 +37,7 @@ Set `GLOBAL_ADMIN_IDS` to the comma-separated Mongo ObjectIds of the portal oper
 
 ## Community features: Git-only release
 
-Community grouping, opt-in peer discovery, useful chats, owner-private join links
+Community grouping, the signed-in student directory, useful chats, owner-private join links
 and automatic tribe membership are documented in
 [docs/community-features.md](docs/community-features.md), including the API
 contract, privacy rules and collection-scoped bot privileges. This feature release
@@ -117,6 +120,6 @@ Signed-in history comes from consent grants in audit. Disconnect revokes the Hyd
 
 ### Public student profiles
 
-Students manage their page from Public profile. A nickname-only page is available by default. Students can publish their name, photo, and ordered profile modules. The portal serves `/@nickname` and keeps older `/p/<card-id>` links working. Both use the same publication settings.
+Students manage their page from Public profile. Pages are unpublished by default and then look the same as unknown students. Students can publish their name, photo, and ordered profile modules. The portal serves `/@nickname` and keeps older `/p/<card-id>` links working. Both use the same publication settings.
 
 Include [nginx.public-profiles.conf](nginx.public-profiles.conf) in the existing HTTPS server block for `21id.uz`. Use `@student_profile` as the fallback after existing site routes and static files, for example `try_files $uri $uri/ @student_profile;` on a static site. The fallback forwards short links such as `https://21id.uz/alex` to their public page on the portal.

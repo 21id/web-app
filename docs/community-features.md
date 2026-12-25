@@ -30,14 +30,27 @@ instructions alone are not authorization to run them.
   Each chat contains community ID, title and a nullable/omitted `url`: only a
   validated public `https://t.me/<username>` permalink is returned, never an
   invitation URL, Telegram ID or member list.
-- Peer discovery is off by default. `GET` and `PATCH /api/peers/visibility`
-  read/change only the caller's `{ "visible": boolean }` preference.
-  `GET /api/peers?q=...` requires sign-in and accepts only an exact school login
-  or `@Telegram_username`, case-insensitively; it is rate-limited and is not a
-  prefix search or directory. At most one verified, opted-in peer is returned,
-  containing nickname and an optional published-profile URL. Telegram IDs,
-  email addresses and private profile fields are not returned. Publication of a
-  public profile and discovery consent are independent settings.
+- Signed-in students can search each other; there is no opt-in. A student is
+  searchable once verified and `search_enabled_at` has passed (only the bot sets
+  it). `GET /api/directory` matches a nickname prefix, an exact `@username` (only
+  while the owner shares Telegram and neither side blocked the other; not offered
+  to OAuth apps) or a published name, filters by campus, wave, tribe and `parallel`
+  (`core`|`intensive`), and pages with an opaque `after` cursor.
+  `GET /api/directory/facets` counts campuses, waves and tribes. Both are
+  rate-limited per student. A real name appears, and matches search, only when the
+  owner publishes it on the public profile.
+- `GET /api/students/{nickname}` adds contacts and profile modules. Telegram
+  username is shared with students unless the owner hides it; phone and other
+  contacts are private unless the owner opens them. A hidden username does not
+  match search. A student the owner blocked sees no contacts and cannot act.
+- `POST /api/students/{nickname}/actions` queues `notify`, `request_contact` or
+  `share_contact` in `peer_actions` for the bot: one per kind and recipient and 20
+  in total per 24 hours. Paused senders are refused.
+- `/api/me/contacts`, `/api/me/blocks` and `/api/me/security-events` manage the
+  student's own sharing, blocks and history.
+- `GET /api/communities/search` searches listed communities by title, category and
+  description. `POST /api/communities/suggestions` stores a suggestion for admin
+  review, at most 5 per 24 hours.
 - `GET /api/peers/chats` returns only the caller's recorded current memberships:
   community ID, title and optional recorded join time. Telegram delivers new
   membership events, not an importable full roster. Old/unobserved memberships
@@ -110,7 +123,10 @@ are incremental privileges in addition to existing application permissions:
 | Collection | Portal actions | Bot actions |
 | --- | --- | --- |
 | `web_community_groups` | `find`, `insert`, `update`, `remove` | None |
-| `web_peer_visibility` | `find`, `insert`, `update` | None |
+| `peer_actions` | `find`, `insert` | `find`, `insert`, `update` |
+| `user_blocks` | `find`, `insert`, `remove` | `find`, `insert` |
+| `community_suggestions` | `find`, `insert`, `update` | None |
+| `notification_pauses` | `find`, `update` | `find`, `insert` |
 | `web_community_join_links` | `find`, `update` | `find`, `insert`, `update` |
 | `web_community_join_link_jobs` | `find`, `insert` | `find`, `update` |
 | `web_community_join_requests` | None | `find`, `insert`, `update` |
@@ -129,8 +145,12 @@ runs `cards.indexes`: for these release features, the portal identity needs
 `createIndex` on `user`, `community_membership`, `chat`, `web_tribes`,
 `web_school_tribe_memberships` and `web_community_join_link_jobs`. It creates:
 
-- `user`: `(is_verified, nickname)`, `(is_verified, telegram_username)` and
-  `(is_verified, campus.short_name)`;
+- `user`: `(is_verified, nickname)`, `(is_verified, telegram_username)`,
+  `(is_verified, campus.short_name)` and
+  `(is_verified, nickname, _id, search_enabled_at)`;
+- `peer_actions`: `(from_user_id, created_at descending)` and `(status, created_at)`;
+- `user_blocks`: unique `(user_id, blocked_kind, blocked_id)`;
+- `community_suggestions`: `(user_id, created_at descending)`;
 - `community_membership`: `(user_id, is_current)`;
 - `chat`: `(listed, category)`;
 - `web_tribes`: unique `(campus, name)`;
