@@ -1,6 +1,8 @@
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from .client_ip import TRUSTED_PROXIES
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -11,12 +13,18 @@ class Settings(BaseSettings):
     mini_key: str = Field(pattern="^[a-f0-9]{64}$")
     widget_key: str = Field(pattern="^[a-f0-9]{64}$")
     bot_username: str
+    # Public numeric bot id (the part of the token before the colon).
+    telegram_bot_id: int | None = Field(default=None, gt=0)
     hydra_admin: str = "http://hydra:4445"
     s3_endpoint: str
     s3_region: str
     s3_bucket: str
     auth_internal: str = "http://auth-api:8000"
+    docs_origin: str = "https://docs.21id.uz"
+    docs_client_id: str = "21id-docs"
     redis_url: str = "redis://redis:6379/0"
+    # Comma-separated addresses whose X-Forwarded-For is believed.
+    trusted_proxies: str = TRUSTED_PROXIES
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_login: str = ""
@@ -30,6 +38,7 @@ class Settings(BaseSettings):
     face_recognizer_sha256: str = ""
     face_encryption_key: str = ""
     face_room_standalone: bool = False
+    face_email_code: bool = False
     face_threshold: float | None = Field(default=None, gt=0, le=1)
     global_admin_ids: str = ""
     hardware_portal_token: str = ""
