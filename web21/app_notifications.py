@@ -188,8 +188,6 @@ def submit(app_id: UUID, payload: TemplateCreate, request: Request):
     if not app:
         raise HTTPException(404, "Approved owned application not found")
     pending = {"app_id": str(app_id), "status": "pending"}
-    if state.db.web_app_notice_templates.count_documents(pending) >= PENDING_LIMIT:
-        raise Problem(429, "too_many_templates", "Wait for the review first")
     row = {
         "_id": str(uuid4()),
         "app_id": str(app_id),
@@ -198,7 +196,25 @@ def submit(app_id: UUID, payload: TemplateCreate, request: Request):
         "status": "pending",
         "created_at": now(),
     }
-    state.db.web_app_notice_templates.insert_one(row)
+
+    def add(session):
+        db = state.db
+        # Concurrent submits conflict on this write, so the count cannot be stale.
+        db.web_app_notice_quotas.update_one(
+            {"_id": "pending:" + str(app_id)},
+            {
+                "$inc": {"count": 1},
+                "$set": {"expires_at": now() + timedelta(days=1)},
+            },
+            upsert=True,
+            session=session,
+        )
+        templates = db.web_app_notice_templates
+        if templates.count_documents(pending, session=session) >= PENDING_LIMIT:
+            raise Problem(429, "too_many_templates", "Wait for the review first")
+        templates.insert_one(row, session=session)
+
+    transaction(state.db, add)
     app_event(request, "app.template.submit", str(app_id), template_id=row["_id"])
     return view(state.db, row)
 

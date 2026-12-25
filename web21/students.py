@@ -150,7 +150,7 @@ def reachable(user):
 
 
 def find_student(db, nickname, viewer=None):
-    """A searchable student, or one who asked the viewer for their contacts."""
+    """A searchable student, or one who recently asked the viewer for their contacts."""
     user = db.user.find_one({"nickname": nickname.lower(), "is_verified": True})
     if user and (
         db.user.find_one({"_id": user["_id"], **searchable()}, {"_id": 1})
@@ -160,6 +160,8 @@ def find_student(db, nickname, viewer=None):
                 "from_user_id": user["_id"],
                 "to_user_id": viewer,
                 "kind": "request_contact",
+                "status": "done",
+                "created_at": {"$gt": now() - timedelta(days=7)},
             },
             {"_id": 1},
         )

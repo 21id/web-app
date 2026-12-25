@@ -13,7 +13,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException
 
 from . import face_engine, security_events
-from .client_ip import client_ip
+from .client_ip import client_ip, ip_group
 from .onboarding import (
     Code,
     Nickname,
@@ -214,7 +214,7 @@ def _cooldown(state, key, seconds):
 
 
 def _budgets(request, nickname, budgets):
-    ip = digest(client_ip(request))
+    ip = digest(ip_group(client_ip(request)))
     return [
         (key.format(nickname=nickname, ip=ip), window, allowed)
         for key, window, allowed in budgets
@@ -282,7 +282,7 @@ def _second_factor(request, response, row):
     if not second_factor_ready(state):
         raise FaceError("email_unavailable")
     _cooldown(state, "face-email:" + nick, 60)
-    _cooldown(state, "face-email-ip:" + digest(client_ip(request)), 3)
+    _cooldown(state, "face-email-ip:" + digest(ip_group(client_ip(request))), 3)
     code = f"{secrets.randbelow(1000000):06d}"
     db.web_logins.update_one(
         {"_id": row["_id"], "state": "checking"},
@@ -317,7 +317,7 @@ def start(payload: Start, request: Request, response: Response):
     if not available(state.settings):
         raise FaceError("face_unavailable")
     nick = payload.nickname.lower()
-    cooldown = f"face:{nick}:{digest(client_ip(request))}"
+    cooldown = f"face:{nick}:{digest(ip_group(client_ip(request)))}"
     if payload.enroll:
         device, _, user = current(request)
         if user["nickname"] != nick:

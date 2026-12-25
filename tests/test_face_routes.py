@@ -216,3 +216,13 @@ def test_capture_digests_expire(enrolled):
     assert index["expireAfterSeconds"] == face.CAPTURE_RETENTION.total_seconds()
     stamp = app.state.db.web_face_captures.find_one()["at"]
     assert now() - stamp < timedelta(minutes=1)
+
+
+def test_one_ipv6_network_shares_a_budget(monkeypatch):
+    monkeypatch.setattr(face, "client_ip", lambda address: address)
+
+    def keys(address):
+        return face._budgets(address, "student", face.START_BUDGETS)
+
+    assert keys("2001:db8:1:2::1") == keys("2001:db8:1:2:ffff::9")
+    assert keys("2001:db8:1:2::1") != keys("2001:db8:1:3::1")

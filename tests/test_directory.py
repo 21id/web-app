@@ -252,6 +252,7 @@ def test_contact_can_be_shared_with_a_requester_not_yet_searchable(signed_in):
         {
             "_id": "request",
             "kind": "request_contact",
+            "status": "done",
             "from_user_id": other,
             "to_user_id": uid,
             "created_at": now(),
@@ -292,6 +293,7 @@ def test_only_the_asked_student_can_open_a_not_yet_searchable_requester(signed_i
             {
                 "_id": "to-me",
                 "kind": "request_contact",
+                "status": "done",
                 "from_user_id": requester,
                 "to_user_id": uid,
                 "created_at": now(),
@@ -299,6 +301,7 @@ def test_only_the_asked_student_can_open_a_not_yet_searchable_requester(signed_i
             {
                 "_id": "to-another",
                 "kind": "request_contact",
+                "status": "done",
                 "from_user_id": stranger,
                 "to_user_id": requester,
                 "created_at": now(),
@@ -310,6 +313,25 @@ def test_only_the_asked_student_can_open_a_not_yet_searchable_requester(signed_i
     assert card["contacts"] == {"telegram": "alice_tg", "phone": None, "other": []}
     assert c.get("/api/students/bob").status_code == 404
     assert nicknames(c.get("/api/directory")) == []
+
+
+def test_only_a_recent_delivered_request_opens_a_hidden_requester(signed_in):
+    c, db, uid = signed_in
+    other = student(db, "alice", searchable=False)
+    db.peer_actions.insert_one(
+        {
+            "_id": "request",
+            "kind": "request_contact",
+            "from_user_id": other,
+            "to_user_id": uid,
+            "status": "failed",
+            "created_at": now(),
+        }
+    )
+    assert c.get("/api/students/alice").status_code == 404
+    old = {"status": "done", "created_at": now() - timedelta(days=8)}
+    db.peer_actions.update_one({}, {"$set": old})
+    assert c.get("/api/students/alice").status_code == 404
 
 
 @pytest.mark.parametrize("alice_blocks", [True, False])

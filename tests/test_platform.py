@@ -467,7 +467,10 @@ def test_ordinary_values_are_not_links(value):
     assert not app_notifications.URL_VALUE.search(value)
 
 
-def test_pending_templates_are_capped(world):
+def test_pending_templates_are_capped(world, monkeypatch):
+    monkeypatch.setattr(
+        app_notifications, "transaction", lambda db, operation: operation(None)
+    )
     client = world.client
     client.post("/api/login", json=signed())
     mine = world.application(owner=world.sender)
@@ -478,6 +481,29 @@ def test_pending_templates_are_capped(world):
     assert refused.json()["code"] == "too_many_templates"
     events = world.db.security_events
     assert events.count_documents({"action": "app.template.submit"}) == 5
+
+
+def test_template_cap_is_checked_inside_the_transaction(world, monkeypatch):
+    client = world.client
+    client.post("/api/login", json=signed())
+    mine = world.application(owner=world.sender)
+    templates = world.db.web_app_notice_templates
+
+    def after_others(db, operation):
+        # Other submits commit between this request's start and its transaction.
+        templates.insert_many(
+            [
+                {"_id": str(uuid4()), "app_id": mine["_id"], "status": "pending"}
+                for _ in range(app_notifications.PENDING_LIMIT)
+            ]
+        )
+        return operation(None)
+
+    monkeypatch.setattr(app_notifications, "transaction", after_others)
+    path = f"/api/apps/{mine['_id']}/notification-templates"
+    refused = client.post(path, json={"text": "Hi", "fields": {}})
+    assert refused.json()["code"] == "too_many_templates"
+    assert templates.count_documents({}) == app_notifications.PENDING_LIMIT
 
 
 def test_template_decision_needs_the_seen_content(world):

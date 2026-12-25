@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
 
 from . import face_engine, security_events
-from .client_ip import client_ip
+from .client_ip import client_ip, ip_group
 from .sessions import attach, current, now, require_recent, session
 
 router = APIRouter(prefix="/api")
@@ -26,7 +26,7 @@ DAY = 86400
 SENDS_PER_SOURCE = 10
 SENDS_PER_NICKNAME = 40
 SENDS_PER_IP = 100
-FAILURES_PER_IP = 50
+FAILURES_PER_SOURCE = 25
 # Start the expiry together with the counter, so it can never be left without one.
 SPEND = (
     "local used = redis.call('INCR', KEYS[1]) "
@@ -181,8 +181,8 @@ def start(payload: Nickname, request: Request, response: Response):
     ):
         raise HTTPException(503, "School email sign-in is not configured")
     nick = payload.nickname.lower()
-    source = digest(client_ip(request))
-    check_budget(state, "email-fail-ip:" + source, FAILURES_PER_IP)
+    source = digest(ip_group(client_ip(request)))
+    check_budget(state, f"email-fail:{nick}:{source}", FAILURES_PER_SOURCE)
     sends = (
         (f"email-send:{nick}:{source}", SENDS_PER_SOURCE),
         ("email-send:" + nick, SENDS_PER_NICKNAME),
@@ -250,9 +250,9 @@ def complete(request, response, row):
 def verify(payload: Code, request: Request, response: Response):
     state = request.app.state
     query = {**match(request, payload.id), "method": "email", "tries": {"$gt": 0}}
-    address = digest(client_ip(request))
-    source = "email-fail-ip:" + address
-    check_budget(state, source, FAILURES_PER_IP)
+    address = digest(ip_group(client_ip(request)))
+    # A valid challenge is bounded by its own `tries`, so a correct code is never
+    # refused for failures elsewhere; the nickname+IP budget stops new challenges.
     row = state.db.web_logins.find_one_and_update(query, {"$inc": {"tries": -1}})
     if not row or not hmac.compare_digest(
         row["mac"], mac(state, payload.id, payload.code)
@@ -261,7 +261,7 @@ def verify(payload: Code, request: Request, response: Response):
             # An unknown id guesses nothing: throttle it, never charge the shared address.
             limited(state, "email-unknown:" + address, 1)
         else:
-            spend_budget(state, source)
+            spend_budget(state, f"email-fail:{row['nickname']}:{address}")
             record_event(state.db, row["nickname"], "email.verify", "failed")
             user = state.db.user.find_one({"nickname": row["nickname"]}, {"_id": 1})
             security_events.write(

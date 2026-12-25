@@ -210,7 +210,8 @@ def test_send_is_private_opt_in_idempotent_and_revocable(monkeypatch):
     assert error.value.status_code == 404
 
 
-def test_owner_can_reload_templates_with_ids_and_review_status():
+def test_owner_can_reload_templates_with_ids_and_review_status(monkeypatch):
+    monkeypatch.setattr(notices, "transaction", lambda db, operation: operation(None))
     owner = ObjectId()
     state = SimpleNamespace(db=mongomock.MongoClient(tz_aware=True).db)
     app_id = uuid4()

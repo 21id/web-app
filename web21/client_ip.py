@@ -5,7 +5,7 @@ to the first address that is not one, so a visitor cannot choose their own IP.
 """
 
 from functools import lru_cache
-from ipaddress import ip_address, ip_network
+from ipaddress import IPv6Address, IPv6Network, ip_address, ip_network
 
 from fastapi import Request
 
@@ -24,6 +24,14 @@ def _address(value: str):
     except ValueError:
         return None
     return getattr(address, "ipv4_mapped", None) or address
+
+
+def ip_group(value: str) -> str:
+    """The unit to budget: one visitor usually holds a whole IPv6 /64."""
+    address = _address(value)
+    if not isinstance(address, IPv6Address):
+        return value
+    return str(IPv6Network((int(address) >> 64 << 64, 64)))
 
 
 def client_ip(request: Request) -> str:

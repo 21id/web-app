@@ -229,11 +229,32 @@ def test_unknown_ids_do_not_spend_the_shared_address(client, monkeypatch):  # no
     proxied(monkeypatch)
     who = visitor("203.0.113.1")
     bogus = {"id": "0" * 36, "code": "000000"}
-    for _ in range(onboarding.FAILURES_PER_IP + 1):
+    for _ in range(onboarding.FAILURES_PER_SOURCE + 1):
         redis.clock += 2
         assert who.post("/api/email/verify", json=bogus).status_code == 400
     assert who.post("/api/email/verify", json=bogus).status_code == 429
     assert who.post("/api/email/start", json={"nickname": "student"}).is_success
+
+
+def test_shared_address_failures_do_not_reject_a_correct_code(client, monkeypatch):  # noqa: F811
+    redis, sent = mail(client, monkeypatch)
+    proxied(monkeypatch)
+    who, attacker = visitor("203.0.113.1"), visitor("203.0.113.1")
+
+    def start(client, nickname):
+        redis.clock += 61
+        return client.post("/api/email/start", json={"nickname": nickname})
+
+    row = start(who, "student").json()
+    code = sent[-1]
+    for _ in range(onboarding.FAILURES_PER_SOURCE // 5):
+        other = start(attacker, "peer").json()
+        for _ in range(5):
+            wrong = f"{(int(sent[-1]) + 1) % 1000000:06d}"
+            attacker.post("/api/email/verify", json={**other, "code": wrong})
+    assert start(attacker, "peer").status_code == 429
+    done = who.post("/api/email/verify", json={**row, "code": code})
+    assert done.json() == {"status": "ready"}
 
 
 def test_budget_expires(client, monkeypatch):  # noqa: F811

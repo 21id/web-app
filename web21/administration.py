@@ -5,9 +5,10 @@ import json
 import re
 from collections import Counter
 from contextvars import ContextVar
+from datetime import timedelta
 from itertools import islice
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -507,11 +508,20 @@ def request_change(key: UUID, payload: apps.Application, request: Request):
     developers.check_scopes(state, payload.scopes)
     if row["status"] != "approved":
         raise HTTPException(409, "Edit pending applications on the student apps page")
-    state.db.web_apps.update_one(
-        {"_id": str(key), "status": "approved"},
+    if not state.db.web_apps.update_one(
+        {"_id": str(key), "status": "approved", **unheld()},
         {"$set": {"change": payload.model_dump()}},
-    )
+    ).matched_count:
+        raise revision_changed()
     audit(state, actor, "app.change_request", key)
+
+
+# Decisions that change Hydra hold the row first, so it cannot move under them.
+HYDRA_ACTIONS = ("reviewed", "unreviewed", "suspend", "restore", "accept-change")
+
+
+def unheld():
+    return {"review_hold.until": {"$not": {"$gt": now()}}}
 
 
 class Review(Input):
@@ -554,6 +564,23 @@ def review(
     if action in NEEDS_REVISION:
         query.update(matching(row, REVIEWED))
     update: dict = {}
+    hold = None
+    if action in HYDRA_ACTIONS:
+        hold = str(uuid4())
+        # Expires, so a crashed worker cannot block reviews for good.
+        if not state.db.web_apps.update_one(
+            {**query, **matching(row, REVIEWED), **unheld()},
+            {
+                "$set": {
+                    "review_hold": {"id": hold, "until": now() + timedelta(minutes=2)}
+                }
+            },
+        ).matched_count:
+            raise revision_changed()
+        query["review_hold.id"] = hold
+    elif action != "approve":
+        query.update(unheld())
+    applied = False
     try:
         if action == "approve":
             developers.check_scopes(state, row["scopes"])
@@ -617,6 +644,16 @@ def review(
         raise HTTPException(
             502, "OAuth registration failed. Check the client in Hydra."
         ) from None
+    else:
+        applied = True
+    finally:
+        if hold and not applied:
+            state.db.web_apps.update_one(
+                {"_id": str(key), "review_hold.id": hold},
+                {"$unset": {"review_hold": ""}},
+            )
+    if hold:
+        update.setdefault("$unset", {})["review_hold"] = ""
     if update and not state.db.web_apps.update_one(query, update).matched_count:
         raise revision_changed()
     if action in ("reject", "suspend", "accept-change"):

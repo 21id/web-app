@@ -7,6 +7,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from web21 import administration
 from web21.admin_students import indexes
 from web21.sessions import now
 
@@ -261,6 +262,40 @@ def test_application_changed_after_opening_is_not_accepted(admin):
     response = c.post(path + "/accept-change", json=body)
     assert response.json()["code"] == "revision_changed"
     assert state.db.web_apps.find_one()["name"] == "App"
+
+
+def test_stale_review_never_reaches_hydra(admin, monkeypatch):
+    c, state, _, other = admin
+    key = str(uuid4())
+    state.db.web_apps.insert_one(
+        dict(
+            _id=key,
+            owner=other,
+            status="approved",
+            name="App",
+            scopes=["openid"],
+            change={"name": "App two"},
+        )
+    )
+    path = "/api/admin/apps/" + key
+    body = {"revision": c.get(path).json()["revision"]}
+    calls = []
+    hydra = httpx.Client(
+        transport=httpx.MockTransport(lambda r: calls.append(r) or httpx.Response(200)),
+        base_url="https://hydra",
+    )
+    monkeypatch.setattr(state, "hydra", hydra, raising=False)
+
+    def edit_meanwhile(*args, **kwargs):
+        # After the first revision check, before the row is reserved.
+        state.db.web_apps.update_one({}, {"$set": {"change.name": "App three"}})
+
+    monkeypatch.setattr(administration, "audit", edit_meanwhile)
+    response = c.post(path + "/accept-change", json=body)
+    assert response.status_code == 409
+    assert response.json()["code"] == "revision_changed"
+    assert not calls
+    assert "review_hold" not in state.db.web_apps.find_one()
 
 
 def test_suspension_can_be_retried_after_hydra_forgot_the_client(admin, monkeypatch):
