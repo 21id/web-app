@@ -143,14 +143,10 @@ async def lifespan(app: FastAPI):
             else None
         )
         reverification = asyncio.create_task(mini_domains.reverify_loop(state, stopped))
-        participants = asyncio.create_task(
-            campuses_public.participants_loop(state, stopped)
-        )
         try:
             yield
         finally:
             stopped.set()
-            await participants
             await reverification
             if reconciliation is not None:
                 await reconciliation
@@ -360,6 +356,9 @@ def me(request: Request):
         ],
         "photo_url": photo_url(state, profile.get("photo")) or "",
         **{k: profile.get(k, user.get(k)) or "" for k in Profile.model_fields},
+        # The card prints both scripts when the profile and School 21 differ.
+        "school_name": user.get("name") or "",
+        "school_surname": user.get("surname") or "",
         "card": display_card(db.web_cards.find_one({"_id": uid}, {"_id": 0})),
         "devices": devices,
         "accounts": [

@@ -183,6 +183,8 @@ small { color: var(--muted); }
 .application-form { max-width: 735px; }
 .app-scopes { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 17px; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--field); color: var(--accent-text); border: 1px solid var(--line); border-radius: 9px; margin: 12px 0; padding: 15px; line-height: 1.6; }
+.sign-in-preview { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+.sign-in-preview img { max-width: 100%; height: auto; }
 
 .standalone { min-height: 100dvh; display: grid; place-items: center; padding: 22px; background: radial-gradient(ellipse at 50% 0, var(--identity) 0, transparent 55%); }
 .standalone-card { width: min(100%, 460px); padding: clamp(21px, 5vw, 40px); background: var(--surface); border: 1px solid var(--line); border-radius: 20px; display: grid; justify-items: center; align-content: center; gap: 16px; text-align: center; }

@@ -32,8 +32,8 @@ export const listMiniApps = (lang: string, account: string) =>
   api<{ items: MiniApp[] }>(`/mini-apps?lang=${lang}`, 'GET', undefined, account).then(result => result.items)
 export const launchMiniApp = (id: string, lang: string, account: string) =>
   api<{ url: string; data: string }>(`${appPath(id)}/launch`, 'POST', { lang }, account)
-export const grantConsent = (id: string, scopes: string[], account: string) =>
-  api(`${appPath(id)}/consent`, 'POST', { scopes }, account)
+export const grantConsent = (id: string, scopes: string[], asked: string[], account: string) =>
+  api(`${appPath(id)}/consent`, 'POST', { scopes, asked }, account)
 export const revokeConsent = (id: string, account: string) => api(`${appPath(id)}/consent`, 'DELETE', undefined, account)
 export const reportMiniApp = (id: string, reason: string, account: string) =>
   api(`${appPath(id)}/report`, 'POST', { reason }, account)

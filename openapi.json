@@ -92,7 +92,6 @@
                 "example": {
                   "items": [
                     {
-                      "participants": 120,
                       "students": 42,
                       "apps": 1,
                       "communities": 3,
@@ -105,12 +104,10 @@
                         "uz": "Toshkent",
                         "uz_new": "Toşkent",
                         "tg": "Тошканд"
-                      },
-                      "country": "Uzbekistan"
+                      }
                     }
                   ],
                   "totals": {
-                    "participants": 120,
                     "students": 42,
                     "apps": 1,
                     "communities": 3,
@@ -7761,6 +7758,515 @@
                   "special_scopes": [],
                   "hosting_domain": "apps.example.org",
                   "hosts_on": "https://rooms.apps.example.org/"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "invalid_token",
+                      "message": "A valid access token is required",
+                      "detail": "A valid access token is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "client_not_allowed": {
+                    "value": {
+                      "code": "client_not_allowed",
+                      "message": "This client may not manage apps",
+                      "detail": "This client may not manage apps"
+                    }
+                  },
+                  "insufficient_scope": {
+                    "value": {
+                      "code": "insufficient_scope",
+                      "message": "Permission apps:manage is required",
+                      "detail": "Permission apps:manage is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "Application not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "name: Field required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "V1 Save Settings",
+        "operationId": "v1_save_settings_api_v1_apps__key__mini_put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "en",
+                "ru",
+                "uz",
+                "uz_new",
+                "tg"
+              ],
+              "type": "string",
+              "default": "en",
+              "title": "Lang"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Config"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MiniSettings"
+                },
+                "example": {
+                  "mini": {
+                    "source": "hosted",
+                    "url": "",
+                    "slug": "rooms",
+                    "scopes": [
+                      "openid"
+                    ],
+                    "scope_reasons": {},
+                    "status": "draft",
+                    "review_reason": "",
+                    "hidden": false,
+                    "hidden_reason": "",
+                    "revision": "00000000000000000000000000000000"
+                  },
+                  "available_scopes": [
+                    {
+                      "id": "openid",
+                      "title": "Sign-in",
+                      "description": "Who you are",
+                      "sensitive": false,
+                      "locked": true
+                    }
+                  ],
+                  "special_scopes": [],
+                  "hosting_domain": "apps.example.org",
+                  "hosts_on": "https://rooms.apps.example.org/"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "invalid_token",
+                      "message": "A valid access token is required",
+                      "detail": "A valid access token is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "client_not_allowed": {
+                    "value": {
+                      "code": "client_not_allowed",
+                      "message": "This client may not manage apps",
+                      "detail": "This client may not manage apps"
+                    }
+                  },
+                  "insufficient_scope": {
+                    "value": {
+                      "code": "insufficient_scope",
+                      "message": "Permission apps:manage is required",
+                      "detail": "Permission apps:manage is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "Application not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "app_inactive": {
+                    "value": {
+                      "code": "app_inactive",
+                      "message": "This app is not active",
+                      "detail": "This app is not active"
+                    }
+                  },
+                  "slug_taken": {
+                    "value": {
+                      "code": "slug_taken",
+                      "message": "This short name is taken",
+                      "detail": "This short name is taken"
+                    }
+                  },
+                  "slug_limit": {
+                    "value": {
+                      "code": "slug_limit",
+                      "message": "This app has used too many short names",
+                      "detail": "This app has used too many short names"
+                    }
+                  },
+                  "revision_changed": {
+                    "value": {
+                      "code": "revision_changed",
+                      "message": "This changed. Reload and check.",
+                      "detail": "This changed. Reload and check."
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_reason": {
+                    "value": {
+                      "code": "missing_reason",
+                      "message": "Explain why you need each permission",
+                      "detail": "Explain why you need each permission"
+                    }
+                  },
+                  "detail_1": {
+                    "value": {
+                      "detail": "name: Field required"
+                    }
+                  }
+                },
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DetailError"
+                    }
+                  ],
+                  "title": "Response 422 V1 Save Settings Api V1 Apps  Key  Mini Put"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/apps/{key}/mini/submit": {
+      "post": {
+        "summary": "V1 Submit",
+        "operationId": "v1_submit_api_v1_apps__key__mini_submit_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "en",
+                "ru",
+                "uz",
+                "uz_new",
+                "tg"
+              ],
+              "type": "string",
+              "default": "en",
+              "title": "Lang"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MiniSettings"
+                },
+                "example": {
+                  "mini": {
+                    "source": "hosted",
+                    "url": "",
+                    "slug": "rooms",
+                    "scopes": [
+                      "openid"
+                    ],
+                    "scope_reasons": {},
+                    "status": "draft",
+                    "review_reason": "",
+                    "hidden": false,
+                    "hidden_reason": "",
+                    "revision": "00000000000000000000000000000000"
+                  },
+                  "available_scopes": [
+                    {
+                      "id": "openid",
+                      "title": "Sign-in",
+                      "description": "Who you are",
+                      "sensitive": false,
+                      "locked": true
+                    }
+                  ],
+                  "special_scopes": [],
+                  "hosting_domain": "apps.example.org",
+                  "hosts_on": "https://rooms.apps.example.org/"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "invalid_token",
+                      "message": "A valid access token is required",
+                      "detail": "A valid access token is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "client_not_allowed": {
+                    "value": {
+                      "code": "client_not_allowed",
+                      "message": "This client may not manage apps",
+                      "detail": "This client may not manage apps"
+                    }
+                  },
+                  "insufficient_scope": {
+                    "value": {
+                      "code": "insufficient_scope",
+                      "message": "Permission apps:manage is required",
+                      "detail": "Permission apps:manage is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "Application not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "nothing_to_submit": {
+                    "value": {
+                      "code": "nothing_to_submit",
+                      "message": "There is nothing new to review",
+                      "detail": "There is nothing new to review"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "name: Field required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/apps/{key}/icon": {
+      "post": {
+        "summary": "V1 Icon",
+        "operationId": "v1_icon_api_v1_apps__key__icon_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_v1_icon_api_v1_apps__key__icon_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done. The body is `null`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
                 }
               }
             }
@@ -16043,6 +16549,21 @@
         ],
         "title": "Body_photo_api_photo_post"
       },
+      "Body_v1_icon_api_v1_apps__key__icon_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_v1_icon_api_v1_apps__key__icon_post"
+      },
       "Button": {
         "properties": {
           "labels": {
@@ -16126,18 +16647,6 @@
       },
       "Campus": {
         "properties": {
-          "participants": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Participants",
-            "description": "School 21 participants; `null` if unknown or too few"
-          },
           "students": {
             "anyOf": [
               {
@@ -16197,23 +16706,10 @@
           "city": {
             "$ref": "#/components/schemas/City",
             "description": "City name per language"
-          },
-          "country": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Country",
-            "description": "Country name"
           }
         },
         "type": "object",
         "required": [
-          "participants",
           "students",
           "new_30d",
           "apps",
@@ -16221,8 +16717,7 @@
           "tribes",
           "slug",
           "code",
-          "city",
-          "country"
+          "city"
         ],
         "title": "Campus"
       },
@@ -16238,7 +16733,7 @@
           },
           "totals": {
             "$ref": "#/components/schemas/Counts",
-            "description": "All campuses together"
+            "description": "The listed campuses together"
           },
           "updated_at": {
             "type": "string",
@@ -16698,6 +17193,21 @@
             "type": "array",
             "maxItems": 32,
             "title": "Scopes"
+          },
+          "asked": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asked"
           }
         },
         "additionalProperties": false,
@@ -16837,18 +17347,6 @@
       },
       "Counts": {
         "properties": {
-          "participants": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Participants",
-            "description": "School 21 participants; `null` if unknown or too few"
-          },
           "students": {
             "anyOf": [
               {
@@ -16891,7 +17389,6 @@
         },
         "type": "object",
         "required": [
-          "participants",
           "students",
           "new_30d",
           "apps",

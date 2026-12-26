@@ -433,6 +433,41 @@ for method, path, handler, status, responses in (
         shape.ok(shape.MiniSettings) | shape.console(),
     ),
     (
+        "PUT",
+        "/{key}/mini",
+        mini_apps.save_settings,
+        200,
+        shape.ok(shape.MiniSettings)
+        | shape.console(
+            {
+                409: [
+                    ACTIVE,
+                    ("slug_taken", "This short name is taken"),
+                    ("slug_limit", "This app has used too many short names"),
+                    ("revision_changed", "This changed. Reload and check."),
+                ],
+                422: [("missing_reason", "Explain why you need each permission")],
+            }
+        ),
+    ),
+    (
+        "POST",
+        "/{key}/mini/submit",
+        mini_apps.submit,
+        200,
+        shape.ok(shape.MiniSettings)
+        | shape.console(
+            {409: [("nothing_to_submit", "There is nothing new to review")]}
+        ),
+    ),
+    (
+        "POST",
+        "/{key}/icon",
+        developers.icon,
+        200,
+        shape.NOTHING | shape.console(),
+    ),
+    (
         "GET",
         "/{key}/domains",
         mini_domains.list_domains,

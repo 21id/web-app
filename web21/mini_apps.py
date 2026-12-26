@@ -165,8 +165,15 @@ def required_scopes(mini):
 
 
 def consented(db, app_id, user_id):
+    """What the student has answered for: allowed, or declined as optional."""
     row = db.mini_consents.find_one({"app_id": app_id, "user_id": user_id})
-    return set(row["scopes"]) if row else set()
+    return set(row.get("asked") or row["scopes"]) if row else set()
+
+
+def allowed_scopes(db, app_id, user_id):
+    """What the app may receive: the allowed permissions and the free ones."""
+    row = db.mini_consents.find_one({"app_id": app_id, "user_id": user_id})
+    return NO_CONSENT | set(row["scopes"] if row else ())
 
 
 def describe(rows, scope, lang, reason=None):
@@ -188,7 +195,10 @@ def consent_problem(state, mini, lang):
     rows = developers.catalog(state, lang)
     reasons = mini.get("scope_reasons", {})
     scopes = [
-        describe(rows, scope, lang, reasons.get(scope, ""))
+        {
+            **describe(rows, scope, lang, reasons.get(scope, "")),
+            "locked": bool((rows.get(scope) or {}).get("locked")),
+        }
         for scope in sorted(required_scopes(mini))
     ]
     return Problem(
@@ -460,7 +470,8 @@ def catalogue(request: Request):
         }
     )
     grants = {
-        r["app_id"]: set(r["scopes"]) for r in db.mini_consents.find({"user_id": uid})
+        r["app_id"]: set(r.get("asked") or r["scopes"])
+        for r in db.mini_consents.find({"user_id": uid})
     }
     items = []
     for row in ordered(rows):
@@ -531,11 +542,13 @@ def launch(key: UUID, request: Request, payload: Launch | None = None):
     limited(state, f"mini-launch:{user['_id']}:{row['_id']}", 1)
     if not required_scopes(mini) <= consented(state.db, row["_id"], user["_id"]):
         raise consent_problem(state, mini, lang)
-    scopes = granted_scopes(row, mode)
+    allowed = allowed_scopes(state.db, row["_id"], user["_id"])
+    declined = set(mini["scopes"]) - allowed
+    scopes = [scope for scope in granted_scopes(row, mode) if scope not in declined]
     issued = int(now().timestamp())
     jti = str(uuid4())
     claims = {
-        **claims_of(state.db, user, mini["scopes"]),
+        **claims_of(state.db, user, [s for s in mini["scopes"] if s in allowed]),
         "iss": state.settings.mini_issuer,
         "aud": row["_id"],
         "iat": issued,
@@ -561,6 +574,8 @@ def launch(key: UUID, request: Request, payload: Launch | None = None):
 class Consent(BaseModel):
     model_config = ConfigDict(extra="forbid")
     scopes: list[str] = Field(max_length=32)
+    # Everything that was on screen. Without it, `scopes` must be the whole list.
+    asked: list[str] | None = Field(None, max_length=32)
 
 
 @router.post("/mini-apps/{key}/consent", status_code=204)
@@ -569,12 +584,23 @@ def allow(key: UUID, payload: Consent, request: Request, lang: Lang = "en"):
     state = request.app.state
     needed = required_scopes(row["mini"])
     # The student agreed to what was on screen; a changed list is asked again.
-    if set(payload.scopes) != needed:
+    chosen = set(payload.scopes)
+    asked = chosen if payload.asked is None else set(payload.asked)
+    rows = developers.catalog(state, lang)
+    locked = {s for s in needed if (rows.get(s) or {}).get("locked")}
+    if asked != needed or not locked <= chosen <= needed:
         raise consent_problem(state, row["mini"], lang)
+    # Sessions opened under a wider answer must not outlive it.
+    if not allowed_scopes(state.db, row["_id"], user["_id"]) <= chosen | NO_CONSENT:
+        end_mini(state.db, user_id=user["_id"], app_id=row["_id"])
     state.db.mini_consents.update_one(
         {"app_id": row["_id"], "user_id": user["_id"]},
         {
-            "$set": {"scopes": sorted(needed), "granted_at": now()},
+            "$set": {
+                "scopes": sorted(chosen),
+                "asked": sorted(needed),
+                "granted_at": now(),
+            },
             "$setOnInsert": {"_id": secrets.token_hex(16)},
         },
         upsert=True,
@@ -585,7 +611,7 @@ def allow(key: UUID, payload: Consent, request: Request, lang: Lang = "en"):
         actor_id=user["_id"],
         subject_id=user["_id"],
         request=request,
-        meta={"app_id": row["_id"], "scopes": sorted(needed)},
+        meta={"app_id": row["_id"], "scopes": sorted(chosen)},
     )
 
 

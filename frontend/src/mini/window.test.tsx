@@ -25,7 +25,7 @@ const press = async (text: string) => {
 const frame = () => host.querySelector('iframe')
 const open = async (path: string) => {
   history.replaceState(null, '', path)
-  await act(async () => root.render(<MiniApps account="me" path={path} />))
+  await act(async () => root.render(<MiniApps account="me" student={{ nickname: 'annaivan' }} path={path} />))
   await settle()
 }
 const send = async (data: unknown, from: string) => {
@@ -65,9 +65,18 @@ describe('consent', () => {
     expect(host.textContent).toContain('Why the app needs it: Sends receipts')
     expect(frame()).toBeNull()
     await press('Allow and open')
-    expect(calls.find(call => call.path.endsWith('/consent'))).toMatchObject({ method: 'POST', body: { scopes: ['email'] } })
+    // An optional permission starts unchecked, so allowing straight away declines it.
+    expect(calls.find(call => call.path.endsWith('/consent'))).toMatchObject({ method: 'POST', body: { scopes: [], asked: ['email'] } })
     expect(frame()?.getAttribute('src')).toBe(app.url)
     expect(frame()?.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-forms allow-popups')
+  })
+
+  it('grants a checked permission with a tap on the slider', async () => {
+    await open('/mini/demo')
+    await act(async () => { host.querySelector<HTMLInputElement>('input[name=scope]')!.click() })
+    await press('Authorize as annaivan')
+    expect(calls.find(call => call.path.endsWith('/consent'))).toMatchObject({ body: { scopes: ['email'], asked: ['email'] } })
+    expect(frame()).not.toBeNull()
   })
 
   it('cancel closes the window without granting', async () => {

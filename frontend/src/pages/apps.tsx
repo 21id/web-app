@@ -14,6 +14,8 @@ import { MiniOwner } from '../mini/owner'
 import { CopyButton } from './developer-ui'
 import { useT } from '../i18n'
 import '../table.css'
+import signInButton from '../assets/button-1.svg'
+import signInButtonShort from '../assets/button-2.svg'
 
 const statusNames: Record<string, string> = { pending: 'Pending review', approving: 'Approving', editing: 'Saving changes', approved: 'Approved', rejected: 'Rejected', suspended: 'Suspended' }
 
@@ -36,6 +38,10 @@ function Integration({ app }: { app: DeveloperApp }) {
   const t = useT()
   const code = integrationSnippet(app)
   return <Panel title={t('21ID sign-in button')} action={<CopyButton value={code} />}>
+    <p className="sign-in-preview">
+      <img src={signInButton} width={264} height={48} alt="Sign in with 21ID" />
+      <img src={signInButtonShort} width={220} height={48} alt='Sign in with 21ID, data-variant="2"' />
+    </p>
     <p className="muted">{t('Place this snippet on both the page that starts sign-in and the page at your callback URL.')}</p><pre tabIndex={0}>{code}</pre>
   </Panel>
 }

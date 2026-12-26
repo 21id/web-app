@@ -31,6 +31,8 @@ export interface Student {
   nickname: string
   name: string
   surname: string
+  school_name?: string
+  school_surname?: string
   phone_number: string
   isic: string
   photo_url: string

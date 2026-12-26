@@ -11,6 +11,7 @@ import { AppGlyph, useAppColour } from './glyph'
 import { miniSlug } from './protocol'
 import { recentApps, rememberApp } from './recent'
 import { MiniWindow } from './window'
+import type { ConsentAccount } from './consent'
 import './mini.css'
 
 type Filter = 'all' | 'connected' | 'test'
@@ -58,7 +59,7 @@ function Featured({ app, open }: { app: MiniApp; open: (app: MiniApp, from: DOMR
   </a>
 }
 
-export function MiniApps({ account, path }: { account: string; path: string }) {
+export function MiniApps({ account, student, path }: { account: string; student: ConsentAccount; path: string }) {
   const t = useT()
   const { locale } = useLocale()
   const apps = useResource(useCallback(() => listMiniApps(locale, account), [locale, account]))
@@ -150,7 +151,7 @@ export function MiniApps({ account, path }: { account: string; path: string }) {
         <ol>{steps.map(([command, label]) => <li key={command}><code>{command}</code><span>{t(label)}</span></li>)}</ol>
       </aside>}
     </>}
-    {current && <MiniWindow key={current.id} app={current} account={account} close={close} from={from.current} closing={closing} closed={closed} />}
+    {current && <MiniWindow key={current.id} app={current} account={account} student={student} close={close} from={from.current} closing={closing} closed={closed} />}
     {open && apps.data && !current && <Dialog title={t('App unavailable')} close={() => { close(); closed() }}><p className="muted">{t('This app does not exist, is hidden, or is not approved yet.')}</p></Dialog>}
   </>
 }

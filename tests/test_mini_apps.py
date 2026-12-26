@@ -272,6 +272,7 @@ def test_consent_needed_then_revoked(world):
             "description": "",
             "sensitive": False,
             "reason": "needed",
+            "locked": False,
         }
     ]
     stale = world.client.post(f"/api/mini-apps/{key}/consent", json={"scopes": []})
@@ -287,6 +288,28 @@ def test_consent_needed_then_revoked(world):
     assert world.call(key, "21id", "contacts", session).status_code == 401
     assert world.exchange(key, pending).status_code == 401
     assert world.launch(key).status_code == 409
+
+
+def test_declined_optional_permission_is_not_shared(world):
+    key = world.app("profile", "contacts:read")
+    path = f"/api/mini-apps/{key}/consent"
+    asked = ["contacts:read", "profile"]
+    # A required permission cannot be declined; a list the student did not see is refused.
+    for body in (
+        {"scopes": [], "asked": asked},
+        {"scopes": ["profile"], "asked": ["profile"]},
+    ):
+        assert world.client.post(path, json=body).status_code == 409
+    accepted = world.client.post(path, json={"scopes": ["profile"], "asked": asked})
+    assert accepted.status_code == 204, accepted.text
+    session = world.session(key)
+    assert world.call(key, "21id", "contacts", session).status_code == 403
+    # Allowing it later, then declining again, ends the wider session.
+    world.consent(key, *asked)
+    wider = world.session(key)
+    assert world.call(key, "21id", "contacts", wider).status_code == 200
+    world.client.post(path, json={"scopes": ["profile"], "asked": asked})
+    assert world.call(key, "21id", "contacts", wider).status_code == 401
 
 
 def test_login_only_app_opens_at_once_and_launch_is_bound(world):

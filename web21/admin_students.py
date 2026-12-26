@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import Field
 from pymongo.errors import DuplicateKeyError
 
-from . import face, sessions
+from . import campuses_public, face, sessions
 from .administration import (
     Input,
     Reason,
@@ -93,6 +93,21 @@ def students(
     )
 
 
+def shown_campuses(db, names):
+    """The stored campus names admin lists offer: the publicly shown campuses,
+    or every name when the data holds none of them."""
+    resolve = campuses_public._resolver(db)
+    shown = set()
+    for name in names:
+        index = resolve(name)
+        if (
+            index is not None
+            and campuses_public.STATIC[index]["slug"] in campuses_public.SHOWN
+        ):
+            shown.add(name)
+    return shown or set(names)
+
+
 @router.get("/students/facets")
 def facets(request: Request):
     state, _ = operator(request)
@@ -113,9 +128,15 @@ def facets(request: Request):
         for r in count(campus="$campus.short_name")
         if r["_id"].get("campus")
     ]
+    shown = shown_campuses(state.db, [r["value"] for r in campuses])
     return dict(
-        campuses=sorted(campuses, key=lambda r: r["value"]),
-        waves=sorted(waves, key=lambda r: (r["campus"] or "", r["value"])),
+        campuses=sorted(
+            (r for r in campuses if r["value"] in shown), key=lambda r: r["value"]
+        ),
+        waves=sorted(
+            (r for r in waves if r["campus"] in shown),
+            key=lambda r: (r["campus"] or "", r["value"]),
+        ),
         parallels=[
             dict(
                 value=kind,

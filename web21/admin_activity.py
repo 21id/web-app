@@ -10,7 +10,7 @@ from fastapi import APIRouter, Query, Request, Response
 from pydantic import AwareDatetime
 
 from . import sessions
-from .admin_students import student
+from .admin_students import shown_campuses, student
 from .administration import audit, global_role, operator, problem
 from .apps import grants
 from .cards import display_card
@@ -586,6 +586,7 @@ def overview(request: Request):
         entry = campuses.setdefault(row["_id"].get("campus") or "", {})
         wave = row["_id"].get("wave") or ""
         entry[wave] = entry.get(wave, 0) + row["count"]
+    shown = shown_campuses(db, campuses)
     days: dict = {}
     for row in daily(db.security_events, "at", {"action": "auth.signin"}, "outcome"):
         entry = days.setdefault(row["_id"]["day"], {"ok": 0, "failed": 0})
@@ -604,6 +605,7 @@ def overview(request: Request):
                     ],
                 }
                 for campus, waves in sorted(campuses.items())
+                if campus in shown
             ],
         },
         "registrations": [

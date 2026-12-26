@@ -23,7 +23,6 @@ const rows: [string, string, string, string][] = [
   ['Apps appear here after an administrator approves them.', 'Приложения появятся здесь после одобрения администратором.', 'Ilovalar administrator tasdiqlagach shu yerda chiqadi.', 'Барномаҳо пас аз тасдиқи маъмур дар ин ҷо пайдо мешаванд.'],
   ['App unavailable', 'Приложение недоступно', 'Ilova mavjud emas', 'Барнома дастрас нест'],
   ['This app does not exist, is hidden, or is not approved yet.', 'Приложения нет, оно скрыто или ещё не одобрено.', 'Bunday ilova yoʻq, yashirilgan yoki hali tasdiqlanmagan.', 'Ин барнома вуҷуд надорад, пинҳон аст ё ҳанӯз тасдиқ нашудааст.'],
-  ['{name} asks for access', '{name} запрашивает доступ', '{name} ruxsat soʻramoqda', '{name} дастрасӣ мепурсад'],
   ['You can remove this access later under Connected apps.', 'Доступ можно отозвать позже в разделе «Подключённые приложения».', 'Ruxsatni keyin «Ulangan ilovalar» boʻlimida bekor qilish mumkin.', 'Дастрасиро баъдтар дар «Барномаҳои пайвастшуда» бекор кардан мумкин аст.'],
   ['Why the app needs it: {reason}', 'Зачем это приложению: {reason}', 'Ilovaga nega kerak: {reason}', 'Чаро ба барнома лозим аст: {reason}'],
   ['Allow and open', 'Разрешить и открыть', 'Ruxsat berib ochish', 'Иҷозат диҳед ва кушоед'],
@@ -137,6 +136,13 @@ const rows: [string, string, string, string][] = [
   ['This domain cannot be used.', 'Этот домен нельзя использовать.', 'Bu domendan foydalanib boʻlmaydi.', 'Ин доменро истифода бурдан мумкин нест.'],
   ['An app can hold 5 short names. Reuse one of them.', 'Приложение может занимать не больше 5 коротких имён. Используйте одно из прежних.', 'Ilova koʻpi bilan 5 ta qisqa nom ola oladi. Oldingilaridan birini ishlating.', 'Барнома на зиёда аз 5 номи кӯтоҳ дошта метавонад. Яке аз пештараро истифода баред.'],
   ['The app is waiting for review and cannot be changed.', 'Приложение на проверке, изменить его нельзя.', 'Ilova tekshiruvda, oʻzgartirib boʻlmaydi.', 'Барнома дар санҷиш аст, тағйир додан мумкин нест.'],
+  ['Sign in to', 'Вход в', 'Kirish:', 'Ворид шудан ба'],
+  ['Reviewed by 21ID', 'Проверено 21ID', '21ID tekshirgan', '21ID санҷидааст'],
+  ['Test app, not reviewed', 'Тестовое приложение, не проверено', 'Sinov ilovasi, tekshirilmagan', 'Барномаи санҷишӣ, тафтиш нашудааст'],
+  ['By continuing, 21ID will provide access to the data below to website', 'Продолжая, вы разрешаете 21ID передать данные ниже сайту', 'Davom etsangiz, 21ID quyidagi maʼlumotlarni saytga beradi:', 'Агар идома диҳед, 21ID маълумоти зеринро ба сомона медиҳад:'],
+  ['21ID account data', 'Данные аккаунта 21ID', '21ID hisobi maʼlumotlari', 'Маълумоти ҳисоби 21ID'],
+  ['Authorize as {login}', 'Войти как {login}', '{login} sifatida kirish', 'Ворид шудан ҳамчун {login}'],
+  ['Slide to authorize as', 'Сдвиньте — войти как', 'Kirish uchun suring:', 'Барои ворид шудан кашед:'],
 ]
 
 const newAlphabet = (text: string) => text.replace(/School|[OoGg]ʻ|[Ss]h|[Cc]h/g, match =>

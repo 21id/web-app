@@ -6,6 +6,7 @@ import { errorText } from '../api-platform'
 import { consentScopes, grantConsent, launchMiniApp, reportMiniApp } from './api'
 import type { MiniApp, MiniScope } from './api'
 import { Consent } from './consent'
+import type { ConsentAccount } from './consent'
 import { frameOrigin, readMessage } from './protocol'
 import { effectiveTheme } from '../theme'
 import './mini.css'
@@ -42,8 +43,8 @@ function collapsed(from?: DOMRect): Keyframe {
 
 const moves = (element: Element) => typeof element.animate === 'function' && !matchMedia('(prefers-reduced-motion: reduce)').matches
 
-export function MiniWindow({ app, account, close, from, closing, closed }: {
-  app: MiniApp; account: string; close: () => void; from?: DOMRect; closing?: boolean; closed?: () => void
+export function MiniWindow({ app, account, student, close, from, closing, closed }: {
+  app: MiniApp; account: string; student: ConsentAccount; close: () => void; from?: DOMRect; closing?: boolean; closed?: () => void
 }) {
   const t = useT()
   const { locale } = useLocale()
@@ -87,11 +88,11 @@ export function MiniWindow({ app, account, close, from, closing, closed }: {
     return () => { sequence.current += 1 }
   }, [start])
 
-  async function agree(scopes: MiniScope[]) {
+  async function agree(chosen: string[], asked: MiniScope[]) {
     setBusy(true)
     setConsentError('')
     try {
-      await grantConsent(app.id, scopes.map(scope => scope.id), account)
+      await grantConsent(app.id, chosen, asked.map(scope => scope.id), account)
       await start()
     } catch (error) {
       const fresh = consentScopes(error)
@@ -219,7 +220,8 @@ export function MiniWindow({ app, account, close, from, closing, closed }: {
         <p className="muted" role="alert">{phase.message}</p>
         <Button variant="primary" icon={RotateCw} onClick={() => { void start() }}>{t('Try again')}</Button>
       </div>}
-      {phase.kind === 'consent' && <Consent name={app.name} scopes={phase.scopes} busy={busy} error={consentError} agree={() => { void agree(phase.scopes) }} cancel={close} />}
+      {phase.kind === 'consent' && <Consent key={phase.scopes.map(scope => scope.id).join()} app={app} account={student} host={host} scopes={phase.scopes} busy={busy} error={consentError}
+        agree={chosen => { void agree(chosen, phase.scopes) }} cancel={close} />}
       {phase.kind === 'running' && <iframe ref={frame} key={phase.attempt} title={app.name} src={phase.url} data-loaded={phase.loaded}
         sandbox="allow-scripts allow-same-origin allow-forms allow-popups" allow="" referrerPolicy="no-referrer"
         onLoad={() => setPhase(current => current.kind === 'running' ? { ...current, loaded: true } : current)} />}

@@ -183,7 +183,7 @@ function AccountApp() {
           : route === '/card' || route === '/physical' ? <CardPage student={student} reload={reload} />
           : route === '/scan' ? <ScanPage hardware={config?.hardware} key={student.id} account={student.id} />
           : route === '/access' ? <ConnectedApps key={student.id} account={student.id} />
-          : miniRoute ? <MiniApps key={student.id} account={student.id} path={route} />
+          : miniRoute ? <MiniApps key={student.id} account={student.id} student={student} path={route} />
           : settingsPage ? <Settings key={`${settingsPage}-${student.id}`} page={settingsPage} student={student} save={save} signIn={widgetLogin} busy={busy} error={t(error)}>
             {config?.hardware && <HardwareDevices key={student.id} account={student.id}/>}
           </Settings>
