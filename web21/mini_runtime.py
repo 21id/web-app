@@ -194,10 +194,11 @@ def authorize(payload: Authorize, request: Request):
     user = find_student(state.db, claims.get("sub")) if claims else None
     if (
         not user
-        or claims["client_id"] != state.settings.cli_client_id
+        or claims["client_id"]
+        not in (state.settings.cli_client_id, state.settings.docs_client_id)
         or "apps:manage" not in scopes_of(claims)
     ):
-        raise Problem(401, "invalid_token", "Sign in with the 21ID CLI")
+        raise Problem(401, "invalid_token", "Sign in with the 21ID CLI or docs")
     row = mini_apps.mini_app(state.db, payload.app_id)
     uid = user["_id"]
     allowed = bool(

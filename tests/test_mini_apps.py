@@ -68,6 +68,7 @@ class World:
         settings.mini_apps_host_ips = "203.0.113.10"
         settings.mini_host_url = ""
         settings.cli_client_id = "21id-cli"
+        settings.docs_client_id = "21id-docs"
         settings.mini_public_origin = "https://21id.uz"
         app.state.hydra = httpx.Client(
             transport=httpx.MockTransport(self.hydra), base_url="https://hydra"
@@ -420,6 +421,13 @@ def test_deploy_authorization(world):
     }
     assert ask(world.token("other", "apps:manage")).status_code == 401
     assert ask(world.token("21id-cli", "openid")).status_code == 401
+    # The docs studio deploys under the same rules, the recent sign-in included.
+    docs = world.token("21id-docs", "openid", "apps:manage")
+    assert ask(docs).json()["code"] == "recent_sign_in_required"
+    world.tokens[docs]["ext"] = {"auth_time": int(now().timestamp())}
+    assert ask(docs).json()["allowed"] is True
+    assert ask(docs, world.app()).json()["allowed"] is False
+    assert ask(world.token("21id-docs", "openid")).status_code == 401
 
 
 def test_edit_of_an_approved_app_waits_beside_the_live_one(world):
@@ -469,7 +477,6 @@ def test_edit_of_an_approved_app_waits_beside_the_live_one(world):
 
 def test_cli_token_manages_apps_like_the_docs_client(world, monkeypatch):
     monkeypatch.setattr(mini_domains, "lookup", lambda name, kind: [])
-    app.state.settings.docs_client_id = "21id-docs"
     key = world.app(owner=world.me)
     token = world.token("21id-cli", "apps:manage")
     cli = {"Authorization": "Bearer " + token}
