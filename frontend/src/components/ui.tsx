@@ -2,10 +2,11 @@ import { useId, useLayoutEffect, useRef } from 'react'
 import type { ButtonHTMLAttributes, ComponentProps, ReactNode } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { useT } from '../i18n'
+import logo from '../brand/logo/21id-blue.svg'
 import { ArrowUpRight, Check, UserRound, X } from 'lucide-react'
 
 export function Brand() {
-  return <span className="brand"><img src="/21.svg" alt="21ID" /></span>
+  return <span className="brand"><img src={logo} alt="21ID" /></span>
 }
 
 export function Button({ children, icon: Icon, variant = 'secondary', className = '', type = 'button', ...props }:

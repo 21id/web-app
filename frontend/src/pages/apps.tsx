@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { AppWindow, ArrowLeft, BookOpen, Code2, Copy, ExternalLink, ImagePlus, KeyRound, Pencil, Plus, Send } from 'lucide-react'
+import { AppWindow, ArrowLeft, BookOpen, Code2, Copy, ImagePlus, KeyRound, Pencil, Plus, Send } from 'lucide-react'
 import { api, nicknamePattern } from '../api'
 import type { Application, Save } from '../api'
 import type { DeveloperApp } from '../api-platform'
@@ -13,6 +13,7 @@ import { ApiKeys, ClientSecrets } from './developer-keys'
 import { MiniOwner } from '../mini/owner'
 import { CopyButton } from './developer-ui'
 import { useT } from '../i18n'
+import '../table.css'
 
 const statusNames: Record<string, string> = { pending: 'Pending review', approving: 'Approving', editing: 'Saving changes', approved: 'Approved', rejected: 'Rejected', suspended: 'Suspended' }
 
@@ -233,8 +234,33 @@ export function Applications({ apps, account, path, save, busy, error }: { apps:
   }
   if (path !== '/apps') return <>{back}<PublishedApp path={path} account={account} save={save} busy={busy} error={error}/></>
   return <><Heading title={t('Developer console')} subtitle={t('Your own projects: register them, get keys and publish mini-apps. To open apps, go to Apps.')} action={<a className="button primary" href="/apps/new"><Plus size={18} aria-hidden />{t('New app request')}</a>} />
-    {apps.length ? <div className="app-grid">{apps.map(item => <Panel key={item.id} className="app-tile">
-      <div className="app-tile-top"><AppIcon url={item.icon_url} /><Status status={item.status} /></div><h2>{item.name}</h2><p>{item.description}</p><span className="muted">{item.domain}</span><a className="button secondary" href={`/apps/${encodeURIComponent(item.id)}`}>{t('View app')}<ExternalLink size={16} aria-hidden /></a>
-    </Panel>)}</div> : <Panel><Empty icon={Code2} title={t('No registered apps yet')}>{t('Create a request to add 21ID sign-in to your project.')}</Empty></Panel>}
+    <ProjectTable apps={apps} />
+  </>
+}
+
+function ProjectTable({ apps }: { apps: DeveloperApp[] }) {
+  const t = useT()
+  const [query, setQuery] = useState('')
+  const [status, setStatus] = useState('')
+  if (!apps.length) return <Panel><Empty icon={Code2} title={t('No registered apps yet')}>{t('Create a request to add 21ID sign-in to your project.')}</Empty></Panel>
+  const statuses = [...new Set(apps.flatMap(item => item.status ?? []))]
+  const wanted = query.trim().toLowerCase()
+  const found = apps.filter(item => (!status || item.status === status) && `${item.name} ${item.domain ?? ''}`.toLowerCase().includes(wanted))
+  return <>
+    <div className="table-tools">
+      <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={t('Search apps')} aria-label={t('Search apps')} />
+      {statuses.length > 1 && <select value={status} onChange={event => setStatus(event.target.value)} aria-label={t('Status')}>
+        <option value="">{t('All')}</option>
+        {statuses.map(value => <option key={value} value={value}>{statusNames[value] ? t(statusNames[value]) : value}</option>)}
+      </select>}
+    </div>
+    {found.length ? <div className="table-wrap"><table className="data-table">
+      <thead><tr><th>{t('App name')}</th><th>{t('Domain')}</th><th>{t('Status')}</th></tr></thead>
+      <tbody>{found.map(item => <tr key={item.id}>
+        <td><a className="row-link" href={`/apps/${encodeURIComponent(item.id)}`}><AppIcon url={item.icon_url} /><span>{item.name}<small>{item.description}</small></span></a></td>
+        <td className="mono">{item.domain}</td>
+        <td><Status status={item.status} /></td>
+      </tr>)}</tbody>
+    </table></div> : <p className="muted" role="status">{t('No apps match your search')}</p>}
   </>
 }

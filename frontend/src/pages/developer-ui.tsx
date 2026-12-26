@@ -4,6 +4,7 @@ import { Copy } from 'lucide-react'
 import { errorText } from '../api-platform'
 import { Button, ErrorMessage } from '../components/ui'
 import { useT } from '../i18n'
+import { Skeleton } from '../components/skeleton'
 import './developer.css'
 
 /** Loads on mount and whenever `load` changes; `reload` retries after a failure. */
@@ -24,7 +25,7 @@ export function useResource<T>(load: () => Promise<T>) {
 export function LoadState({ error, loading, retry }: { error: string; loading: string; retry: () => void }) {
   const t = useT()
   return error ? <div className="load-error"><ErrorMessage>{t(error)}</ErrorMessage><Button onClick={retry}>{t('Try again')}</Button></div>
-    : <p className="muted" role="status">{loading}</p>
+    : <Skeleton label={loading} />
 }
 
 export function CopyButton({ value, label }: { value: string; label?: string }) {

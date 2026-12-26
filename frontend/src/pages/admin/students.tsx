@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowRight, BadgeCheck, RefreshCw, Users } from 'lucide-react'
+import { BadgeCheck, RefreshCw, Users } from 'lucide-react'
 import { api } from '../../api'
 import { apiPath, followSync, readQuery, studentFilterKeys, writeQuery } from '../../api-admin'
 import type { CursorPage, Snapshot, StudentDetails, StudentFacets, StudentRow, SyncJob } from '../../api-admin'
@@ -42,14 +42,18 @@ export function Students({ account }: { account: string }) {
     </Panel>
     <Loaded resource={list}>{page => <>
       <p className="muted" role="status">{t('{count} students', { count: page.total })}</p>
-      {page.items.map(row => <a key={row.id} className="management-resource" href={`/admin/students/${encodeURIComponent(row.id)}${back ? '?' + new URLSearchParams({ back }) : ''}`}>
-        <Avatar nickname={row.nickname} />
-        <span className="management-copy">
-          <strong>{row.nickname} {row.verified && <BadgeCheck size={16} aria-label={t('Verified')} />}</strong>
-          <small>{[[row.name, row.surname].filter(Boolean).join(' '), row.campus, row.wave, row.parallel && t(row.parallel === 'core' ? 'Core programme' : 'Intensive')].filter(Boolean).join(' · ')}</small>
-        </span>
-        <ArrowRight className="management-arrow" size={17} aria-hidden />
-      </a>)}
+      {page.items.length > 0 && <div className="table-wrap"><table className="data-table">
+        <thead><tr><th>{t('Student')}</th><th>{t('Campus')}</th><th>{t('Wave')}</th><th>{t('Programme')}</th></tr></thead>
+        <tbody>{page.items.map(row => <tr key={row.id}>
+          <td><a className="row-link" href={`/admin/students/${encodeURIComponent(row.id)}${back ? '?' + new URLSearchParams({ back }) : ''}`}>
+            <Avatar nickname={row.nickname} />
+            <span><span>{row.nickname} {row.verified && <BadgeCheck size={15} aria-label={t('Verified')} />}</span><small>{[row.name, row.surname].filter(Boolean).join(' ')}</small></span>
+          </a></td>
+          <td>{row.campus || '—'}</td>
+          <td>{row.wave || '—'}</td>
+          <td>{row.parallel ? t(row.parallel === 'core' ? 'Core programme' : 'Intensive') : '—'}</td>
+        </tr>)}</tbody>
+      </table></div>}
       {!page.items.length && <Panel><Empty icon={Users} title={t('No matching students.')} /></Panel>}
       <Pager previous={after.length ? () => setSearch(writeQuery(filters, after.slice(0, -1))) : undefined}
         next={page.next ? () => setSearch(writeQuery(filters, [...after, page.next!])) : undefined} />

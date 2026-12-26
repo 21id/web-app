@@ -1,0 +1,44 @@
+/* Pages are separate documents, so the browser crossfades between them where it can. */
+@view-transition { navigation: auto; }
+.sidebar { view-transition-name: sidebar; }
+.main-content { view-transition-name: page; }
+::view-transition-old(page) { animation: page-out 140ms ease-in both; }
+::view-transition-new(page) { animation: page-in 300ms var(--id21-ease) both; }
+.mobile-header { view-transition-name: top-bar; }
+.mobile-nav { view-transition-name: bottom-bar; }
+.mobile-nav-item[aria-current] .mobile-nav-icon { view-transition-name: nav-pill; }
+
+@keyframes page-out { to { opacity: 0; transform: translateY(-6px); } }
+@keyframes page-in { from { opacity: 0; transform: translateY(12px); } }
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+@keyframes shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+
+/* Entrance: sections, then the items of lists, one after another. */
+.main-content > *:not(dialog), .management-page > *, .home > * { animation: rise 420ms var(--id21-ease) backwards; }
+:is(.mini-grid, .app-row, .data-table tbody, .item-list, .mini-admin, .quick, .todo, .stack) > * { animation: rise 340ms var(--id21-ease) backwards; }
+:is(.main-content, .management-page, .home, .mini-grid, .app-row, .data-table tbody, .item-list, .mini-admin, .quick, .todo, .stack) > :nth-child(2) { animation-delay: 40ms; }
+:is(.main-content, .management-page, .home, .mini-grid, .app-row, .data-table tbody, .item-list, .mini-admin, .quick, .todo, .stack) > :nth-child(3) { animation-delay: 80ms; }
+:is(.main-content, .management-page, .home, .mini-grid, .app-row, .data-table tbody, .item-list, .mini-admin, .quick, .todo, .stack) > :nth-child(4) { animation-delay: 120ms; }
+:is(.mini-grid, .app-row, .data-table tbody, .item-list, .mini-admin) > :nth-child(5) { animation-delay: 160ms; }
+:is(.mini-grid, .app-row, .data-table tbody, .item-list, .mini-admin) > :nth-child(n+6) { animation-delay: 200ms; }
+
+.skeleton { display: grid; gap: 10px; margin-block: 4px; }
+.skeleton-item { position: relative; display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 7px 12px; align-items: center; min-height: 62px; padding: 11px 14px; border: 1px solid var(--line); border-radius: var(--id21-radius-card); background: var(--surface); overflow: hidden; }
+.skeleton-item::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--glass-glow), transparent); animation: shimmer 1.3s ease-in-out 8; transform: translateX(-100%); }
+.skeleton i, .skeleton b { background: var(--raised); border-radius: 6px; }
+.skeleton i { grid-row: span 2; width: 40px; height: 40px; border-radius: 26%; }
+.skeleton b { height: 10px; width: 55%; }
+.skeleton b:last-child { width: 30%; }
+.skeleton-tiles { grid-template-columns: repeat(auto-fill, minmax(min(100%, 132px), 1fr)); }
+.skeleton-tiles .skeleton-item { display: grid; grid-template-columns: 1fr; justify-items: center; align-content: center; min-height: 168px; }
+.skeleton-tiles i { grid-row: auto; width: 72px; height: 72px; }
+.skeleton-tiles b:last-child { width: 75%; height: 8px; }
+.skeleton-panels { gap: 14px; }
+.skeleton-panels .skeleton-item { min-height: 148px; align-content: center; }
+.skeleton-shell { grid-column: 1 / -1; }
+@media (max-width: 520px) { .skeleton-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+@media (prefers-reduced-motion: reduce) {
+  @view-transition { navigation: none; }
+  *, *::before, *::after { animation: none !important; }
+}

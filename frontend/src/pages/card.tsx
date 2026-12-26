@@ -252,7 +252,7 @@ export function CardPage({ student, reload }: { student: Student; reload: () => 
         {viewport}
         <footer><p>{t('Drag to rotate or tap to flip.')}</p><Button icon={RotateCw} onClick={flip}>{back ? t('Show front') : t('Show back')}</Button></footer>
       </Dialog> : viewport}
-      {!student.photo_url && <p className="muted">{t('Your card shows your initials until you add a photo.')} <a href="/">{t('Add a photo')}</a></p>}
+      {!student.photo_url && <p className="muted">{t('Your card shows your initials until you add a photo.')} <a href="/profile">{t('Add a photo')}</a></p>}
       <div className="id-card-actions">
         <Button icon={RotateCw} variant="primary" aria-controls="student-card" onClick={flip}>{back ? t('Show front') : t('Show back & QR')}</Button>
         <Button icon={Globe2} onClick={() => setShareOpen(true)}>{t('Public profile')}</Button>

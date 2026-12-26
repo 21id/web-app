@@ -7,7 +7,7 @@ import { Button, Checkbox, Dialog, Empty, Panel } from '../../components/ui'
 import { useT } from '../../i18n'
 import { CommunityGroupAssignments, CommunityGroupings, CommunityJoinLinks } from '../management-sections'
 import { Managers } from './managers'
-import { Failure, Form, Loaded, Log, Pager, ReasonDialog, ResourceLink, useAction, useRefreshCounts, useResource, useSearchState, when, words } from './shared'
+import { Failure, Form, Loaded, Log, Pager, ReasonDialog, useAction, useRefreshCounts, useResource, useSearchState, when, words } from './shared'
 
 type Group = { id: string; title: string; role: string; opt_in?: boolean }
 type Groups = { rows: Group[]; former: Group[]; drafts: Group[]; next: string | null }
@@ -219,7 +219,13 @@ function CommunityList({ account, admin }: { account: string; admin: boolean }) 
     </Form>
     <Loaded resource={resource}>{data => <>
       {!data.rows.length && <Panel><Empty icon={Users} title={filters.q ? t('No communities match your search.') : admin ? t('No communities yet') : t('No communities to manage')} /></Panel>}
-      {data.rows.map(r => <ResourceLink key={r.id} href={(admin ? base : '/communities/manage') + '/' + encodeURIComponent(r.id)} icon={Users} title={r.title} badge={t(r.role)} />)}
+      {data.rows.length > 0 && <div className="table-wrap"><table className="data-table">
+        <thead><tr><th>{t('Community')}</th><th>{t('Role')}</th></tr></thead>
+        <tbody>{data.rows.map(r => <tr key={r.id}>
+          <td><a className="row-link" href={(admin ? base : '/communities/manage') + '/' + encodeURIComponent(r.id)}><span className="tile-icon"><Users size={18} aria-hidden /></span>{r.title}</a></td>
+          <td><span className="chip cap">{t(r.role)}</span></td>
+        </tr>)}</tbody>
+      </table></div>}
       <Pager previous={after.length ? () => setSearch(writeQuery(filters, after.slice(0, -1))) : undefined} next={data.next ? () => setSearch(writeQuery(filters, [...after, data.next!])) : undefined} />
       {!admin && <Panel title={t('Connect a Telegram group')}>
         <Form submit={f => void create(base, { title: f.get('title') })}>

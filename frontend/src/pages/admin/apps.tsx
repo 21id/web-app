@@ -6,7 +6,7 @@ import { apiPath, decision, needsReason, readQuery, writeQuery } from '../../api
 import type { CursorPage, EventRow } from '../../api-admin'
 import { Button, Empty, Panel } from '../../components/ui'
 import { localeNames, locales, useLocale, useT } from '../../i18n'
-import { Form, Loaded, Log, Pager, ReasonDialog, ResourceLink, Tabs, useAction, useRefreshCounts, useResource, useSearchState, words } from './shared'
+import { Form, Loaded, Log, Pager, ReasonDialog, Tabs, useAction, useRefreshCounts, useResource, useSearchState, words } from './shared'
 import { Managers } from './managers'
 
 type Value = string | boolean | string[] | Record<string, string> | null
@@ -139,7 +139,14 @@ function AppList({ account, admin, counts }: { account: string; admin: boolean; 
     {!admin && <div><a className="button primary" href="/apps/new">{t('Create an app')}</a></div>}
     {admin && <Tabs label={t('Application status')} items={tabs.map(([value, title, count]) => ({ href: `${home}?status=${value}`, title: t(title), current: status === value, count }))} />}
     {status === 'actions' ? <ActionReview account={account} done={refresh} /> : <Loaded resource={resource}>{page => <>
-      {page.items.map(item => <ResourceLink key={item.id} href={`${home}/${encodeURIComponent(item.id)}`} icon={AppWindow} title={item.name} description={item.domain} badge={t(words(item.status))} />)}
+      {page.items.length > 0 && <div className="table-wrap"><table className="data-table">
+        <thead><tr><th>{t('App name')}</th><th>{t('Domain')}</th><th>{t('Status')}</th></tr></thead>
+        <tbody>{page.items.map(item => <tr key={item.id}>
+          <td><a className="row-link" href={`${home}/${encodeURIComponent(item.id)}`}><span className="tile-icon"><AppWindow size={18} aria-hidden /></span>{item.name}</a></td>
+          <td className="mono">{item.domain}</td>
+          <td><span className="chip cap">{t(words(item.status))}</span></td>
+        </tr>)}</tbody>
+      </table></div>}
       {!page.items.length && <Panel><Empty icon={AppWindow} title={!admin ? t('No applications to manage') : status === 'pending' || status === 'changes' ? t('Nothing to review.') : t('No applications yet')} /></Panel>}
       <Pager previous={after.length ? () => go(after.slice(0, -1)) : undefined} next={page.next ? () => go([...after, page.next!]) : undefined} />
     </>}</Loaded>}

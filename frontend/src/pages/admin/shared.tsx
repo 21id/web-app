@@ -7,6 +7,8 @@ import { api, RequestError } from '../../api'
 import type { EventRow } from '../../api-admin'
 import { Button, Dialog, Empty, ErrorMessage, Panel } from '../../components/ui'
 import { useT } from '../../i18n'
+import { Skeleton } from '../../components/skeleton'
+import '../../table.css'
 
 export const words = (value: string) => value.replace(/[-_]/g, ' ')
 export const sentence = (value: string) => value.charAt(0).toUpperCase() + value.slice(1)
@@ -101,7 +103,7 @@ export function Loaded<T>({ resource, children }: { resource: { data?: T; error?
   const t = useT()
   return <>
     {resource.error !== undefined && <Failure error={resource.error} retry={resource.reload} />}
-    {resource.data !== undefined ? children(resource.data) : resource.error === undefined && <p role="status">{t('Loading…')}</p>}
+    {resource.data !== undefined ? children(resource.data) : resource.error === undefined && <Skeleton label={t('Loading…')} />}
   </>
 }
 

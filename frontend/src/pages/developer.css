@@ -16,7 +16,7 @@
 .consent-preview ul, .permission-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .consent-preview li { display: flex; gap: 10px; align-items: flex-start; }
 .consent-preview li > span:last-child { display: grid; gap: 3px; min-width: 0; }
-.preview-box { flex: none; width: 17px; height: 17px; margin-top: 2px; border: 1px solid #74777d; border-radius: 5px; }
+.preview-box { flex: none; width: 17px; height: 17px; margin-top: 2px; border: 1px solid var(--muted); border-radius: 5px; }
 .preview-box[data-checked] { background: var(--accent); border-color: var(--accent); }
 .key-mode { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 10px 0; padding: 0; border: 0; }
 .key-mode legend { font-weight: 730; margin-bottom: 4px; }

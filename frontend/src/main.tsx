@@ -1,10 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import '@fontsource-variable/manrope'
 import { api, RequestError } from './api'
 import type { Save, Student, WebConfig } from './api'
 import { SignIn, SignInHandoff } from './auth'
-import { AccountNavigation } from './components/navigation'
+import { AccountNavigation, SectionTabs } from './components/navigation'
 import { Brand, ErrorMessage } from './components/ui'
 import { ErrorBoundary } from './components/error-boundary'
 import { CardPage } from './pages/card'
@@ -21,7 +20,13 @@ import { I18nProvider, useAccountLocale, useT } from './i18n'
 import { ScanPage } from './pages/scan'
 import { Settings } from './pages/settings'
 import type { SettingsPage } from './pages/settings'
+import './brand/tokens.css'
+import './brand/fonts.css'
 import './style.css'
+import './motion.css'
+import { Home } from './pages/home'
+import { Skeleton } from './components/skeleton'
+import { applyTheme, effectiveTheme, savedTheme, themeChanged } from './theme'
 
 const Applications = lazy(() => import('./pages/apps').then(module => ({ default: module.Applications })))
 const ConnectedApps = lazy(() => import('./pages/connected-apps').then(module => ({ default: module.ConnectedApps })))
@@ -36,6 +41,8 @@ const params = new URLSearchParams(location.search)
 const challenge = route === '/signin' ? params.get('challenge') || '' : ''
 const requested = params.get('method')
 const requestedMethod = requested === 'email' || requested === 'face' || requested === 'telegram' ? requested : undefined
+
+applyTheme(savedTheme())
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.'
@@ -102,14 +109,18 @@ function AccountApp() {
     const light = matchMedia('(prefers-color-scheme: light)')
     const paint = () => {
       if (!telegram?.initData) return
-      const color = light.matches ? '#f4f5f4' : '#161616'
+      const color = effectiveTheme() === 'light' ? '#f5f6f5' : '#161616'
       telegram.setHeaderColor?.(color)
       telegram.setBackgroundColor?.(color)
     }
     paint()
     light.addEventListener('change', paint)
+    window.addEventListener(themeChanged, paint)
     void openSession(reload, resumeMiniApp).catch((error: unknown) => setError(errorMessage(error))).finally(() => setStarting(false))
-    return () => light.removeEventListener('change', paint)
+    return () => {
+      light.removeEventListener('change', paint)
+      window.removeEventListener(themeChanged, paint)
+    }
   }, [resumeMiniApp, reload])
 
   const save: Save = async (path, method, body) => {
@@ -131,7 +142,10 @@ function AccountApp() {
     }
   }
 
-  if (starting || !config || (challenge && !appName && !loginInfoError)) return <main className="standalone"><div className="standalone-card"><Brand /><p role="status">{t('Loading your account…')}</p></div></main>
+  if (starting || !config || (challenge && !appName && !loginInfoError)) return challenge || route === '/signin'
+    ? <main className="standalone"><div className="standalone-card"><Brand /><p role="status">{t('Loading your account…')}</p></div></main>
+    : <div className="shell"><div className="sidebar"><span className="home-link"><Brand /></span></div>
+      <main className="main-content"><Skeleton shape="panels" count={3} label={t('Loading your account…')} /></main></div>
   if (loginInfoError) return <main className="standalone"><div className="standalone-card"><Brand /><h1>{t('Sign-in request unavailable')}</h1><ErrorMessage>{t(loginInfoError)}</ErrorMessage><a className="button" href="/">{t('Open 21ID')}</a></div></main>
   if (!student || choosingMethod) return <SignIn signIn={widgetLogin} complete={completeLogin} error={t(error)}
     waiting={busy} retry={() => { void miniAppLogin() }} scan={route === '/scan'} appName={appName}
@@ -157,7 +171,8 @@ function AccountApp() {
     <AccountNavigation path={route} student={student} />
     <main id="main" className="main-content">
       <ErrorMessage>{t(error)}</ErrorMessage>
-      <ErrorBoundary><Suspense fallback={<p role="status">{t('Loading…')}</p>}>
+      <SectionTabs path={route} />
+      <ErrorBoundary><Suspense fallback={<Skeleton label={t('Loading…')} />}>
         {management ? <Management key={student.id} student={student} route={management}/>
           : onboarding ? <Onboarding key={student.id} student={student} save={save} reload={reload} busy={busy} error={t(error)} done={finishOnboarding} />
           : nickname ? <StudentPage key={`${student.id}-${nickname}`} account={student.id} nickname={nickname} />
@@ -171,6 +186,7 @@ function AccountApp() {
             {config?.hardware && <HardwareDevices key={student.id} account={student.id}/>}
           </Settings>
           : active === '/apps' ? <Applications apps={student.apps} account={student.id} path={route} save={save} busy={busy} error={t(error)} />
+          : route === '/' ? <Home key={student.id} student={student} faceAvailable={config?.face_available} />
           : <Profile key={student.id} student={student} save={save} reload={reload} hardware={config?.hardware} facePractice={config?.face_practice} faceAvailable={config?.face_available} busy={busy} error={t(error)} />}
       </Suspense></ErrorBoundary>
     </main>

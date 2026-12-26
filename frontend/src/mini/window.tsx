@@ -7,6 +7,7 @@ import { consentScopes, grantConsent, launchMiniApp, reportMiniApp } from './api
 import type { MiniApp, MiniScope } from './api'
 import { Consent } from './consent'
 import { frameOrigin, readMessage } from './protocol'
+import { effectiveTheme } from '../theme'
 import './mini.css'
 
 /** An app that has neither loaded nor said it is ready by now is reported as failed. */
@@ -31,7 +32,19 @@ function safeArea(probe: HTMLElement | null) {
   return { top: 0, right: px(style?.paddingRight), bottom: px(style?.paddingBottom), left: px(style?.paddingLeft) }
 }
 
-export function MiniWindow({ app, account, close }: { app: MiniApp; account: string; close: () => void }) {
+/** The window as it looks while still sitting on the icon it grows from. */
+function collapsed(from?: DOMRect): Keyframe {
+  if (!from?.width) return { transform: 'translateY(24px) scale(.96)', opacity: 0, borderRadius: '20px' }
+  const x = from.left + from.width / 2 - innerWidth / 2
+  const y = from.top + from.height / 2 - innerHeight / 2
+  return { transform: `translate(${x}px, ${y}px) scale(${from.width / innerWidth}, ${from.height / innerHeight})`, opacity: .3, borderRadius: '30%' }
+}
+
+const moves = (element: Element) => typeof element.animate === 'function' && !matchMedia('(prefers-reduced-motion: reduce)').matches
+
+export function MiniWindow({ app, account, close, from, closing, closed }: {
+  app: MiniApp; account: string; close: () => void; from?: DOMRect; closing?: boolean; closed?: () => void
+}) {
   const t = useT()
   const { locale } = useLocale()
   const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine)
@@ -98,7 +111,7 @@ export function MiniWindow({ app, account, close }: { app: MiniApp; account: str
       sent.current = true
       frame.current?.contentWindow?.postMessage({
         type: '21id:launch', data: data.current, lang: locale,
-        theme: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark', safeArea: safeArea(probe.current),
+        theme: effectiveTheme(), safeArea: safeArea(probe.current),
       }, origin)
     }
     async function refresh() {
@@ -147,11 +160,21 @@ export function MiniWindow({ app, account, close }: { app: MiniApp; account: str
     const trigger = document.activeElement
     element?.showModal()
     closeButton.current?.focus()
+    if (element && moves(element)) element.animate([collapsed(from), { transform: 'none', opacity: 1, borderRadius: '0px' }], { duration: 420, easing: 'cubic-bezier(.2, .8, .2, 1)' })
     return () => {
       element?.close()
       if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true })
     }
-  }, [])
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps -- the opening animation runs once
+
+  useEffect(() => {
+    const element = dialog.current
+    if (!closing || !element) return
+    if (!moves(element)) { closed?.(); return }
+    const animation = element.animate([{ transform: 'none', opacity: 1, borderRadius: '0px' }, collapsed(from)], { duration: 300, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'forwards' })
+    void animation.finished.then(() => closed?.(), () => {})
+    return () => animation.cancel()
+  }, [closing, closed, from])
 
   useEffect(() => {
     const back = window.Telegram?.WebApp?.BackButton
