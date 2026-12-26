@@ -65,7 +65,7 @@ export function CardSeries({ account }: { account: string }) {
       </form>
     </Panel>
     <Panel title={t('Series and fulfillment')}>
-      <label>{t('Series')}<select value={selected} onChange={event => { setSelected(event.target.value); setPreview(undefined); setRevealed(undefined) }}><option value="">{t('Choose a series')}</option>{series.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
+      <div className="form"><label>{t('Series')}<select value={selected} onChange={event => { setSelected(event.target.value); setPreview(undefined); setRevealed(undefined) }}><option value="">{t('Choose a series')}</option>{series.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label></div>
       {series.filter(row => row.id === selected).map(row => <div className="manage-block" key={row.id}>
         <p>{t('{paid} paid · {reserved} reserved · {limit} limit', { paid: row.paid, reserved: row.reserved, limit: row.limit })} · {(row.price_tiyin / 100).toLocaleString()} UZS</p>
         <p>{t('Pickup')}: {row.pickup_campuses.join(', ')} · {t('Details due {date}', { date: new Date(row.details_deadline).toLocaleString() })}</p>

@@ -269,8 +269,40 @@ a.manage-link {
   }
 }
 
-.manage-tabs a {
+.manage-tabs a,
+.manage-actions button {
   min-height: 44px;
+}
+/* Sections stay on one scrollable line; the pages inside a section read as underlined tabs. */
+.management-page > .manage-tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 3px;
+  margin: -3px;
+}
+.management-page > .manage-tabs a {
+  flex: none;
+}
+.management-page > .manage-tabs + .manage-tabs {
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  border-bottom: 1px solid var(--line);
+}
+.management-page > .manage-tabs + .manage-tabs a {
+  background: none;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+}
+.management-page > .manage-tabs + .manage-tabs a[aria-current] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+.management-page > .manage-tabs + .manage-tabs a[aria-current] .manage-badge {
+  background: var(--accent);
+  color: var(--accent-ink);
 }
 .manage-badge {
   min-width: 1.6em;
@@ -287,7 +319,7 @@ a.manage-link {
 }
 .form.manage-filters {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr));
   align-items: end;
   gap: 12px;
 }

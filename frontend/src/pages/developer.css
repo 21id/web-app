@@ -3,7 +3,6 @@
 .wizard-steps { display: grid; grid-template-columns: repeat(4, minmax(0, auto)); gap: 6px; list-style: none; padding: 0; margin: 0 0 20px; }
 .wizard-steps li { display: grid; gap: 6px; border-top: 3px solid var(--line); padding-top: 8px; color: var(--muted); font-size: .78rem; font-weight: 730; overflow-wrap: anywhere; }
 .wizard-steps li[aria-current], .wizard-steps li[data-done] { border-color: var(--accent); color: var(--text); }
-.form select { min-height: 42px; padding: 8px 10px; color: var(--text); background: #141515; border: 1px solid var(--line); border-radius: 9px; font: inherit; }
 .scope-group { display: grid; gap: 10px; }
 .scope-item { display: grid; gap: 8px; }
 .form .scope-item .check-row { align-items: flex-start; }

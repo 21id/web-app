@@ -154,7 +154,11 @@ export function Badge({ count }: { count?: number }) {
 }
 
 export function Tabs({ label, items }: { label: string; items: { href: string; title: string; icon?: LucideIcon; current: boolean; count?: number }[] }) {
-  return <nav className="manage-tabs" aria-label={label}>
+  const nav = useRef<HTMLElement>(null)
+  // The row scrolls on narrow screens; the open section must stay in sight, also once badges widen the row.
+  const badges = items.reduce((total, item) => total + (item.count ?? 0), 0)
+  useEffect(() => { nav.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' }) }, [badges])
+  return <nav ref={nav} className="manage-tabs" aria-label={label}>
     {items.map(({ href, title, icon: Icon, current, count }) => <a key={href} href={href} aria-current={current ? 'page' : undefined}>
       {Icon && <Icon size={16} aria-hidden />}{title}<Badge count={count} />
     </a>)}
