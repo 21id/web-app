@@ -24,7 +24,7 @@ export function RecentSignIn() {
     }
   }
   return <div className="notice manage-signin" role="alert">
-    <p>{t('For your security, sign in again to do this. Use school email or Telegram.')}</p>
+    <p>{t('For your security, sign in again to do this.')}</p>
     <Button variant="primary" disabled={busy} onClick={() => { void signInAgain() }}>{t('Sign in again')}</Button>
     <ErrorMessage>{t(failed)}</ErrorMessage>
   </div>

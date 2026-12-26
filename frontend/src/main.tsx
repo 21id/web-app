@@ -150,7 +150,7 @@ function AccountApp() {
   if (loginInfoError) return <main className="standalone"><div className="standalone-card"><Brand /><h1>{t('Sign-in request unavailable')}</h1><ErrorMessage>{t(loginInfoError)}</ErrorMessage><a className="button" href="/">{t('Open 21ID')}</a></div></main>
   if (!student || choosingMethod) return <SignIn signIn={widgetLogin} complete={completeLogin} error={t(error)}
     waiting={busy} retry={() => { void miniAppLogin() }} scan={route === '/scan'} appName={appName}
-    hardware={config?.hardware} initialMethod={usedMethodHint ? undefined : requestedMethod} faceAvailable={config?.face_available} telegramAvailable={Boolean(config.telegram_bot_id)} />
+    hardware={config?.hardware} cards={config?.hardware_cards} initialMethod={usedMethodHint ? undefined : requestedMethod} faceAvailable={config?.face_available} telegramAvailable={Boolean(config.telegram_bot_id)} />
   if (challenge) return <SignInHandoff student={student} challenge={challenge} appName={appName} chooseAccount={params.get('switch') === '1' && !usedMethodHint} switchAccount={() => {
     setUsedMethodHint(true)
     setChoosingMethod(true)
@@ -181,7 +181,7 @@ function AccountApp() {
           : route === '/search' || route === '/directory' || route === '/peers' || route === '/communities' ? <SearchPage key={student.id} account={student.id} communities={route === '/communities'} />
           : route === '/public-profile' ? <PublicProfileManager key={student.id} student={student}/>
           : route === '/card' || route === '/physical' ? <CardPage student={student} reload={reload} />
-          : route === '/scan' ? <ScanPage hardware={config?.hardware} key={student.id} account={student.id} />
+          : route === '/scan' ? <ScanPage hardware={config?.hardware} key={student.id} account={student.id} nickname={student.nickname} />
           : route === '/access' ? <ConnectedApps key={student.id} account={student.id} />
           : miniRoute ? <MiniApps key={student.id} account={student.id} student={student} path={route} />
           : settingsPage ? <Settings key={`${settingsPage}-${student.id}`} page={settingsPage} student={student} save={save} signIn={widgetLogin} busy={busy} error={t(error)}>

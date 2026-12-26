@@ -6,6 +6,7 @@ import { TelegramLogin } from '../auth'
 import { useT } from '../i18n'
 import { Button, Dialog, Empty, ErrorMessage, Heading, Panel, Row } from '../components/ui'
 import { EndSessionsDialog, SecurityHistory } from './profile-security'
+import { deviceName } from './security-labels'
 import './profile.css'
 
 export type SettingsPage = 'accounts' | 'devices'
@@ -48,7 +49,7 @@ export function Settings({ page, student, save, signIn, busy, error, children }:
         </Row>)}
       </ul>}
       {page === 'devices' && (student.devices.length ? <ul className="item-list">
-        {student.devices.map(device => <Row key={device.id} icon={Laptop} title={device.label || t('Unknown device')} detail={lastSeen(device.last_seen, t)}>
+        {student.devices.map(device => <Row key={device.id} icon={Laptop} title={device.label ? deviceName(device.label) : t('Unknown device')} detail={lastSeen(device.last_seen, t)}>
           {device.current && <span className="chip verified">{t('This device')}</span>}
           <Button disabled={busy} onClick={() => confirmRemoval(device.current ? t('Sign out of this device?') : t('Sign out this device?'), `/devices/${encodeURIComponent(device.id)}`, t('The next visit from this device will require signing in again.'))}>{t('Sign out')}</Button>
         </Row>)}

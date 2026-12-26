@@ -186,10 +186,11 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--field); 
 .sign-in-preview { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
 .sign-in-preview img { max-width: 100%; height: auto; }
 
-.standalone { min-height: 100dvh; display: grid; place-items: center; padding: 22px; background: radial-gradient(ellipse at 50% 0, var(--identity) 0, transparent 55%); }
-.standalone-card { width: min(100%, 460px); padding: clamp(21px, 5vw, 40px); background: var(--surface); border: 1px solid var(--line); border-radius: 20px; display: grid; justify-items: center; align-content: center; gap: 16px; text-align: center; }
-.standalone-card .brand { width: 92px; margin-bottom: 8px; }
-.standalone-card h1 { font-size: clamp(2rem, 6vw, 2.75rem); }
+/* Same measures as auth-api's hosted sign-in pages: students pass from one to the other. */
+.standalone { min-height: 100dvh; display: grid; place-items: start center; padding: 48px 22px; }
+.standalone-card { width: min(100%, 440px); padding: 24px 32px 32px; background: var(--surface); border: 1px solid var(--line); border-radius: 20px; display: grid; justify-items: center; align-content: center; gap: 16px; text-align: center; }
+.standalone-card .brand { width: 66px; justify-self: start; margin-bottom: 8px; }
+.standalone-card h1 { font-size: 1.6rem; line-height: 1.2; }
 .standalone-card p { color: var(--muted); }
 .standalone-card p.notice { color: var(--danger); }
 
@@ -254,7 +255,12 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--field); 
   .mobile-nav-item[aria-current] .mobile-nav-icon, .mobile-nav-item[data-active=true] .mobile-nav-icon, .mobile-nav-item[aria-expanded=true] .mobile-nav-icon { color: var(--accent-ink); background: var(--accent); animation: nav-pop 180ms ease-out both; }
 }
 
+@media (max-width: 599px) {
+  .standalone { padding: 24px 16px 32px; }
+  .standalone-card { padding: 0; background: none; border: 0; }
+}
 @media (max-width: 580px) {
+  .scan-decision { display: grid; }
   .page-heading { align-items: start; margin-bottom: 19px; }
   .profile-grid { grid-template-columns: 1fr; }
   .profile-card-summary .button { margin-top: 4px; }
@@ -292,8 +298,9 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--field); 
 
 .signin-methods, .signin-form, .standalone-card .face-capture { width: 100%; text-align: start; }
 .signin-methods { display: grid; gap: 8px; }
-.signin-methods .button { justify-content: flex-start; }
+.signin-methods .button, .signin-form > .button, .standalone-card .signin-back { min-height: 48px; justify-content: center; }
 .signin-form { justify-items: stretch; }
+.signin-form p strong { white-space: nowrap; }
 .signin-form > .button, .standalone-card .signin-back { justify-self: stretch; }
 .telegram-link { display: grid; justify-items: start; gap: 8px; }
 .text-button { display: block; min-height: 44px; text-align: center; border: 0; background: transparent; color: var(--accent-text); font-size: .88rem; font-weight: 740; width: 100%; }

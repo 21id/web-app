@@ -24,7 +24,6 @@ export function qrClosed(error: unknown): QrClosed | undefined {
 
 const errorTexts: Record<string, string> = {
   qr_passkey_required: 'Approve this request with a passkey.',
-  qr_face_terminal: 'Face ID can’t approve a terminal sign-in. Sign in with Telegram, school email or a passkey.',
 }
 
 function message(error: unknown) {
@@ -50,23 +49,25 @@ export function QrOutcome({ outcome, passkey, reset }: { outcome: QrClosed | 'ap
   </Panel>
 }
 
-export function QrReview({ request, catalog, pending, error, hardware, decide, passkey }: {
-  request: QrRequest; catalog: ScopeInfo[]; pending: boolean; error: string; hardware?: boolean
+export function QrReview({ request, nickname, catalog, pending, error, hardware, decide, passkey }: {
+  request: QrRequest; nickname: string; catalog: ScopeInfo[]; pending: boolean; error: string; hardware?: boolean
   decide: (approve: boolean) => void; passkey: () => void
 }) {
   const t = useT()
   const { locale } = useLocale()
   const portal = request.purpose === 'portal_passkey'
+  const terminal = request.purpose === 'terminal'
   const unknown = t('Unknown')
   return <Panel className="scan-panel" title={t('Approve sign-in?')}>
     <div className="scan-app"><div className="tile-icon"><AppWindow size={21} aria-hidden /></div><div><strong>{request.name}</strong><span>{request.domain}</span></div></div>
-    <p className="muted">{t(portal ? 'Approving signs you in to the portal on the device showing the QR code.' : 'Approving signs you in on the device showing the QR code. You’ll review and grant permissions on that device.')}</p>
+    <p className="muted">{t(portal ? 'Approving signs you in to the portal on the device showing the QR code.' : terminal ? 'Approving signs you in on the device showing the QR code.' : 'Approving signs you in on the device showing the QR code. You’ll review and grant permissions on that device.')}</p>
     <dl className="scan-device" aria-label={t('Requesting device')}>
+      <div><dt>{t('Account')}</dt><dd>{nickname}</dd></div>
       <div><dt>{t('Device')}</dt><dd>{request.device || unknown}</dd></div>
       <div><dt>{t('IP address')}</dt><dd>{request.ip || unknown}</dd></div>
       <div><dt>{t('Place')}</dt><dd>{[request.city, request.country].filter(Boolean).join(', ') || unknown}</dd></div>
     </dl>
-    {!portal && <div className="scan-scopes"><h3>{t('Requested permissions')}</h3>
+    {!portal && !terminal && <div className="scan-scopes"><h3>{t('Requested permissions')}</h3>
       {request.scopes.length ? <ul>{request.scopes.map(id => {
         const scope = catalog.find(item => item.id === id)
         return <li key={id}>{scope?.titles[locale] ?? scope?.titles.en ?? id}
@@ -75,20 +76,20 @@ export function QrReview({ request, catalog, pending, error, hardware, decide, p
         </li>
       })}</ul> : <p>{t('None requested.')}</p>}
     </div>}
-    {request.secure ? <p className="chip secure-review"><CircleCheck size={18} aria-hidden />{t('Secure application')}</p> : <p className="scan-warning"><ShieldAlert size={20} aria-hidden />{t('This application has not been security reviewed.')}</p>}
+    {request.secure ? <p className="chip secure-review"><CircleCheck size={18} aria-hidden />{t('Secure application')}</p> : <p className="scan-warning"><ShieldAlert size={20} aria-hidden />{t('Unverified application — check the website')}</p>}
     <p className="muted">{t('Approve only if this is your own screen.')}</p>
     <ErrorMessage>{error && t(error)}</ErrorMessage>
     {pending && <p className="muted" role="status">{t('Sending your decision…')}</p>}
-    <div className="scan-actions">
+    <div className="scan-actions scan-decision">
       <Button icon={X} variant="danger" disabled={pending} onClick={() => decide(false)}>{t('This isn’t me')}</Button>
-      {hardware && <Button icon={Fingerprint} disabled={pending} onClick={passkey}>{t('Approve with a passkey')}</Button>}
+      {hardware && !terminal && <Button icon={Fingerprint} disabled={pending} onClick={passkey}>{t('Approve with a passkey')}</Button>}
       {!portal && <Button icon={Check} variant="primary" disabled={pending} onClick={() => decide(true)}>{t('Approve sign-in')}</Button>}
       {portal && !hardware && <p>{t('Passkey sign-in is unavailable on this portal.')}</p>}
     </div>
   </Panel>
 }
 
-function Review({ token, account, reset, hardware }: { hardware?: boolean; token: string; account: string; reset: () => void }) {
+function Review({ token, account, nickname, reset, hardware }: { hardware?: boolean; token: string; account: string; nickname: string; reset: () => void }) {
   const t = useT()
   const [request, setRequest] = useState<QrRequest>()
   const [catalog, setCatalog] = useState<ScopeInfo[]>([])
@@ -155,7 +156,7 @@ function Review({ token, account, reset, hardware }: { hardware?: boolean; token
       : <p role="status">{t('Checking sign-in request…')}</p>}
   </Panel>
 
-  return <QrReview request={request} catalog={catalog} pending={pending} error={error} hardware={hardware}
+  return <QrReview request={request} nickname={nickname} catalog={catalog} pending={pending} error={error} hardware={hardware}
     decide={approve => { void decide(approve) }} passkey={() => { void decide(true, true) }} />
 }
 
@@ -165,7 +166,7 @@ function telegramScanner() {
   return app?.initData && app.showScanQrPopup && app.isVersionAtLeast?.('6.4') ? app : undefined
 }
 
-export function ScanPage({ account, hardware }: { hardware?: boolean; account: string }) {
+export function ScanPage({ account, nickname, hardware }: { hardware?: boolean; account: string; nickname: string }) {
   const t = useT()
   const [token, setToken] = useState(() => qrToken(location.hash))
   // Opening this page on a phone means "scan now": no extra tap for the camera.
@@ -226,7 +227,7 @@ export function ScanPage({ account, hardware }: { hardware?: boolean; account: s
 
   return <>
     <Heading title={t('Scan sign-in QR')} subtitle={t('Use the QR code shown on the device you want to sign in to.')} />
-    {token ? <Review hardware={hardware} key={token} token={token} account={account} reset={() => {
+    {token ? <Review hardware={hardware} key={token} token={token} account={account} nickname={nickname} reset={() => {
       if (location.hash) history.replaceState(history.state, '', `${location.pathname}${location.search}`)
       setToken('')
     }} /> : <Panel className="scan-panel">

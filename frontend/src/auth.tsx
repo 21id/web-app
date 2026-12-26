@@ -56,7 +56,7 @@ export function TelegramLogin({ signIn }: { signIn: (user: TelegramUser) => Prom
     if (!opened) setError('Allow pop-ups for this site, then try again.')
   }
   if (!configured) return null
-  return <><Button icon={Send} disabled={!telegram} onClick={open}>{t('Continue with Telegram')}</Button><ErrorMessage>{t(error)}</ErrorMessage></>
+  return <><Button icon={Send} disabled={!telegram} onClick={open}>{t('Sign in with Telegram')}</Button><ErrorMessage>{t(error)}</ErrorMessage></>
 }
 
 type SignInMethod = 'email' | 'face' | 'telegram'
@@ -135,7 +135,7 @@ export function EmailSignIn({ nickname, complete }: { nickname: string; complete
     {challenge ? <>
       <p>{t('Enter the code sent to')} <strong>{nickname}@student.21-school.ru</strong>.</p>
       {challenge.demo_code && <p>{t('Local demo code')} <strong>{challenge.demo_code}</strong></p>}
-      <label>{t('Verification code')}<input name="code" autoComplete="one-time-code" required maxLength={12} spellCheck={false} /></label>
+      <label>{t('Verification code')}<input name="code" className="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required autoFocus spellCheck={false} /></label>
     </> : <p>{t('Get a verification code at')} <strong>{nickname}@student.21-school.ru</strong>.</p>}
     <ErrorMessage>{t(error)}</ErrorMessage>
     <Button variant="primary" type="submit" disabled={busy}>{busy ? t('Please wait…') : challenge ? t('Verify code') : t('Send code')}</Button>
@@ -143,9 +143,9 @@ export function EmailSignIn({ nickname, complete }: { nickname: string; complete
   </form>
 }
 
-export function SignIn({ signIn, complete, error, waiting, retry, scan = false, initialMethod, hardware, faceAvailable, telegramAvailable, appName }: {
+export function SignIn({ signIn, complete, error, waiting, retry, scan = false, initialMethod, hardware, cards, faceAvailable, telegramAvailable, appName }: {
   signIn: (user: TelegramUser) => Promise<void>; complete: () => Promise<void>; error: string; waiting: boolean;
-  retry: () => void; scan?: boolean; initialMethod?: SignInMethod; hardware?: boolean; faceAvailable?: boolean; telegramAvailable?: boolean; appName?: string
+  retry: () => void; scan?: boolean; initialMethod?: SignInMethod; hardware?: boolean; cards?: boolean; faceAvailable?: boolean; telegramAvailable?: boolean; appName?: string
 }) {
   const t = useT()
   const [method, setMethod] = useState<SignInMethod | undefined>(initialMethod)
@@ -166,7 +166,7 @@ export function SignIn({ signIn, complete, error, waiting, retry, scan = false, 
     {!method && <p>{appName || scan ? t('Choose how to sign in to your 21ID account.') : t('Sign in to view your student card and manage your 21ID account.')}</p>}
     <ErrorMessage>{t(error)}</ErrorMessage>
     {waiting ? <p role="status">{t('Signing in…')}</p> : method === 'telegram' ? <div className="signin-methods">
-      {miniApp ? <Button icon={LogIn} variant="primary" onClick={retry}>{t('Continue with Telegram')}</Button> : <TelegramLogin signIn={signIn} />}
+      {miniApp ? <Button icon={LogIn} variant="primary" onClick={retry}>{t('Sign in with Telegram')}</Button> : <TelegramLogin signIn={signIn} />}
     </div> : method === 'email' && identified ? <EmailSignIn nickname={nickname} complete={complete} />
       : method === 'face' && identified && faceConsent ? <FaceCapture nickname={nickname} complete={complete} cancel={() => select()} />
       : method ? <form className="form signin-form" onSubmit={event => { event.preventDefault(); setIdentified(true) }}>
@@ -175,10 +175,10 @@ export function SignIn({ signIn, complete, error, waiting, retry, scan = false, 
         <label>{t('School 21 nickname')}<input required pattern={nicknamePattern} maxLength={8} autoComplete="username" autoCapitalize="none" spellCheck={false} value={nickname} onChange={event => setNickname(event.target.value)} /></label>
         <Button type="submit" variant="primary" icon={ArrowRight}>{t('Continue')}</Button>
       </form> : <div className="signin-methods">
-        <Button icon={Mail} onClick={() => select('email')}>{t('Continue with school email')}</Button>
-        {hardware && <HardwareLogin complete={complete}/>}
-        {faceAvailable && <Button icon={ScanFace} onClick={() => select('face')}>{t('Continue with Face ID')}</Button>}
-        {(telegramAvailable || miniApp) && <Button icon={Send} onClick={() => select('telegram')}>{t('Continue with Telegram')}</Button>}
+        <Button icon={Mail} onClick={() => select('email')}>{t('Sign in with school email')}</Button>
+        {hardware && <HardwareLogin cards={cards} complete={complete}/>}
+        {faceAvailable && <Button icon={ScanFace} onClick={() => select('face')}>{t('Sign in with Face ID')}</Button>}
+        {(telegramAvailable || miniApp) && <Button icon={Send} onClick={() => select('telegram')}>{t('Sign in with Telegram')}</Button>}
       </div>}
     {method === 'face' && identified && !faceConsent && <FaceIntro available={faceAvailable} signingIn start={() => setFaceConsent(true)} close={() => select()} />}
     {!waiting && method && <Button className="signin-back" icon={ArrowLeft} onClick={() => select()}>{t('Other sign-in methods')}</Button>}

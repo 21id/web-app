@@ -13,11 +13,18 @@ const actions = { decide: vi.fn(), passkey: vi.fn(), pending: false, error: '' }
 
 describe('QR sign-in review', () => {
   it('shows who is asking, from where and for what, with approve and deny', () => {
-    const html = renderToStaticMarkup(<QrReview {...actions} request={request} catalog={catalog} />)
-    for (const text of ['Example app', 'example.org', 'Firefox on Linux', '192.0.2.10', 'Tashkent', 'Send messages', 'Sensitive', 'Approve sign-in', 'This isn’t me']) {
+    const html = renderToStaticMarkup(<QrReview {...actions} request={request} nickname="alice" catalog={catalog} />)
+    for (const text of ['alice', 'Example app', 'example.org', 'Firefox on Linux', '192.0.2.10', 'Tashkent', 'Send messages', 'Sensitive', 'Approve sign-in', 'This isn’t me']) {
       expect(html).toContain(text)
     }
-    expect(html).toContain('not been security reviewed')
+    expect(html).toContain('Unverified application')
+  })
+
+  it('offers a terminal only what its server accepts', () => {
+    const html = renderToStaticMarkup(<QrReview {...actions} hardware request={{ ...request, purpose: 'terminal', scopes: [] }} nickname="alice" catalog={catalog} />)
+    expect(html).toContain('Approve sign-in</button>')
+    expect(html).not.toContain('Approve with a passkey')
+    expect(html).not.toContain('grant permissions')
   })
 
   it('tells an expired code apart from a used one and offers no approval', () => {

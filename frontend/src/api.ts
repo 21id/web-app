@@ -59,6 +59,8 @@ export interface WebConfig {
   face_available?: boolean
   face_practice?: boolean
   hardware?: boolean
+  /** False when no card reader is set up; an older server says nothing. */
+  hardware_cards?: boolean
 }
 
 export interface AuthStatus {
