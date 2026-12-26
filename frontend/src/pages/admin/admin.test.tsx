@@ -13,16 +13,16 @@ describe('student filters', () => {
   it('round-trips filters and the cursor trail through the address, sending only the current cursor', () => {
     const search = '?q=ab&campus=Tashkent&parallel=core&after=one&after=two'
     const { filters, after } = readQuery(search, studentFilterKeys)
-    expect(filters).toEqual({ q: 'ab', campus: 'Tashkent', wave: '', parallel: 'core', school_status: '' })
+    expect(filters).toEqual({ q: 'ab', campus: 'Tashkent', wave: '', parallel: 'core' })
     expect('?' + writeQuery(filters, after)).toBe(search)
     expect(apiPath('/admin/students', filters, after)).toBe('/admin/students?q=ab&campus=Tashkent&parallel=core&after=two')
   })
 
   it('shows the filters from the address as selected, even before facets load', () => {
-    const { filters } = readQuery('?wave=wave_1&school_status=EXPELLED', studentFilterKeys)
+    const { filters } = readQuery('?wave=wave_1&campus=Samarkand', studentFilterKeys)
     const html = renderToStaticMarkup(<StudentFilters filters={filters} apply={vi.fn()} />)
     expect(html).toMatch(/<option value="wave_1" selected="">/)
-    expect(html).toMatch(/<option value="EXPELLED" selected="">/)
+    expect(html).toMatch(/<option value="Samarkand" selected="">/)
   })
 
   it('widens audit dates to whole local days', () => {

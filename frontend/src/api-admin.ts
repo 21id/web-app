@@ -32,10 +32,9 @@ export type StudentRow = {
   campus: string | null
   wave: string | null
   parallel: string | null
-  school_status: string | null
   school_synced_at: string | null
 }
-export type Snapshot = Partial<Record<'campus' | 'wave_name' | 'parallel' | 'school_status', string | null>>
+export type Snapshot = Partial<Record<'campus' | 'wave_name' | 'parallel', string | null>>
 export type SyncJob = {
   id: string
   status: 'pending' | 'processing' | 'done' | 'failed'
@@ -61,9 +60,9 @@ export type StudentDetails = StudentRow & {
   actions: string[]
 }
 export type Count = { value: string; count: number }
-export type StudentFacets = { campuses: Count[]; waves: (Count & { campus: string })[]; parallels: Count[]; school_statuses: Count[] }
+export type StudentFacets = { campuses: Count[]; waves: (Count & { campus: string })[]; parallels: Count[] }
 
-export const studentFilterKeys = ['q', 'campus', 'wave', 'parallel', 'school_status'] as const
+export const studentFilterKeys = ['q', 'campus', 'wave', 'parallel'] as const
 export const registryFilterKeys = ['kind', 'q', 'status', 'campus', 'wave', 'offset'] as const
 export const auditFilterKeys = ['actor', 'subject', 'action', 'service', 'from', 'to'] as const
 

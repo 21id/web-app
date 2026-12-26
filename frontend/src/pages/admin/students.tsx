@@ -24,7 +24,6 @@ export function StudentFilters({ filters, facets, apply }: { filters: Filters; f
     {select('campus', t('Campus'), facets?.campuses.map(item => item.value) ?? [])}
     {select('wave', t('Wave'), facets?.waves.filter(item => !filters.campus || item.campus === filters.campus).map(item => item.value) ?? [])}
     {select('parallel', t('Programme'), ['intensive', 'core'], value => t(value === 'core' ? 'Core programme' : 'Intensive'))}
-    {select('school_status', t('Platform status'), facets?.school_statuses.map(item => item.value) ?? [])}
     <Button type="submit" variant="primary">{t('Search')}</Button>
   </Form>
 }
@@ -38,7 +37,7 @@ export function Students({ account }: { account: string }) {
   const back = writeQuery(filters, after)
   return <>
     <Panel title={t('Find a student')}>
-      {facets.error !== undefined && <Failure error={facets.error} retry={facets.reload} />}
+      {facets.error !== undefined && list.error === undefined && <Failure error={facets.error} retry={facets.reload} />}
       <StudentFilters key={search} filters={filters} facets={facets.data} apply={next => setSearch(writeQuery(next))} />
     </Panel>
     <Loaded resource={list}>{page => <>
@@ -47,7 +46,7 @@ export function Students({ account }: { account: string }) {
         <Avatar nickname={row.nickname} />
         <span className="management-copy">
           <strong>{row.nickname} {row.verified && <BadgeCheck size={16} aria-label={t('Verified')} />}</strong>
-          <small>{[[row.name, row.surname].filter(Boolean).join(' '), row.campus, row.wave, row.parallel && t(row.parallel === 'core' ? 'Core programme' : 'Intensive'), row.school_status].filter(Boolean).join(' · ')}</small>
+          <small>{[[row.name, row.surname].filter(Boolean).join(' '), row.campus, row.wave, row.parallel && t(row.parallel === 'core' ? 'Core programme' : 'Intensive')].filter(Boolean).join(' · ')}</small>
         </span>
         <ArrowRight className="management-arrow" size={17} aria-hidden />
       </a>)}
@@ -58,7 +57,7 @@ export function Students({ account }: { account: string }) {
   </>
 }
 
-const snapshotFields: [keyof Snapshot, string][] = [['campus', 'Campus'], ['wave_name', 'Wave'], ['parallel', 'Programme'], ['school_status', 'Platform status']]
+const snapshotFields: [keyof Snapshot, string][] = [['campus', 'Campus'], ['wave_name', 'Wave'], ['parallel', 'Programme']]
 
 export function SyncResult({ job }: { job: SyncJob }) {
   const t = useT()
@@ -161,7 +160,6 @@ export function StudentPage({ account, id }: { account: string; id: string }) {
             ['Campus', student.campus],
             ['Wave', student.wave],
             ['Programme', student.parallel && t(student.parallel === 'core' ? 'Core programme' : 'Intensive')],
-            ['Platform status', student.school_status],
             ['Telegram', [student.telegram_username && '@' + student.telegram_username, student.telegram_id].filter(Boolean).join(' · ')],
             ['Phone', student.phone_number],
             ['Email', student.personal_email],
