@@ -66,11 +66,6 @@ Docs client, once, inside the `web-api` container:
 .venv/bin/python -m web21.platform_api register-docs-client https://docs.21id.uz/callback.html
 ```
 
-Existing students are not searchable until the bot sends them the search notice. This is a
-separate manual step, only after web-app is healthy: an admin sends the bot
-`/search_notice start` (`status`, `stop`). Each student becomes searchable 7 days after their own
-message.
-
 The database user of web-api needs the new collection rights listed in
 [docs/operations.md](../../docs/operations.md#mongo-permissions).
 
@@ -149,5 +144,4 @@ image or commit and its previous env file.
   data was damaged.
 - Face ID trouble alone: set `FACE_ENABLED=false` and `FACE_SIGNIN_ENABLED=false` and restart;
   face sessions end, other sign-in methods keep working.
-- Search notice trouble: `/search_notice stop`.
 - Status page: stop its compose application; the volume keeps its settings.

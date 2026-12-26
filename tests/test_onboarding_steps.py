@@ -48,7 +48,6 @@ def test_card_is_issued_once_without_a_photo(client, monkeypatch):
         "photo": False,
         "contacts": False,
         "card": True,
-        "bot_notice": False,
     }
     card = db.web_cards.find_one()
     assert client.post("/api/onboarding/complete").json() == first.json()

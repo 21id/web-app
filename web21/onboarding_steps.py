@@ -12,7 +12,7 @@ router = APIRouter(prefix="/api/onboarding")
 
 
 class Step(BaseModel):
-    id: Literal["photo", "contacts", "card", "bot_notice"]
+    id: Literal["photo", "contacts", "card"]
     done: bool
 
 
@@ -33,7 +33,6 @@ def progress(db, user, card_error=None):
         "photo": bool(profile.get("photo")),
         "contacts": "contacts" in profile or "contact_sharing" in profile,
         "card": card,
-        "bot_notice": bool(user.get("search_enabled_at")),
     }
     return {
         "steps": [{"id": key, "done": value} for key, value in done.items()],

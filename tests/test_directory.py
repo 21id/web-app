@@ -77,7 +77,7 @@ def redis(client, monkeypatch):
     return redis
 
 
-def student(db, nickname, *, searchable=True, **fields):
+def student(db, nickname, **fields):
     uid = ObjectId()
     db.user.insert_one(
         {
@@ -89,7 +89,6 @@ def student(db, nickname, *, searchable=True, **fields):
             "campus": {"short_name": "TAS"},
             "wave_name": "Alpha",
             "parallel": "Core program",
-            "search_enabled_at": now() + timedelta(days=-1 if searchable else 6),
             **fields,
         }
     )
@@ -127,13 +126,13 @@ def test_anonymous_is_denied_everywhere(client, redis):
     )
 
 
-def test_only_searchable_verified_students_are_listed(signed_in):
+def test_only_verified_students_are_listed(signed_in):
     c, db, uid = signed_in
-    student(db, "alice")
-    student(db, "bob", searchable=False)
+    student(db, "alice", parallel="Intensive", search_enabled_at=None)
     student(db, "carol", is_verified=False)
-    assert nicknames(c.get("/api/directory")) == ["alice"]
-    hidden = c.get("/api/students/bob")
+    assert nicknames(c.get("/api/directory")) == ["alice", "student"]
+    assert c.get("/api/students/alice").status_code == 200
+    hidden = c.get("/api/students/carol")
     assert hidden.status_code == 404
     assert hidden.json()["code"] == "student_not_found"
 
@@ -154,7 +153,9 @@ def test_search_by_name_requires_publication_and_username_requires_sharing(signe
     db.web_profiles.update_one(
         {"_id": other}, {"$set": {"contact_sharing": {"telegram": "nobody"}}}
     )
-    assert nicknames(c.get("/api/directory?q=@alice_tg")) == []
+    found = c.get("/api/directory?q=@alice_tg")
+    assert nicknames(found) == ["alice"]
+    assert c.get("/api/students/alice").json()["contacts"]["telegram"] is None
 
 
 def test_filters_facets_and_stable_paging(signed_in):
@@ -167,14 +168,16 @@ def test_filters_facets_and_stable_paging(signed_in):
     assert nicknames(c.get("/api/directory?parallel=intensive")) == ["eee"]
     assert c.get("/api/directory/facets").json()["campuses"] == [
         {"value": "SAM", "count": 1},
-        {"value": "TAS", "count": 3},
+        {"value": "TAS", "count": 4},
     ]
     first = c.get("/api/directory?limit=2")
     assert nicknames(first) == ["bbb", "ccc"]
     student(db, "aaa")
     second = c.get("/api/directory", params={"limit": 2, "after": first.json()["next"]})
     assert nicknames(second) == ["ddd", "eee"]
-    assert second.json()["next"] is None
+    third = c.get("/api/directory", params={"limit": 2, "after": second.json()["next"]})
+    assert nicknames(third) == ["student"]
+    assert third.json()["next"] is None
     for query in ("after=broken", "limit=51", "parallel=other", "q=@.*"):
         assert c.get("/api/directory?" + query).status_code == 422
 
@@ -281,23 +284,17 @@ def test_actions_are_recorded_and_limited(signed_in):
         assert c.post(path, json={"kind": "notify"}).status_code == 202
 
 
-def test_contact_can_be_shared_with_a_requester_not_yet_searchable(signed_in):
+def test_telegram_id_search_finds_hidden_accounts_without_contacts(signed_in):
     c, db, uid = signed_in
-    other = student(db, "alice", searchable=False)
-    path = "/api/students/alice/actions"
-    assert c.post(path, json={"kind": "share_contact"}).status_code == 404
-    db.peer_actions.insert_one(
-        {
-            "_id": "request",
-            "kind": "request_contact",
-            "status": "done",
-            "from_user_id": other,
-            "to_user_id": uid,
-            "created_at": now(),
-        }
+    student(db, "alice", telegram_id=5550001)
+    hidden = student(db, "bob", telegram_id=5550002)
+    db.web_profiles.insert_one(
+        {"_id": hidden, "contact_sharing": {"telegram": "nobody"}}
     )
-    db.user.update_one({"_id": uid}, {"$set": {"telegram_username": "me_tg"}})
-    assert c.post(path, json={"kind": "share_contact"}).status_code == 202
+    assert nicknames(c.get("/api/directory?q=5550001")) == ["alice"]
+    assert nicknames(c.get("/api/directory?q=5550002")) == ["bob"]
+    assert nicknames(c.get("/api/directory?q=555000")) == []
+    assert c.get("/api/students/bob").json()["contacts"]["telegram"] is None
 
 
 def test_block_list_add_and_remove(signed_in):
@@ -322,65 +319,18 @@ def test_profile_update_without_phone_keeps_it(signed_in):
     assert db.web_profiles.find_one({"_id": uid})["phone_number"] == "+998900000000"
 
 
-def test_only_the_asked_student_can_open_a_not_yet_searchable_requester(signed_in):
-    c, db, uid = signed_in
-    requester = student(db, "alice", searchable=False)
-    stranger = student(db, "bob", searchable=False)
-    db.peer_actions.insert_many(
-        [
-            {
-                "_id": "to-me",
-                "kind": "request_contact",
-                "status": "done",
-                "from_user_id": requester,
-                "to_user_id": uid,
-                "created_at": now(),
-            },
-            {
-                "_id": "to-another",
-                "kind": "request_contact",
-                "status": "done",
-                "from_user_id": stranger,
-                "to_user_id": requester,
-                "created_at": now(),
-            },
-        ]
-    )
-    card = c.get("/api/students/alice").json()
-    assert card["nickname"] == "alice" and card["campus"] == "TAS"
-    assert card["contacts"] == {"telegram": "alice_tg", "phone": None, "other": []}
-    assert c.get("/api/students/bob").status_code == 404
-    assert nicknames(c.get("/api/directory")) == []
-
-
-def test_only_a_recent_delivered_request_opens_a_hidden_requester(signed_in):
-    c, db, uid = signed_in
-    other = student(db, "alice", searchable=False)
-    db.peer_actions.insert_one(
-        {
-            "_id": "request",
-            "kind": "request_contact",
-            "from_user_id": other,
-            "to_user_id": uid,
-            "status": "failed",
-            "created_at": now(),
-        }
-    )
-    assert c.get("/api/students/alice").status_code == 404
-    old = {"status": "done", "created_at": now() - timedelta(days=8)}
-    db.peer_actions.update_one({}, {"$set": old})
-    assert c.get("/api/students/alice").status_code == 404
-
-
 @pytest.mark.parametrize("alice_blocks", [True, False])
-def test_username_search_respects_blocks_either_way(signed_in, alice_blocks):
+def test_blocks_hide_contacts_not_the_student(signed_in, alice_blocks):
     c, db, uid = signed_in
     other = student(db, "alice")
     owner, target = (other, uid) if alice_blocks else (uid, other)
     db.user_blocks.insert_one(
         {"_id": "b", "user_id": owner, "blocked_kind": "user", "blocked_id": target}
     )
-    assert nicknames(c.get("/api/directory?q=@alice_tg")) == []
+    assert nicknames(c.get("/api/directory?q=@alice_tg")) == ["alice"]
+    if alice_blocks:
+        contacts = c.get("/api/students/alice").json()["contacts"]
+        assert contacts == {"telegram": None, "phone": None, "other": []}
 
 
 def test_blocking_leaves_no_trace_in_the_blocked_students_history(signed_in):
