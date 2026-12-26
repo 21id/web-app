@@ -99,7 +99,7 @@ manual admission by Telegram administrators.
 
 `GET /api/school/tribes` resolves the signed-in verified student's coalition from
 School 21 `/v1/participants/{nickname}/coalition`, using server-side
-`SCHOOL_API_TOKEN`, outbound HTTPS and the existing Redis-backed School API rate
+the `S21API_*` service account, outbound HTTPS and the existing Redis-backed School API rate
 limit. A valid response has a positive integer `coalitionId` and a nonempty
 `name`. The portal caches membership for one hour in
 `web_school_tribe_memberships`, keyed by Mongo user ID and checked against the

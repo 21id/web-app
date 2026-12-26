@@ -1,6 +1,8 @@
 """Authenticated, read-only access to selected School 21 API operations."""
 
+import json
 import re
+import threading
 from datetime import date
 from typing import Annotated, Literal
 from uuid import UUID
@@ -13,60 +15,110 @@ from .onboarding import limited
 from .sessions import current
 
 router = APIRouter(prefix="/api/school")
-BASE = "https://platform.21-school.ru/services/21-school/api"
 SELF = {
     "profile": "",
     "workstation": "/workstation",
     "skills": "/skills",
-    "projects": "/projects",
     "points": "/points",
     "logtime": "/logtime",
     "feedback": "/feedback",
-    "experience-history": "/experience-history",
     "courses": "/courses",
     "coalition": "/coalition",
     "badges": "/badges",
 }
-PAGED = {"projects", "experience-history", "courses"}
+# Not used by 21ID, so never passed through or stored.
+HIDDEN = ("expValue", "level", "expToNextLevel")
+_login_lock = threading.Lock()
+
+
+def _grant(settings, form):
+    """Same OpenID Connect token endpoint and client as the bot's student lookup."""
+    response = httpx.post(
+        f"{settings.s21api_auth_url.rstrip('/')}/auth/realms/"
+        f"{settings.s21api_auth_realm}/protocol/openid-connect/token",
+        data={"client_id": "s21-open-api", **form},
+        timeout=10,
+        follow_redirects=False,
+    )
+    response.raise_for_status()
+    data = response.json()
+    return data["access_token"], data["refresh_token"]
+
+
+def session_token(state, expired=None):
+    """Cached access token; `expired` forces one refresh, then a password login."""
+    with _login_lock:
+        session = getattr(state, "school_session", None)
+        if session and session[0] != expired:
+            return session[0]
+        settings = state.settings
+        if session:
+            try:
+                state.school_session = _grant(
+                    settings,
+                    {"grant_type": "refresh_token", "refresh_token": session[1]},
+                )
+                return state.school_session[0]
+            except httpx.HTTPError, ValueError, KeyError:
+                pass  # The refresh token expired too.
+        state.school_session = _grant(
+            settings,
+            {
+                "grant_type": "password",
+                "username": settings.s21api_login,
+                "password": settings.s21api_password,
+            },
+        )
+        return state.school_session[0]
+
+
+def _fetch(url, params, token):
+    with httpx.stream(
+        "GET",
+        url,
+        params=params,
+        headers={"Authorization": "Bearer " + token},
+        timeout=10,
+        follow_redirects=False,
+    ) as response:
+        if response.status_code == 401:
+            return None
+        if response.status_code == 404:
+            raise HTTPException(404, "School 21 data not found")
+        response.raise_for_status()
+        content = bytearray()
+        for chunk in response.iter_bytes():
+            content.extend(chunk)
+            if len(content) > 2_000_000:
+                raise HTTPException(502, "School 21 response is too large")
+    return json.loads(content)
 
 
 def call(request, path, params=None, *, actor=None):
     state = request.app.state
     if actor is None:
         actor = current(request)[2]["_id"]
-    token = getattr(state.settings, "school_api_token", "")
-    if not token:
+    settings = state.settings
+    if not (settings.s21api_login and settings.s21api_password):
         raise HTTPException(503, "School 21 API is not configured")
     segments = path.split("/")[1:]
     if not segments or not all(
         re.fullmatch(r"[A-Za-z0-9-]{1,64}", s) for s in segments
     ):
         raise HTTPException(400, "Invalid School 21 path")
-    base = httpx.URL(BASE)
+    base = httpx.URL(settings.s21api_base_url.rstrip("/"))
     url = base.copy_with(path=base.path + "/" + "/".join(segments))
     limited(state, "school:" + str(actor), 1)
     try:
-        with httpx.stream(
-            "GET",
-            url,
-            params=params,
-            headers={"Authorization": "Bearer " + token},
-            timeout=10,
-            follow_redirects=False,
-        ) as response:
-            if response.status_code == 404:
-                raise HTTPException(404, "School 21 data not found")
-            response.raise_for_status()
-            content = bytearray()
-            for chunk in response.iter_bytes():
-                content.extend(chunk)
-                if len(content) > 2_000_000:
-                    raise HTTPException(502, "School 21 response is too large")
-        import json
-
-        return json.loads(content)
-    except httpx.HTTPError, ValueError:
-        raise HTTPException(502, "School 21 API unavailable") from None
+        token = session_token(state)
+        data = _fetch(url, params, token)
+        if data is None:
+            data = _fetch(url, params, session_token(state, expired=token))
+        if data is not None:
+            return data
+    except httpx.HTTPError, ValueError, KeyError:
+        pass
+    raise HTTPException(502, "School 21 API unavailable")
 
 
 @router.get("/campuses")
@@ -119,11 +171,9 @@ def own_data(
         "profile",
         "workstation",
         "skills",
-        "projects",
         "points",
         "logtime",
         "feedback",
-        "experience-history",
         "courses",
         "coalition",
         "badges",
@@ -141,30 +191,30 @@ def own_data(
     if not re.fullmatch(r"[A-Za-z]{1,8}", login):
         raise HTTPException(422, "Invalid School 21 nickname")
     params: dict[str, int | str] = {}
-    if resource in PAGED:
-        default_limit = 50 if resource == "experience-history" else 10
-        params["limit"] = default_limit if limit is None else limit
+    if resource == "courses":
+        params["limit"] = 10 if limit is None else limit
         params["offset"] = offset
     if status is not None:
-        if resource not in ("projects", "courses") or (
-            resource == "courses" and status == "IN_REVIEWS"
-        ):
+        if resource != "courses":
             raise HTTPException(422, "Invalid status for resource")
         params["status"] = status
     if day is not None:
         if resource != "logtime":
             raise HTTPException(422, "Invalid date for resource")
         params["date"] = day.isoformat()
-    return call(
+    data = call(
         request,
         f"/v1/participants/{login.lower()}{SELF[resource]}",
         params,
         actor=user["_id"],
     )
+    if resource == "profile":
+        data = {key: value for key, value in data.items() if key not in HIDDEN}
+    return data
 
 
 @router.get("/me/{resource}/{item_id}")
-def own_item(request: Request, resource: Literal["projects", "courses"], item_id: int):
+def own_item(request: Request, resource: Literal["courses"], item_id: int):
     user = current(request)[2]
     login = user.get("nickname", "")
     if not re.fullmatch(r"[A-Za-z]{1,8}", login) or item_id < 1:
@@ -207,7 +257,7 @@ def sales(request: Request):
 
 
 @router.get("/catalog/{kind}/{item_id}")
-def catalog(request: Request, kind: Literal["projects", "courses"], item_id: int):
+def catalog(request: Request, kind: Literal["courses"], item_id: int):
     if item_id < 1:
         raise HTTPException(422, "Invalid School 21 identifier")
     return call(request, f"/v1/{kind}/{item_id}")
@@ -250,29 +300,6 @@ def events(
     if event_type is not None:
         params["type"] = event_type
     return call(request, "/v1/events", params, actor=actor)
-
-
-@router.get("/admin/projects/{item_id}/participants")
-def project_participants(
-    request: Request,
-    item_id: int,
-    limit: int = Query(50, ge=0, le=100),
-    offset: int = Query(0, ge=0, le=100000),
-    status: Literal[
-        "ASSIGNED", "REGISTERED", "IN_PROGRESS", "IN_REVIEWS", "ACCEPTED", "FAILED"
-    ]
-    | None = None,
-    campus_id: Annotated[UUID | None, Query(alias="campusId")] = None,
-):
-    if item_id < 1:
-        raise HTTPException(422, "Invalid School 21 identifier")
-    actor = privileged(request, "project-participants")
-    params = {"limit": limit, "offset": offset}
-    if status is not None:
-        params["status"] = status
-    if campus_id is not None:
-        params["campusId"] = str(campus_id)
-    return call(request, f"/v1/projects/{item_id}/participants", params, actor=actor)
 
 
 @router.get("/admin/coalitions/{item_id}/participants")

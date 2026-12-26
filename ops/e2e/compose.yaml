@@ -172,7 +172,9 @@ services:
       GLOBAL_ADMIN_IDS: aaaaaaaaaaaaaaaaaaaaaaaa
       TRUSTED_PROXIES: ${E2E_SUBNET:-172.29.121.0/24}
       FACE_ENABLED: "false"
-      SCHOOL_API_TOKEN: synthetic-access
+      S21API_AUTH_URL: https://platform.21-school.ru
+      S21API_LOGIN: e2e-service
+      S21API_PASSWORD: e2e-service-password
       SSL_CERT_FILE: /certs/ca.pem
     volumes: [*certs]
     networks: [e2e]

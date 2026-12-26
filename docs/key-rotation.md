@@ -22,7 +22,7 @@ Rotate at once after a suspected leak or when someone with access leaves.
 | `TERMINAL_API_TOKEN` | auth-api and terminal server | Terminal sign-in stops while they differ. | Terminal sign-in. |
 | `ROOM_IDENTITY_TOKEN` | web-api and smart-device | Door cameras are refused. | Door check. |
 | `ROOM_BOT_TOKEN` | web-api and bot | Personal door codes are not issued. | Ask the bot for a code. |
-| `SCHOOL_API_TOKEN` | web-api | School data reads stop while invalid. | Open a school data page. |
+| `S21API_PASSWORD` | web-api, bot | School data reads stop while invalid. | Open a school data page. |
 | `SMTP_PASSWORD` | web-api and bot | Email codes are not delivered. | Email sign-in. |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | web-api | Photos do not load or upload. | Open and upload a photo. |
 | Multicard credentials | web-api | Checkout and reconciliation stop while invalid. | Provider status in the admin page. |

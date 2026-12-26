@@ -8,6 +8,52 @@ from .test_api import client as client
 from .test_login import signed
 
 
+def configure(monkeypatch, grants=None):
+    """Service account plus a fake Keycloak token endpoint."""
+
+    def token(url, data, **_):
+        if grants is not None:
+            grants.append((url, data["grant_type"]))
+        number = len(grants or [])
+        return httpx.Response(
+            200,
+            json={"access_token": f"access{number}", "refresh_token": "refresh"},
+            request=httpx.Request("POST", url),
+        )
+
+    monkeypatch.setattr("web21.school.httpx.post", token)
+    app.state.settings.s21api_base_url = "https://school.test/api"
+    app.state.settings.s21api_auth_url = "https://auth.school.test"
+    app.state.settings.s21api_auth_realm = "EduPowerKeycloak"
+    app.state.settings.s21api_login = "service"
+    app.state.settings.s21api_password = "password"
+    app.state.school_session = None
+
+
+def test_school_token_refreshes_after_401(client, monkeypatch):
+    grants = []
+    seen = []
+
+    def upstream(request):
+        seen.append(request.headers["authorization"])
+        if len(seen) == 1:
+            return httpx.Response(401)
+        return httpx.Response(200, json={"login": "s", "level": 4, "expValue": 9})
+
+    transport = httpx.Client(transport=httpx.MockTransport(upstream))
+    monkeypatch.setattr("web21.school.httpx.stream", transport.stream)
+    configure(monkeypatch, grants)
+    app.state.redis = Mock()
+    app.state.redis.set.return_value = True
+    client.post("/api/login", json=signed())
+    assert client.get("/api/school/me/profile").json() == {"login": "s"}
+    assert [grant for _, grant in grants] == ["password", "refresh_token"]
+    assert grants[0][0].endswith(
+        "/auth/realms/EduPowerKeycloak/protocol/openid-connect/token"
+    )
+    assert seen == ["Bearer access1", "Bearer access2"]
+
+
 def test_school_gateway_auth_and_allowlist(client, monkeypatch):
     seen = []
 
@@ -17,7 +63,7 @@ def test_school_gateway_auth_and_allowlist(client, monkeypatch):
 
     transport = httpx.Client(transport=httpx.MockTransport(upstream))
     monkeypatch.setattr("web21.school.httpx.stream", transport.stream)
-    app.state.settings.school_api_token = "server-secret"
+    configure(monkeypatch)
     app.state.redis = Mock()
     app.state.redis.set.return_value = True
     assert client.get("/api/school/campuses").status_code == 401
@@ -25,18 +71,18 @@ def test_school_gateway_auth_and_allowlist(client, monkeypatch):
     assert client.post("/api/login", json=signed()).is_success
     assert client.get("/api/school/me/points").json() == {"ok": True}
     assert seen[-1].url.path.endswith("/v1/participants/student/points")
-    assert seen[-1].headers["authorization"] == "Bearer server-secret"
+    assert seen[-1].headers["authorization"] == "Bearer access0"
     assert client.get("/api/school/me/other/points").status_code == 422
-    assert client.get("/api/school/me/projects?limit=101").status_code == 422
-    assert client.get("/api/school/me/projects?offset=5&status=IN_REVIEWS").is_success
+    assert client.get("/api/school/me/projects").status_code == 422
+    assert client.get("/api/school/me/experience-history").status_code == 422
+    assert client.get("/api/school/me/courses?limit=101").status_code == 422
+    assert client.get("/api/school/me/courses?offset=5&status=ACCEPTED").is_success
     assert dict(seen[-1].url.params) == {
         "limit": "10",
         "offset": "5",
-        "status": "IN_REVIEWS",
+        "status": "ACCEPTED",
     }
     assert client.get("/api/school/me/courses?status=IN_REVIEWS").status_code == 422
-    assert client.get("/api/school/me/experience-history?limit=0").is_success
-    assert seen[-1].url.params["limit"] == "0"
     assert client.get("/api/school/me/logtime?date=2026-12-15").is_success
     assert seen[-1].url.params["date"] == "2026-12-15"
     assert client.get("/api/school/waves").json() == {
@@ -48,7 +94,7 @@ def test_school_gateway_auth_and_allowlist(client, monkeypatch):
 
 
 def test_school_gateway_failure_is_generic(client, monkeypatch):
-    app.state.settings.school_api_token = "server-secret"
+    configure(monkeypatch)
     app.state.redis = Mock()
     app.state.redis.set.return_value = True
     client.post("/api/login", json=signed())
@@ -71,22 +117,22 @@ def test_privileged_reads_require_admin_and_opt_in(client, monkeypatch):
         )
     )
     monkeypatch.setattr("web21.school.httpx.stream", transport.stream)
-    app.state.settings.school_api_token = "server-secret"
+    configure(monkeypatch)
     app.state.redis = Mock()
     app.state.redis.set.return_value = True
     client.post("/api/login", json=signed())
     app.state.settings.school_privileged_reads = True
-    assert client.get("/api/school/admin/projects/1/participants").status_code == 403
+    assert client.get("/api/school/admin/coalitions/1/participants").status_code == 403
     app.state.settings.global_admin_ids = str(app.state.db.user.find_one()["_id"])
     app.state.settings.school_privileged_reads = False
-    assert client.get("/api/school/admin/projects/1/participants").status_code == 403
+    assert client.get("/api/school/admin/coalitions/1/participants").status_code == 403
     assert not seen
     app.state.settings.school_privileged_reads = True
-    assert client.get("/api/school/admin/projects/1/participants?limit=5").is_success
-    assert seen[-1].url.path.endswith("/v1/projects/1/participants")
+    assert client.get("/api/school/admin/coalitions/1/participants?limit=5").is_success
+    assert seen[-1].url.path.endswith("/v1/coalitions/1/participants")
     assert (
         app.state.db.admin_audit.find_one({"action": "school.read"})["target"]
-        == "project-participants"
+        == "coalition-participants"
     )
     assert client.get("/api/school/admin/clusters/2/map?occupied=true").is_success
     assert seen[-1].url.params["occupied"] == "true"

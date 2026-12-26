@@ -4347,11 +4347,9 @@
                 "profile",
                 "workstation",
                 "skills",
-                "projects",
                 "points",
                 "logtime",
                 "feedback",
-                "experience-history",
                 "courses",
                 "coalition",
                 "badges"
@@ -4401,7 +4399,6 @@
                     "ASSIGNED",
                     "REGISTERED",
                     "IN_PROGRESS",
-                    "IN_REVIEWS",
                     "ACCEPTED",
                     "FAILED"
                   ],
@@ -4464,10 +4461,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "enum": [
-                "projects",
-                "courses"
-              ],
+              "const": "courses",
               "type": "string",
               "title": "Resource"
             }
@@ -4546,10 +4540,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "enum": [
-                "projects",
-                "courses"
-              ],
+              "const": "courses",
               "type": "string",
               "title": "Kind"
             }
@@ -4670,108 +4661,6 @@
                 }
               ],
               "title": "Type"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/school/admin/projects/{item_id}/participants": {
-      "get": {
-        "summary": "Project Participants",
-        "operationId": "project_participants_api_school_admin_projects__item_id__participants_get",
-        "parameters": [
-          {
-            "name": "item_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Item Id"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 100,
-              "minimum": 0,
-              "default": 50,
-              "title": "Limit"
-            }
-          },
-          {
-            "name": "offset",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 100000,
-              "minimum": 0,
-              "default": 0,
-              "title": "Offset"
-            }
-          },
-          {
-            "name": "status",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "ASSIGNED",
-                    "REGISTERED",
-                    "IN_PROGRESS",
-                    "IN_REVIEWS",
-                    "ACCEPTED",
-                    "FAILED"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
-            }
-          },
-          {
-            "name": "campusId",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Campusid"
             }
           }
         ],
