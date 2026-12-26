@@ -1,6 +1,6 @@
 const ru: Record<string, string> = {
   'Students': 'Студенты',
-  'Search by nickname': 'Поиск по никнейму',
+  'Nickname, @username or Telegram ID': 'Никнейм, @username или Telegram ID',
   'Searching…': 'Поиск…',
   'Wave': 'Волна',
   'Tribe': 'Трайб',
@@ -47,7 +47,7 @@ const ru: Record<string, string> = {
 
 const uz: Record<string, string> = {
   'Students': 'Talabalar',
-  'Search by nickname': 'Taxallus bo‘yicha qidirish',
+  'Nickname, @username or Telegram ID': 'Taxallus, @username yoki Telegram ID',
   'Searching…': 'Qidirilmoqda…',
   'Wave': 'Oqim',
   'Tribe': 'Tribe',
@@ -94,7 +94,7 @@ const uz: Record<string, string> = {
 
 const uz_new: Record<string, string> = {
   'Students': 'Talabalar',
-  'Search by nickname': 'Taxallus bōyiça qidiriş',
+  'Nickname, @username or Telegram ID': 'Taxallus, @username yoki Telegram ID',
   'Searching…': 'Qidirilmoqda…',
   'Wave': 'Oqim',
   'Tribe': 'Tribe',
@@ -141,7 +141,7 @@ const uz_new: Record<string, string> = {
 
 const tg: Record<string, string> = {
   'Students': 'Донишҷӯён',
-  'Search by nickname': 'Ҷустуҷӯ аз рӯи тахаллус',
+  'Nickname, @username or Telegram ID': 'Тахаллус, @username ё Telegram ID',
   'Searching…': 'Ҷустуҷӯ…',
   'Wave': 'Мавҷ',
   'Tribe': 'Трайб',

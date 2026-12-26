@@ -21,19 +21,17 @@
   Each chat contains community ID, title and a nullable/omitted `url`: only a
   validated public `https://t.me/<username>` permalink is returned, never an
   invitation URL, Telegram ID or member list.
-- Signed-in students can search each other; there is no opt-in. A student is
-  searchable once verified and `search_enabled_at` has passed (only the bot sets
-  it). `GET /api/directory` matches a nickname prefix, an exact `@username` (only
-  while the owner shares Telegram and neither side blocked the other; not offered
-  to OAuth apps) or a published name, filters by campus, wave, tribe and `parallel`
+- Signed-in students can search each other; every verified student is listed. Sharing
+  settings and blocks govern contacts only. `GET /api/directory` matches a nickname
+  prefix, an exact Telegram ID or `@username` (not offered to OAuth apps) or a published name, filters by campus, wave, tribe and `parallel`
   (`core`|`intensive`), and pages with an opaque `after` cursor.
   `GET /api/directory/facets` counts campuses, waves and tribes. Both are
   rate-limited per student. A real name appears, and matches search, only when the
   owner publishes it on the public profile.
 - `GET /api/students/{nickname}` adds contacts and profile modules. Telegram
   username is shared with students unless the owner hides it; phone and other
-  contacts are private unless the owner opens them. A hidden username does not
-  match search. A student the owner blocked sees no contacts and cannot act.
+  contacts are private unless the owner opens them. A hidden username is never
+  shown; the student is still found. A student the owner blocked sees no contacts and cannot act.
 - `POST /api/students/{nickname}/actions` queues `notify`, `request_contact` or
   `share_contact` in `peer_actions` for the bot: one per kind and recipient and 20
   in total per 24 hours. Paused senders are refused.

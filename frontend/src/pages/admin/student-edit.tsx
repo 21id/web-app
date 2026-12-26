@@ -82,13 +82,6 @@ export function StudentControls({ account, student, done }: { account: string; s
     reasoned.ask({ title, note, confirm: title, run: reason => send(account, path(rest), method, { reason, ...body }) })
   return <Panel title={t('Privacy and limits')}>
     <div className="control-group">
-      <h3>{t('Search')}</h3>
-      <div className="manage-actions">
-        <Button onClick={() => change(t('Hide from search'), 'search', 'PATCH', { hidden: true })}>{t('Hide from search')}</Button>
-        <Button onClick={() => change(t('Show in search'), 'search', 'PATCH', { hidden: false })}>{t('Show in search')}</Button>
-      </div>
-    </div>
-    <div className="control-group">
       <h3>{t('Contact sharing')}</h3>
       <p className="muted">{t('An administrator can only make sharing more private.')}</p>
       <div className="choice-grid">{[['telegram', 'Telegram'], ['phone', t('Phone')], ['other', t('Other contacts')]].map(([key, label]) => <Checkbox key={key} checked={shared.includes(key)} onChange={event => setShared(event.target.checked ? [...shared, key] : shared.filter(item => item !== key))}>{label}</Checkbox>)}</div>

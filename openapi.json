@@ -14852,48 +14852,6 @@
         }
       }
     },
-    "/api/admin/students/{key}/search": {
-      "patch": {
-        "summary": "Hide From Search",
-        "operationId": "hide_from_search_api_admin_students__key__search_patch",
-        "parameters": [
-          {
-            "name": "key",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Key"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Search"
-              }
-            }
-          }
-        },
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/admin/students/{key}/notification-pause": {
       "put": {
         "summary": "Pause",
@@ -14965,56 +14923,6 @@
         "responses": {
           "204": {
             "description": "Successful Response"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/admin/search-notice": {
-      "get": {
-        "summary": "Search Notice",
-        "operationId": "search_notice_api_admin_search_notice_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "summary": "Switch Search Notice",
-        "operationId": "switch_search_notice_api_admin_search_notice_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Switch"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
           },
           "422": {
             "description": "Validation Error",
@@ -20804,27 +20712,6 @@
         ],
         "title": "ScopeChoice"
       },
-      "Search": {
-        "properties": {
-          "reason": {
-            "type": "string",
-            "maxLength": 240,
-            "minLength": 4,
-            "title": "Reason"
-          },
-          "hidden": {
-            "type": "boolean",
-            "title": "Hidden"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "reason",
-          "hidden"
-        ],
-        "title": "Search"
-      },
       "SecretRequest": {
         "properties": {
           "environment": {
@@ -21274,8 +21161,7 @@
             "enum": [
               "photo",
               "contacts",
-              "card",
-              "bot_notice"
+              "card"
             ],
             "title": "Id"
           },
@@ -21443,24 +21329,6 @@
           "link"
         ],
         "title": "Suggestion"
-      },
-      "Switch": {
-        "properties": {
-          "action": {
-            "type": "string",
-            "enum": [
-              "start",
-              "stop"
-            ],
-            "title": "Action"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "action"
-        ],
-        "title": "Switch"
       },
       "TemplateCreate": {
         "properties": {

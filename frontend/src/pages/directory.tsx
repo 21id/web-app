@@ -63,7 +63,7 @@ function Students({ account }: { account: string }) {
   const options = (rows?: Facet[]) => (rows ?? []).map(row => ({ value: row.value, label: `${row.value} (${row.count})` }))
   return <>
     <form className="directory-search" role="search" onSubmit={event => event.preventDefault()}>
-      <div className="directory-searchbar"><Search size={18} aria-hidden /><input type="search" aria-label={t('Search by nickname')} placeholder={t('Search by nickname')} value={filters.q} onChange={event => set('q')(event.target.value)} maxLength={32} autoCapitalize="none" autoComplete="off" spellCheck={false} /></div>
+      <div className="directory-searchbar"><Search size={18} aria-hidden /><input type="search" aria-label={t('Nickname, @username or Telegram ID')} placeholder={t('Nickname, @username or Telegram ID')} value={filters.q} onChange={event => set('q')(event.target.value)} maxLength={32} autoCapitalize="none" autoComplete="off" spellCheck={false} /></div>
       <div className="directory-filters">
         <Select label={t('Campus')} all={t('All')} value={filters.campus} options={options(facets?.campuses)} onChange={set('campus')} />
         <Select label={t('Wave')} all={t('All')} value={filters.wave} options={options(facets?.waves)} onChange={set('wave')} />

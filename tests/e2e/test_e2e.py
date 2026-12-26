@@ -13,7 +13,6 @@ import os
 import secrets
 import ssl
 import time
-from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 
@@ -48,7 +47,6 @@ def person(key, nickname, telegram_id, **extra):
         "parallel": "Core program",
         "communities": [],
         "language": "en",
-        "search_enabled_at": datetime.now(UTC) - timedelta(days=1),
         **extra,
     }
 
@@ -56,9 +54,7 @@ def person(key, nickname, telegram_id, **extra):
 ADMIN = person("a", "adminone", 7000001)
 ALICE = person("b", "alice", 7000002)
 BOB = person("c", "bobby", 7000003)
-HIDDEN = person(
-    "d", "carol", 7000004, search_enabled_at=datetime.now(UTC) + timedelta(days=6)
-)
+HIDDEN = person("d", "carol", 7000004, search_enabled_at=None)
 
 
 def eventually(check, timeout=30, message="condition not met"):
@@ -587,8 +583,7 @@ def test_search_visibility(db):
         return [row["nickname"] for row in page["items"]]
 
     assert found(ALICE["nickname"]) == [ALICE["nickname"]]
-    assert found(HIDDEN["nickname"]) == []
-    call(viewer, "GET", f"/api/students/{HIDDEN['nickname']}", 404)
+    assert found(HIDDEN["nickname"]) == [HIDDEN["nickname"]]
     card = call(viewer, "GET", f"/api/students/{ALICE['nickname']}")
     assert card["contacts"]["telegram"]
     assert not card["contacts"]["phone"] and not card["name"]

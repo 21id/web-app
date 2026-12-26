@@ -1,7 +1,7 @@
-"""Signed-in student directory built from searchable verified accounts.
+"""Signed-in student directory of every verified account.
 
-A student is searchable once verified and `search_enabled_at` has passed; only the
-bot sets that field. Real names match the search only when the owner published them.
+Sharing settings and blocks govern contacts, never who is found. Real names match
+the search only when the owner published them.
 """
 
 import base64
@@ -46,15 +46,6 @@ class Facets(BaseModel):
     campuses: list[Facet]
     waves: list[Facet]
     tribes: list[Facet]
-
-
-def searchable():
-    # An administrator may hide a student; unhiding never switches search on.
-    return {
-        "is_verified": True,
-        "search_enabled_at": {"$lte": now()},
-        "search_hidden": {"$ne": True},
-    }
 
 
 def campus_of(user):
@@ -144,30 +135,18 @@ def name_matches(db, term):
     return result
 
 
-def blocked_either_way(db, viewer):
-    mine = db.user_blocks.distinct(
-        "blocked_id", {"user_id": viewer, "blocked_kind": "user"}
-    )
-    theirs = db.user_blocks.distinct(
-        "user_id", {"blocked_id": viewer, "blocked_kind": "user"}
-    )
-    return mine + theirs
-
-
 def text_condition(db, term, viewer):
+    # Telegram keys are for signed-in students, never for connected apps.
+    if viewer is not None and re.fullmatch(r"[0-9]{1,18}", term):
+        return {"telegram_id": int(term)}
     if term.startswith("@"):
         value = term[1:]
-        # Without a signed-in student the owner's sharing and blocks cannot apply.
         if viewer is None or not re.fullmatch(r"[A-Za-z0-9_]{1,32}", value):
             raise HTTPException(
                 422, {"code": "invalid_query", "message": "Check the search filters."}
             )
         # Exact match only: a prefix would let anyone spell out usernames.
-        hidden = db.web_profiles.distinct("_id", {"contact_sharing.telegram": "nobody"})
-        return {
-            "telegram_username": {"$regex": f"^{value}$", "$options": "i"},
-            "_id": {"$nin": hidden + blocked_either_way(db, viewer)},
-        }
+        return {"telegram_username": {"$regex": f"^{value}$", "$options": "i"}}
     return {
         "$or": [
             {"nickname": {"$regex": "^" + re.escape(term.lower())}},
@@ -213,7 +192,7 @@ def search(
 ):
     """One directory page. Callers authenticate and rate-limit."""
     db = state.db
-    conditions = [searchable(), {"nickname": {"$type": "string"}}]
+    conditions = [{"is_verified": True}, {"nickname": {"$type": "string"}}]
     if campus:
         conditions.append({"campus.short_name": campus})
     if wave:
@@ -309,7 +288,9 @@ def facets(request: Request):
     uid = current(request)[2]["_id"]
     state = request.app.state
     throttle(state, f"directory-facets:{uid}", 1)
-    users = list(state.db.user.find(searchable(), {"campus": 1, "wave_name": 1}))
+    users = list(
+        state.db.user.find({"is_verified": True}, {"campus": 1, "wave_name": 1})
+    )
     return {
         "campuses": facet(Counter(c for u in users if (c := campus_of(u)))),
         "waves": facet(Counter(w for u in users if (w := u.get("wave_name")))),

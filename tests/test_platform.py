@@ -92,7 +92,6 @@ class World:
             {
                 "nickname": nickname,
                 "is_verified": True,
-                "search_enabled_at": now() - timedelta(days=1),
                 **extra,
             }
         ).inserted_id
@@ -261,13 +260,13 @@ def test_message_is_queued_once_per_idempotency_key(messaging):
     assert row["message_id"] == first.json()["id"]
 
 
-@pytest.mark.parametrize("kind", ["app", "user", "hidden"])
-def test_blocked_or_unsearchable_recipient_looks_accepted(messaging, kind):
+@pytest.mark.parametrize("kind", ["app", "user", "unregistered"])
+def test_blocked_or_unregistered_recipient_looks_accepted(messaging, kind):
     world, consumer, send = messaging
     recipient = world.student(
-        "peer", **({"search_enabled_at": None} if kind == "hidden" else {})
+        "peer", **({"is_verified": False} if kind == "unregistered" else {})
     )
-    if kind != "hidden":
+    if kind != "unregistered":
         blocked = consumer["_id"] if kind == "app" else world.sender
         world.db.user_blocks.insert_one(
             {"user_id": recipient, "blocked_kind": kind, "blocked_id": blocked}

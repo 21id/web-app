@@ -264,8 +264,8 @@ def _method(credential):
     return "telegram" if isinstance(credential, int) else credential.partition(":")[0]
 
 
-def _announce(db, request, response, user, method, *, quiet=False):
-    """Queue a bot notice unless this browser has signed in to the account before."""
+def _new_device(db, request, response, user):
+    """Remember this browser; true the first time it signs in to the account."""
     token = request.cookies.get(DEVICE_COOKIE, "")
     if len(token) != 43:
         token = secrets.token_urlsafe(32)
@@ -282,26 +282,7 @@ def _announce(db, request, response, user, method, *, quiet=False):
         {"$set": {"expires_at": now() + timedelta(seconds=DEVICE_AGE)}},
         upsert=True,
     )
-    if known.upserted_id is None:
-        return False
-    if quiet:
-        return True
-    agent = request.headers.get("User-Agent", "")
-    db.web_delivery_outbox.insert_one(
-        {
-            "_id": str(uuid4()),
-            "kind": "signin_notice",
-            "subject": user["_id"],
-            "status": "pending",
-            "created_at": now(),
-            "app_name": None,
-            "device": device_label(agent),
-            "city": None,
-            "country": None,
-            "method": method,
-        }
-    )
-    return True
+    return known.upserted_id is not None
 
 
 def login(payload: Login, request: Request, response: Response):
@@ -401,9 +382,7 @@ def attach(request, response, user, credential, old, launch=None):
         COOKIE, secret, max_age=age, secure=True, httponly=True, samesite="lax"
     )
     method = _method(credential)
-    # ``launch`` is set only for the 21ID bot's own Mini App: the student is
-    # already in Telegram, so telling them there about it would be noise.
-    new_device = _announce(db, request, response, user, method, quiet=bool(launch))
+    new_device = _new_device(db, request, response, user)
     request.state.device_id = device_id
     security_events.write(
         db,

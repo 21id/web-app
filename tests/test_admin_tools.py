@@ -12,7 +12,6 @@ from pymongo import MongoClient
 from pymongo.errors import DuplicateKeyError
 
 from web21 import admin_activity, admin_broadcasts, broadcast_rules, security_events
-from web21.directory import searchable
 from web21.main import app
 from web21.sessions import now
 
@@ -24,7 +23,6 @@ PREFIXES = (
     "/api/admin/sign-ins",
     "/api/admin/overview",
     "/api/admin/export",
-    "/api/admin/search-notice",
     "/api/admin/students/{key}/",
 )
 
@@ -73,7 +71,7 @@ def test_every_route_denies_other_students(world):
     client, db, me, other = world
     app.state.settings.global_admin_ids = ""
     seen = list(routes())
-    assert len(seen) > 40
+    assert len(seen) >= 39
     body = {
         "reason": "because",
         "title": "t",
@@ -179,7 +177,7 @@ def test_default_reaches_new_students_only_and_can_be_dismissed(world):
     assert client.delete(f"/api/admin/broadcasts/{row['id']}").status_code == 409
 
 
-def test_sharing_and_search_never_widen(world):
+def test_sharing_never_widens(world):
     client, db, me, other = world
     base = f"/api/admin/students/{other}"
     wider = {"reason": "please", "phone": "students"}
@@ -188,15 +186,6 @@ def test_sharing_and_search_never_widen(world):
     assert client.patch(base + "/sharing", json=narrow).status_code == 204
     sharing = db.web_profiles.find_one({"_id": other})["contact_sharing"]
     assert sharing == {"telegram": "nobody"}
-    query = {"_id": other}
-    hide = {"reason": "abuse report", "hidden": True}
-    assert client.patch(base + "/search", json=hide).status_code == 204
-    assert not db.user.find_one({**searchable(), **query})
-    client.patch(base + "/search", json=hide | {"hidden": False})
-    assert db.user.find_one({**searchable(), **query})
-    db.user.update_one(query, {"$unset": {"search_enabled_at": ""}})
-    client.patch(base + "/search", json=hide | {"hidden": False})
-    assert not db.user.find_one({**searchable(), **query})
 
 
 def test_administrator_accounts_are_protected(world):
@@ -336,5 +325,3 @@ def test_overview_and_student_pages_answer(world):
     assert client.get(base + "/reports").json() == {"against": [], "made": []}
     pause = {"reason": "too many", "direction": "send", "until": "2099-01-01T00:00:00Z"}
     assert client.put(base + "/notification-pause", json=pause).status_code == 204
-    started = client.post("/api/admin/search-notice", json={"action": "start"})
-    assert started.json()["status"] == "running"

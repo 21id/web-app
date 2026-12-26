@@ -54,31 +54,25 @@ def test_client_ip_separates_visitors_and_ignores_spoofing():
     assert client_ip(request("10.0.0.2", "garbage")) == "10.0.0.2"
 
 
-def test_sign_in_event_and_notice_hold_no_secrets(client):  # noqa: F811
+def test_sign_in_is_recorded_without_secrets_or_notice(client):  # noqa: F811
     db = app.state.db
     first = browser()
     assert first.post("/api/login", json=signed()).is_success
     cookie = first.cookies["__Host-21id"]
-    row = db.web_delivery_outbox.find_one({"kind": "signin_notice"})
-    assert row["device"] == "Firefox on Windows"
-    assert row["method"] == "telegram"
-    assert set(row) == {
-        "_id", "kind", "subject", "status", "created_at",
-        "app_name", "device", "city", "country", "method",
-    }  # fmt: skip
     event = db.security_events.find_one({"action": "auth.signin"})
     assert event["subject_id"] == db.user.find_one()["_id"]
     assert event["ip"] and event["device_id"]
-    for stored in (str(event), str(row)):
-        assert cookie not in stored
-        assert signed()["telegram"]["hash"] not in stored
+    assert event["meta"] == {"new_device": True}
+    assert cookie not in str(event)
+    assert signed()["telegram"]["hash"] not in str(event)
     # The cookie, not the browser name, makes a browser known.
     assert first.post("/api/login", json=signed(mini=True)).is_success
-    assert db.web_delivery_outbox.count_documents({}) == 1
     same_name = browser()
     later = signed(stamp=int(time.time()) - 10)
     assert same_name.post("/api/login", json=later).is_success
-    assert db.web_delivery_outbox.count_documents({}) == 2
+    events = db.security_events.find({"action": "auth.signin"})
+    assert [e["meta"]["new_device"] for e in events] == [True, False, True]
+    assert db.web_delivery_outbox.count_documents({}) == 0
     assert first.cookies["__Host-21device"] not in str(
         list(db.web_known_browsers.find())
     )

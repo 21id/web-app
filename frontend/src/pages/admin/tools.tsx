@@ -1,38 +1,9 @@
 import { useState } from 'react'
 import { AppWindow, Bot, Braces, CreditCard, Download, GraduationCap, History, Megaphone, MessageSquare, Search, Send, ShieldCheck, Users } from 'lucide-react'
-import { api } from '../../api'
 import type { StudentFacets } from '../../api-admin'
 import { Button, ErrorMessage, Panel } from '../../components/ui'
 import { useT } from '../../i18n'
-import { Failure, Form, Loaded, ResourceLink, useAction, useResource } from './shared'
-
-type Campaign = { status: string; sent: number; pending: number; blocked: number; unconfirmed: number }
-
-function SearchNotice({ account }: { account: string }) {
-  const t = useT()
-  const resource = useResource<Campaign>('/admin/search-notice', account)
-  const action = useAction()
-  const switchTo = (value: 'start' | 'stop') => {
-    if (!window.confirm(t(value === 'start' ? 'Start sending the “search is on” notice?' : 'Stop sending the notice?'))) return
-    void action.run(async () => { await api('/admin/search-notice', 'POST', { action: value }, account); resource.reload() })
-  }
-  return <Panel title={t('“Search is on” notice')}>
-    <p className="muted">{t('The bot tells students that others can find them in search.')}</p>
-    <Loaded resource={resource}>{data => <>
-      <dl className="delivery">
-        <div><dt>{t('Status')}</dt><dd>{t(data.status === 'running' ? 'Running' : data.status === 'stopped' ? 'Stopped' : 'Not started')}</dd></div>
-        <div><dt>{t('Delivered')}</dt><dd>{data.sent}</dd></div>
-        <div><dt>{t('Waiting')}</dt><dd>{data.pending}</dd></div>
-        <div><dt>{t('Blocked the bot')}</dt><dd>{data.blocked}</dd></div>
-        <div><dt>{t('Unconfirmed')}</dt><dd>{data.unconfirmed}</dd></div>
-      </dl>
-      <div className="manage-actions">{data.status === 'running'
-        ? <Button disabled={action.busy} onClick={() => switchTo('stop')}>{t('Stop')}</Button>
-        : <Button variant="primary" disabled={action.busy} onClick={() => switchTo('start')}>{t('Start')}</Button>}</div>
-    </>}</Loaded>
-    {action.notice}
-  </Panel>
-}
+import { Failure, Form, ResourceLink, useResource } from './shared'
 
 /** The file is fetched so that a refusal is shown here instead of replacing the page. */
 async function download(query: string, account: string) {
@@ -106,7 +77,6 @@ const botOnly = [
 export function Tools({ account }: { account: string }) {
   const t = useT()
   return <>
-    <SearchNotice account={account} />
     <Export account={account} />
     {directory.map(([title, links]) => <section key={title} className="tool-group">
       <h2>{t(title)}</h2>

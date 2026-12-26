@@ -12,7 +12,7 @@ from redis.exceptions import RedisError
 
 from . import security_events
 from .delegated_messages import paused
-from .directory import published_name, searchable, student, throttle, tribes_of
+from .directory import published_name, student, throttle, tribes_of
 from .public_profile import Module, get_settings
 from .sessions import current, now
 
@@ -150,23 +150,9 @@ def reachable(user):
     return bool(user.get("telegram_id")) and not user.get("bot_blocked_at")
 
 
-def find_student(db, nickname, viewer=None):
-    """A searchable student, or one who recently asked the viewer for their contacts."""
+def find_student(db, nickname):
     user = db.user.find_one({"nickname": nickname.lower(), "is_verified": True})
-    if user and (
-        db.user.find_one({"_id": user["_id"], **searchable()}, {"_id": 1})
-        or viewer
-        and db.peer_actions.find_one(
-            {
-                "from_user_id": user["_id"],
-                "to_user_id": viewer,
-                "kind": "request_contact",
-                "status": "done",
-                "created_at": {"$gt": now() - timedelta(days=7)},
-            },
-            {"_id": 1},
-        )
-    ):
+    if user:
         return user
     raise problem(404, "student_not_found", "Student not found")
 
@@ -177,7 +163,7 @@ def profile(nickname: str, request: Request):
     state = request.app.state
     db = state.db
     throttle(state, f"student:{viewer}", 1)
-    user = find_student(db, nickname, viewer=viewer)
+    user = find_student(db, nickname)
     uid = user["_id"]
     hidden = blocked(db, uid, viewer)
     open_to_actions = (
@@ -235,7 +221,7 @@ def act(nickname: str, payload: Action, request: Request):
     state = request.app.state
     db = state.db
     share = payload.kind == "share_contact"
-    target = find_student(db, nickname, viewer=uid if share else None)
+    target = find_student(db, nickname)
     other = target["_id"]
     if other == uid:
         raise problem(422, "self_action", "You can't do this to yourself.")

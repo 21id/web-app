@@ -1,6 +1,6 @@
 """Messages an app sends in a student's name: reviewed templates, hard limits.
 
-The answer never reveals whether the recipient exists, is searchable or blocked
+The answer never reveals whether the recipient exists or blocked
 the sender. Every accepted message counts against the limits for that reason.
 """
 
@@ -15,7 +15,6 @@ from pymongo.errors import DuplicateKeyError
 from . import api_schemas as shape
 from . import app_notifications, security_events
 from .developers import Problem, own
-from .directory import searchable
 from .platform_auth import require
 from .sessions import now
 
@@ -154,7 +153,7 @@ def send(
             raise Problem(403, "sender_paused", "Your messages are paused for review")
         count_quota(db, app_id, sender, nickname, session)
         recipient = db.user.find_one(
-            {"nickname": nickname, **searchable()}, {"_id": 1}, session=session
+            {"nickname": nickname, "is_verified": True}, {"_id": 1}, session=session
         )
         recipient_id = recipient["_id"] if recipient else None
         deliver = recipient is not None and not blocked(

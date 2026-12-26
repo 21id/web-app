@@ -234,30 +234,6 @@ def restrict_sharing(key: str, payload: Sharing, request: Request):
     )
 
 
-class Search(Input):
-    reason: str = Field(min_length=4, max_length=240)
-    hidden: bool
-
-
-@router.patch("/students/{key}/search", status_code=204)
-def hide_from_search(key: str, payload: Search, request: Request):
-    state, actor, user = target(request, key)
-    state.db.user.update_one(
-        {"_id": user["_id"]},
-        {"$set": {"search_hidden": True}}
-        if payload.hidden
-        else {"$unset": {"search_hidden": ""}},
-    )
-    done(
-        state,
-        actor,
-        user,
-        "student.search.update",
-        payload.reason,
-        hidden=payload.hidden,
-    )
-
-
 class Pause(Input):
     reason: str = Field(min_length=4, max_length=240)
     direction: Literal["send", "receive"]
@@ -317,68 +293,3 @@ def add_note(key: str, payload: Note, request: Request):
     # The text stays out of the history the student sees.
     audit(state, actor, "student.note.add", uid, subject=uid)
     return {"id": note_id}
-
-
-# The "search is on" notice campaign the bot sends (/search_notice).
-
-ELIGIBLE = {
-    "is_verified": True,
-    "telegram_id": {"$type": "number"},
-    "search_notice_sent_at": None,
-    "search_enabled_at": None,
-    "search_notice_claimed_at": None,
-    "bot_blocked_at": None,
-}
-
-
-def campaign(db):
-    row = db.bot_campaigns.find_one({"_id": "search_notice"})
-    return {
-        "status": row["status"] if row else "not_started",
-        "sent": db.user.count_documents({"search_notice_sent_at": {"$ne": None}}),
-        "pending": db.user.count_documents(ELIGIBLE),
-        "blocked": db.user.count_documents(
-            {
-                "is_verified": True,
-                "search_notice_sent_at": None,
-                "bot_blocked_at": {"$ne": None},
-            }
-        ),
-        "unconfirmed": db.user.count_documents(
-            {"search_notice_claimed_at": {"$ne": None}}
-        ),
-    }
-
-
-@router.get("/search-notice")
-def search_notice(request: Request):
-    state, _ = operator(request)
-    return campaign(state.db)
-
-
-class Switch(Input):
-    action: Literal["start", "stop"]
-
-
-@router.post("/search-notice")
-def switch_search_notice(payload: Switch, request: Request):
-    state, actor = operator(request)
-    db = state.db
-    if payload.action == "start":
-        sessions.require_recent(request)
-        db.user.update_many(
-            {"search_notice_error": "rejected"},
-            {"$unset": {"search_notice_claimed_at": "", "search_notice_error": ""}},
-        )
-        db.bot_campaigns.update_one(
-            {"_id": "search_notice"},
-            {"$set": {"status": "running", "started_at": now(), "started_by": actor}},
-            upsert=True,
-        )
-    else:
-        db.bot_campaigns.update_one(
-            {"_id": "search_notice", "status": "running"},
-            {"$set": {"status": "stopped"}},
-        )
-    audit(state, actor, "search_notice." + payload.action, "search_notice")
-    return campaign(db)
