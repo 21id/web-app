@@ -25,7 +25,7 @@ const uz_new: Record<string, string> = {
   'Refresh': 'Yangilaş',
   'Category': 'Kategoriya',
   'No chats match.': 'Çatlar topilmadi.',
-  'Request failed. Please try again.': 'Sōrov bajarilmadi. Qayta urinib kōring.',
+  'Request failed. Please try again.': 'Sörov bajarilmadi. Qayta urinib köring.',
   'Open {title}': '{title} çatini oçiş',
   'Manage': 'Boşqariş',
   'Your chat': 'Sizning çatingiz',
