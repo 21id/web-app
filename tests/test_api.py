@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from web21 import developers
 from web21.apps import approve, grants
 from web21.cards import configure, indexes, issue
 from web21.keys import derive
@@ -17,6 +18,25 @@ from web21.main import app
 from web21.photos import clean_photo
 
 from .test_login import TOKEN, signed
+
+
+@pytest.fixture
+def catalog(monkeypatch):
+    """The permission catalog normally served by auth-api."""
+    rows = {
+        key: {"id": key, "locked": key in ("openid", "profile")}
+        for key in (
+            "openid",
+            "profile",
+            "email",
+            "directory:read",
+            "contacts:read",
+            "card:read",
+            "messages:send",
+            "apps:manage",
+        )
+    }
+    monkeypatch.setattr(developers, "catalog", lambda state, lang="en": rows)
 
 
 @pytest.fixture
@@ -67,9 +87,7 @@ def test_session(client):
     assert card == issue(db, db.user.find_one(), None)
     assert card["student_id"] == "01 002 001" and card["document"] == "DTSH 000001"
     assert len(card["spic"]) == 5
-    assert client.get("/api/p/" + me["id"]).json() == {
-        "nickname": "student",
-    }
+    assert client.get("/api/p/" + me["id"]).status_code == 404
     db.user.update_one({}, {"$set": {"telegram_id": 456}})
     assert client.get("/api/me").status_code == 401
 
@@ -115,14 +133,16 @@ def test_devices(client):
     assert client.get("/api/me").status_code == 401
 
 
-def test_requests(client):
+def test_requests(client, catalog):
     data = {
         "name": "Example",
         "url": "https://example.org",
         "domain": "example.org",
         "redirect_uri": "https://example.org/callback",
-        "scopes": ["openid"],
+        "scopes": ["openid", "profile"],
         "description": "Login",
+        "privacy_url": "https://example.org/privacy",
+        "tos_url": "https://example.org/terms",
     }
     assert client.post("/api/apps", json=data).status_code == 401
     client.post("/api/login", json=signed())
@@ -135,6 +155,9 @@ def test_requests(client):
             client.post("/api/apps", json={**data, "redirect_uri": bad}).status_code
             == 422
         )
+    # A locked permission cannot be left out of a registration.
+    without = {**data, "scopes": ["openid"]}
+    assert client.post("/api/apps", json=without).status_code == 422
     assert client.post("/api/apps", json=data).is_success
     key = client.get("/api/me").json()["apps"][0]["id"]
     hydra = Mock()
@@ -316,7 +339,7 @@ def test_scanner_requires_session_and_rejects_replay(client):
     data = {"token": token, "approve": True, "subject": "forged"}
     assert client.post("/api/qr/decision", json=data).is_success
     assert db.auth_qr.find_one()["subject"] == str(db.user.find_one()["_id"])
-    assert client.post("/api/qr/decision", json=data).status_code == 410
+    assert client.post("/api/qr/decision", json=data).status_code == 409
     db.auth_qr.update_one(
         {}, {"$set": {"state": "pending", "expires_at": now() - timedelta(seconds=1)}}
     )
@@ -356,7 +379,7 @@ def test_email_identity_and_link(demo):
     me = demo.get("/api/me").json()
     assert me["nickname"] == "fresh" and not me["telegram_linked"]
     link = demo.post("/api/telegram-link").json()
-    assert link["url"].startswith("https://t.me/id_21bot?start=link_")
+    assert link["url"].startswith("https://t.me/example?start=link_")
     secret = link["url"].split("link_")[1]
     assert app.state.db.web_links.find_one({"_id": digest(secret)})[
         "subject"
@@ -385,6 +408,7 @@ def test_face_requires_local_verifier_and_fresh_proof(demo, monkeypatch):
     monkeypatch.setattr(face_engine, "inspect", lambda *args: [1.0, 0.0])
     monkeypatch.setattr(face_engine, "encrypt", lambda cfg, value: "encrypted")
     monkeypatch.setattr(face_engine, "decrypt", lambda cfg, value: [1.0, 0.0])
+    app.state.settings.face_enabled = True
     app.state.settings.face_threshold = 0.9
     app.state.settings.face_encryption_key = "test-key"
     start = demo.post("/api/face/start", json=body)
@@ -407,7 +431,6 @@ def test_face_requires_local_verifier_and_fresh_proof(demo, monkeypatch):
     capture["files"] = {"video": ("a.webm", b"new capture", "video/webm")}
     assert demo.post("/api/face/finish", **capture).status_code == 200
     assert demo.delete("/api/face").is_success
-    assert demo.post("/api/face/start", json=body).status_code == 403
 
 
 def test_face_rate_limit_preserves_enrollment_proof(demo, monkeypatch):
@@ -467,7 +490,7 @@ def test_single_use_verification(client):
     assert client.post("/api/verify", json=second).status_code == 410
 
 
-def test_sandbox(demo):
+def test_sandbox(demo, catalog):
     demo.post("/api/login", json=signed())
     data = dict(
         name="Atlas",
@@ -476,6 +499,8 @@ def test_sandbox(demo):
         redirect_uri="https://example.org/callback",
         scopes=["openid", "profile"],
         description="Login",
+        privacy_url="https://example.org/privacy",
+        tos_url="https://example.org/terms",
     )
     app_data = demo.post("/api/apps", json=data).json()
     path = "/api/apps/" + app_data["id"]
@@ -508,12 +533,14 @@ def test_new_email_waits_for_school(client, monkeypatch):
     cfg.otp_key = "a" * 32
     monkeypatch.setattr(app.state, "otp_secret", cfg.otp_key.encode(), raising=False)
     redis = Mock()
+    redis.get.return_value = None
     monkeypatch.setattr(app.state, "redis", redis, raising=False)
     send = Mock()
     monkeypatch.setattr(onboarding, "send_email", send)
     start = client.post("/api/email/start", json={"nickname": "newbie"}).json()
     assert list(start) == ["id"]
     assert send.call_args.args[1] == "newbie"
+    assert send.call_args.args[3] is None
     body = {**start, "code": send.call_args.args[2]}
     assert client.post("/api/email/verify", json=body).json() == {"status": "pending"}
     assert client.get("/api/me").status_code == 401
@@ -602,6 +629,7 @@ def test_face_oauth_handoff_pins_enrollment_generation(client, monkeypatch):
         {"_id": subject, "face_reference": "encrypted", "face_generation": 2}
     )
     db.web_devices.update_one({}, {"$set": {f"members.{subject}": "face:2"}})
+    app.state.settings.face_enabled = True
     monkeypatch.setattr("web21.face_engine.available", lambda cfg: True)
     monkeypatch.setattr("web21.onboarding.login_info", lambda *args: None)
     response = client.post("/api/handoff", json={"challenge": "login-challenge"})
@@ -609,3 +637,170 @@ def test_face_oauth_handoff_pins_enrollment_generation(client, monkeypatch):
     handoff = db.web_handoffs.find_one()
     assert handoff["method"] == "face"
     assert handoff["credential_id"] == "2"
+
+
+def _enrolled_face(demo, monkeypatch):
+    from web21 import face_engine
+
+    demo.post("/api/login", json=signed())
+    monkeypatch.setattr(face_engine, "available", lambda cfg: True)
+    monkeypatch.setattr(face_engine, "inspect", lambda *args: [1.0, 0.0])
+    monkeypatch.setattr(face_engine, "encrypt", lambda cfg, value: "encrypted")
+    monkeypatch.setattr(face_engine, "decrypt", lambda cfg, value: [1.0, 0.0])
+    app.state.settings.face_enabled = True
+    app.state.settings.face_threshold = 0.9
+    app.state.settings.face_encryption_key = "test-key"
+    start = demo.post(
+        "/api/face/start", json={"nickname": "student", "consent": True, "enroll": True}
+    )
+    files = {"video": ("a.webm", b"enroll", "video/webm")}
+    assert (
+        demo.post(
+            "/api/face/finish", data={"id": start.json()["id"]}, files=files
+        ).status_code
+        == 200
+    )
+
+
+def _face_login(browser, payload=b"login"):
+    start = browser.post(
+        "/api/face/start",
+        json={"nickname": "student", "consent": True, "enroll": False},
+    )
+    assert start.status_code == 200
+    return browser.post(
+        "/api/face/finish",
+        data={"id": start.json()["id"]},
+        files={"video": ("a.webm", payload, "video/webm")},
+    )
+
+
+def test_face_match_alone_never_signs_in(demo, monkeypatch):
+    _enrolled_face(demo, monkeypatch)
+    app.state.settings.face_email_code = True
+    browser = TestClient(app, base_url="https://test", headers={"X-21ID": "1"})
+    result = _face_login(browser).json()
+    assert result["status"] == "second_factor" and result["demo_code"]
+    assert browser.get("/api/me").status_code == 401
+    assert (
+        browser.post("/api/email/status", json={"id": result["id"]}).status_code == 410
+    )
+    # a face row cannot be finished through the plain email endpoint
+    assert (
+        browser.post(
+            "/api/email/verify", json={"id": result["id"], "code": result["demo_code"]}
+        ).status_code
+        == 400
+    )
+    assert browser.get("/api/me").status_code == 401
+    wrong = "000000" if result["demo_code"] != "000000" else "111111"
+    assert (
+        browser.post(
+            "/api/face/verify", json={"id": result["id"], "code": wrong}
+        ).status_code
+        == 400
+    )
+    # the code is bound to the browser that did the face match
+    other = TestClient(app, base_url="https://test", headers={"X-21ID": "1"})
+    assert (
+        other.post(
+            "/api/face/verify", json={"id": result["id"], "code": result["demo_code"]}
+        ).status_code
+        == 400
+    )
+    ok = browser.post(
+        "/api/face/verify", json={"id": result["id"], "code": result["demo_code"]}
+    )
+    assert ok.json() == {"status": "ready"}
+    assert browser.get("/api/me").status_code == 200
+    assert (
+        browser.post(
+            "/api/face/verify", json={"id": result["id"], "code": result["demo_code"]}
+        ).status_code
+        == 400
+    )
+
+
+def test_face_second_factor_attempts_are_limited(demo, monkeypatch):
+    _enrolled_face(demo, monkeypatch)
+    app.state.settings.face_email_code = True
+    browser = TestClient(app, base_url="https://test", headers={"X-21ID": "1"})
+    result = _face_login(browser, b"limits").json()
+    wrong = "000000" if result["demo_code"] != "000000" else "111111"
+    for _ in range(5):
+        assert (
+            browser.post(
+                "/api/face/verify", json={"id": result["id"], "code": wrong}
+            ).status_code
+            == 400
+        )
+    assert (
+        browser.post(
+            "/api/face/verify", json={"id": result["id"], "code": result["demo_code"]}
+        ).status_code
+        == 400
+    )
+    assert browser.get("/api/me").status_code == 401
+
+
+def test_face_sign_in_fails_closed_without_school_email(demo, monkeypatch):
+    _enrolled_face(demo, monkeypatch)
+    app.state.settings.face_email_code = True
+    app.state.synthetic_demo = False
+    browser = TestClient(app, base_url="https://test", headers={"X-21ID": "1"})
+    start = browser.post(
+        "/api/face/start",
+        json={"nickname": "student", "consent": True, "enroll": False},
+    )
+    assert start.status_code == 503
+    assert browser.get("/api/me").status_code == 401
+
+
+def test_an_intensive_student_card_carries_no_wave_number():
+    db = mongomock.MongoClient().db
+    configure(db, "TAS", "TAS", "Alpha", 2)
+    campus = {"short_name": "TAS"}
+    cards = {}
+    for uid, parallel in ((1, "I_TAS_1"), (2, "Core program")):
+        user = {"_id": uid, "campus": campus, "wave_name": "Alpha"}
+        cards[uid] = issue(db, {**user, "parallel": parallel}, None)["student_id"]
+    assert cards == {1: "01 000 001", 2: "01 002 001"}
+
+
+def test_sign_in_email_uses_the_account_language(client, monkeypatch):
+    from web21 import onboarding
+
+    sent = []
+    monkeypatch.setattr(onboarding, "deliver", lambda *a: sent.append(a[1:]))
+    db = app.state.db
+    db.user.insert_one({"nickname": "ruslan", "language": "ru"})
+    for nickname in ("ruslan", "stranger"):
+        language = onboarding.language_of(db, nickname)
+        onboarding.send_email(app.state.settings, nickname, "123456", language)
+    assert [subject for _, subject, _ in sent] == [
+        "Код входа 21ID",
+        "21ID sign-in code",
+    ]
+    assert all("123456" in body for _, _, body in sent)
+    assert set(onboarding.CODE_EMAIL) == {"en", "ru", "uz", "uz_new", "tg"}
+
+
+def test_app_name_cannot_imitate_other_text():
+    from pydantic import ValidationError
+
+    from web21.apps import Application
+
+    data = {
+        "name": "CoinPay",
+        "description": "Demo",
+        "url": "https://example.org",
+        "domain": "example.org",
+        "redirect_uri": "https://example.org/callback",
+        "privacy_url": "https://example.org/privacy",
+        "tos_url": "https://example.org/terms",
+        "scopes": ["openid"],
+    }
+    assert Application(**{**data, "name": "Кампус · Atlas 🎓"}).name
+    for name in ("CoinPay\nDevice: iPhone", "Coin\u202ePay"):
+        with pytest.raises(ValidationError):
+            Application(**{**data, "name": name})

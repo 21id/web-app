@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Fingerprint, Nfc, Trash2 } from 'lucide-react'
+import { Fingerprint, IdCard, Trash2 } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { useT } from '../i18n'
-import { api } from '../api'
+import { api, RequestError } from '../api'
+import { RecentSignIn } from '../components/recent-sign-in'
 import { Button, Dialog, ErrorMessage, Panel, Row } from '../components/ui'
 
 type Keys = {
@@ -43,7 +44,7 @@ export async function authorize(kind: 'register' | 'login', account?: string, la
   )
 }
 
-export function HardwareLogin({ complete }: { complete: () => Promise<void> }) {
+export function HardwareLogin({ complete, cards = true }: { complete: () => Promise<void>; cards?: boolean }) {
   const t = useT()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -112,14 +113,14 @@ export function HardwareLogin({ complete }: { complete: () => Promise<void> }) {
   return (
     <>
       <Button icon={Fingerprint} disabled={busy} onClick={() => void start(false)}>
-        {t('Use a passkey')}
+        {t('Sign in with a passkey')}
       </Button>
       <Button icon={Fingerprint} disabled={busy} onClick={() => void startPhone()}>
-        {t('Use a passkey on your phone')}
+        {t('Sign in with a passkey on your phone')}
       </Button>
-      <Button icon={Nfc} disabled={busy} onClick={() => void start(true)}>
-        {t('Use an NFC reader')}
-      </Button>
+      {cards && <Button icon={IdCard} disabled={busy} onClick={() => void start(true)}>
+        {t('Sign in with a 21ID card')}
+      </Button>}
       <ErrorMessage>{error && t(error)}</ErrorMessage>
       {phone && <Dialog title={t('Use your phone passkey')} close={() => setPhone(undefined)}>
         <p>{t('Scan with your phone, sign in to the portal there, and approve with your passkey. Only approve a request you started.')}</p>
@@ -150,6 +151,7 @@ export function HardwareDevices({ account }: { account: string }) {
   const [busy, setBusy] = useState(false)
   const [label, setLabel] = useState('My device')
   const [revision, setRevision] = useState(0)
+  const [reauth, setReauth] = useState(false)
   useEffect(() => {
     let active = true
     void api<Keys>('/hardware/devices', 'POST', {}, account)
@@ -166,12 +168,14 @@ export function HardwareDevices({ account }: { account: string }) {
   async function change(id?: string) {
     setBusy(true)
     setError('')
+    setReauth(false)
     try {
       if (id) await api('/hardware/revoke', 'POST', { id }, account)
       else await authorize('register', account, label.trim())
       setRevision((n) => n + 1)
     } catch (e) {
-      setError((e as Error).message)
+      if (e instanceof RequestError && e.code === 'recent_sign_in_required') setReauth(true)
+      else setError((e as Error).message)
     } finally {
       setBusy(false)
     }
@@ -194,6 +198,7 @@ export function HardwareDevices({ account }: { account: string }) {
         >
           {t('Register a passkey')}
         </Button>
+        {reauth && <RecentSignIn />}
         <ErrorMessage>{error && t(error)}</ErrorMessage>
         <ul className="item-list">
           {keys?.devices

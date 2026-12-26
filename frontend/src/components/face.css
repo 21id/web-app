@@ -5,3 +5,7 @@
 .face-slide { width: 100%; }
 .face-slide-knob { min-width: 42px; }
 .face-preview[hidden] { display: none; }
+.face-progress { width: 100%; height: 6px; accent-color: var(--accent); }
+.face-help { display: grid; gap: 8px; text-align: start; }
+.face-help ul { margin: 0; padding-inline-start: 20px; }
+.face-help .button { justify-self: start; }

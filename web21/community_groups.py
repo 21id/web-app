@@ -7,14 +7,14 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import Field, StringConstraints, field_validator
 
 from . import communities
-from .administration import Input, audit, operator
+from .administration import Input, audit, changes, operator
 
 router = APIRouter(prefix="/api/admin")
 GROUPS = "/community-groups"
 
 Kind = Literal["project", "campus", "tribe", "other"]
 LocalizedNames = dict[
-    Literal["en", "ru", "uz"],
+    Literal["en", "ru", "uz", "uz_new", "tg"],
     Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
     ],
@@ -83,7 +83,7 @@ def create(payload: Group, request: Request):
     validate_communities(state.db, values)
     row = dict(_id=str(uuid4()), **values)
     state.db.web_community_groups.insert_one(row)
-    audit(state, actor, "community_group.create", row["_id"])
+    audit(state, actor, "community_group.create", row["_id"], **changes({}, values))
     return record(row)
 
 
@@ -97,7 +97,7 @@ def update(key: str, payload: Changes, request: Request):
     validate_communities(state.db, values)
     if values:
         state.db.web_community_groups.update_one({"_id": key}, {"$set": values})
-        audit(state, actor, "community_group.update", key)
+        audit(state, actor, "community_group.update", key, **changes(row, values))
     row.update(values)
     return record(row)
 
@@ -105,9 +105,10 @@ def update(key: str, payload: Changes, request: Request):
 @router.delete(GROUPS + "/{key}", status_code=204)
 def delete(key: str, request: Request):
     state, actor = operator(request)
-    if not state.db.web_community_groups.delete_one({"_id": key}).deleted_count:
+    row = state.db.web_community_groups.find_one_and_delete({"_id": key})
+    if not row:
         raise HTTPException(404, "Unknown community group")
-    audit(state, actor, "community_group.delete", key)
+    audit(state, actor, "community_group.delete", key, before_name=row.get("name"))
     return Response(status_code=204)
 
 

@@ -42,6 +42,17 @@ def test_group_admin_boundary_and_assigned_access(portal):
     assert state.db.web_community_groups.find_one()["name"] == "Projects"
 
 
+def test_group_names_in_every_interface_language(portal):
+    c, state, me, other = portal
+    seed(state, me, other)
+    state.settings.global_admin_ids = str(me)
+    names = {code: "Name " + code for code in ("en", "ru", "uz", "uz_new", "tg")}
+    payload = dict(name="All", kind="other", community_ids=[], names=names)
+    assert c.post(BASE, json=payload).json()["names"] == names
+    bad = {**payload, "names": {"de": "Name"}}
+    assert c.post(BASE, json=bad).status_code == 422
+
+
 def test_group_order_partial_edit_delete_and_validation(portal):
     c, state, me, other = portal
     seed(state, me, other)

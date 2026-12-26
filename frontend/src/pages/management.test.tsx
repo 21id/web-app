@@ -18,6 +18,15 @@ describe('community grouping selections', () => {
   })
 })
 
+describe('community grouping names', () => {
+  it('labels one name field for every interface language', () => {
+    const html = renderToStaticMarkup(<GroupEditor communities={[]} busy={false} save={vi.fn()} />)
+    for (const [field, label] of [['en', 'English'], ['ru', 'Russian'], ['uz', 'Uzbek'], ['uz_new', 'Uzbek, new alphabet'], ['tg', 'Tajik']]) {
+      expect(html).toContain(`<label>Name (${label})<input maxLength="100" name="name_${field}"/></label>`)
+    }
+  })
+})
+
 describe('tribe artwork isolation', () => {
   it('renders SVG through an image URL, never as active page markup', () => {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert("synthetic")</script><path d="M0 0" /></svg>'

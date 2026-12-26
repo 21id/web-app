@@ -211,16 +211,19 @@ def test_send_is_private_opt_in_idempotent_and_revocable(monkeypatch):
 
 
 def test_owner_can_reload_templates_with_ids_and_review_status(monkeypatch):
+    monkeypatch.setattr(notices, "transaction", lambda db, operation: operation(None))
     owner = ObjectId()
     state = SimpleNamespace(db=mongomock.MongoClient(tz_aware=True).db)
     app_id = uuid4()
     state.db.web_apps.insert_one(
         {"_id": str(app_id), "owner": owner, "status": "approved"}
     )
-    monkeypatch.setattr(
-        notices, "operator", lambda request, required=False: (state, owner)
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=state),
+        state=SimpleNamespace(actor=owner),
+        headers={},
+        client=None,
     )
-    request = SimpleNamespace()
     submitted = notices.submit(
         app_id, notices.TemplateCreate(text="Hello", fields={}), request
     )
@@ -238,38 +241,36 @@ def test_owner_can_reload_templates_with_ids_and_review_status(monkeypatch):
         assert reloaded[0].fields == {}
 
 
-def test_template_list_denies_nonowner_and_unapproved_apps(monkeypatch):
+def test_template_list_denies_nonowner_and_unapproved_apps():
     owner, stranger = ObjectId(), ObjectId()
     state = SimpleNamespace(db=mongomock.MongoClient().db)
     app_id = uuid4()
     state.db.web_apps.insert_one(
         {"_id": str(app_id), "owner": owner, "status": "approved"}
     )
-    monkeypatch.setattr(
-        notices, "operator", lambda request, required=False: (state, stranger)
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=state), state=SimpleNamespace(actor=stranger)
     )
     with pytest.raises(HTTPException) as error:
-        notices.list_templates(app_id, SimpleNamespace())
+        notices.list_templates(app_id, request)
     assert error.value.status_code == 404
-    monkeypatch.setattr(
-        notices, "operator", lambda request, required=False: (state, owner)
-    )
+    request.state.actor = owner
     for status in ("pending", "rejected", "revoked"):
         state.db.web_apps.update_one({"_id": str(app_id)}, {"$set": {"status": status}})
         with pytest.raises(HTTPException) as error:
-            notices.list_templates(app_id, SimpleNamespace())
+            notices.list_templates(app_id, request)
         assert error.value.status_code == 404
 
 
-def test_template_list_is_bounded_and_scoped(monkeypatch):
+def test_template_list_is_bounded_and_scoped():
     owner = ObjectId()
     state = SimpleNamespace(db=mongomock.MongoClient().db)
     app_id = uuid4()
     state.db.web_apps.insert_one(
         {"_id": str(app_id), "owner": owner, "status": "approved"}
     )
-    monkeypatch.setattr(
-        notices, "operator", lambda request, required=False: (state, owner)
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=state), state=SimpleNamespace(actor=owner)
     )
     rows = [
         {
@@ -306,7 +307,7 @@ def test_template_list_is_bounded_and_scoped(monkeypatch):
             "created_at": 103,
         }
     )
-    result = notices.list_templates(app_id, SimpleNamespace())
+    result = notices.list_templates(app_id, request)
     assert [row.text for row in result] == [str(index) for index in range(100, 0, -1)]
 
 

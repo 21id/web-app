@@ -1,24 +1,26 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 
-export const locales = ['en', 'ru', 'uz'] as const
+export const locales = ['en', 'ru', 'uz', 'uz_new', 'tg'] as const
 export type Locale = typeof locales[number]
-export const localeNames: Record<Locale, string> = { en: 'English', ru: 'Русский', uz: 'Oʻzbekcha' }
+export const localeNames: Record<Locale, string> = { en: 'English', ru: 'Русский', uz: 'Oʻzbekcha (eski alifbo)', uz_new: 'Özbekça (yangi alifbo)', tg: 'Тоҷикӣ' }
 
-type Catalog = { ru: Record<string, string>; uz: Record<string, string> }
+export type Catalog = Record<Exclude<Locale, 'en'>, Record<string, string>>
 const catalogs = import.meta.glob<{ default: Catalog }>('./locales/*.ts', { eager: true })
 const sources = Object.values(catalogs).map(module => module.default)
 
-function dictionary(pick: (catalog: Catalog) => Record<string, string>): Record<string, string> {
+function dictionary(locale: keyof Catalog): Record<string, string> {
   const merged: Record<string, string> = Object.create(null)
-  for (const source of sources) Object.assign(merged, pick(source))
+  for (const source of sources) Object.assign(merged, source[locale])
   return merged
 }
 
 const dictionaries: Record<Locale, Record<string, string>> = {
   en: Object.create(null),
-  ru: dictionary(catalog => catalog.ru),
-  uz: dictionary(catalog => catalog.uz),
+  ru: dictionary('ru'),
+  uz: dictionary('uz'),
+  uz_new: dictionary('uz_new'),
+  tg: dictionary('tg'),
 }
 
 export function isLocale(value: unknown): value is Locale {
@@ -26,7 +28,7 @@ export function isLocale(value: unknown): value is Locale {
 }
 
 /** Browser-derived fallback, used when no valid account language applies (e.g. logged out). Nothing account-specific is stored in the browser. */
-export function browserLocale(): Locale {
+function browserLocale(): Locale {
   const browser = (navigator.language || 'en').slice(0, 2).toLowerCase()
   return isLocale(browser) ? browser : 'en'
 }
@@ -40,7 +42,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const setLocale = useCallback((value: unknown) => {
     setCurrent(isLocale(value) ? value : browserLocale())
   }, [])
-  useEffect(() => { document.documentElement.lang = locale }, [locale])
+  useEffect(() => { document.documentElement.lang = locale === 'uz_new' ? 'uz-Latn' : locale }, [locale])
   const value = useMemo(() => ({ locale, setLocale }), [locale, setLocale])
   return <Context.Provider value={value}>{children}</Context.Provider>
 }

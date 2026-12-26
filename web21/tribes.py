@@ -7,7 +7,7 @@ from xml.etree import ElementTree
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field, field_validator
 
-from .administration import Input, audit, operator
+from .administration import Input, audit, changes, operator
 from .sessions import now
 
 router = APIRouter(prefix="/api/admin/tribes")
@@ -207,12 +207,23 @@ def update(payload: Metadata, request: Request):
         {"is_verified": True, "campus.short_name": payload.campus}, {"_id": 1}
     ):
         raise HTTPException(404, "Unknown campus")
-    state.db.web_tribes.update_one(
-        {"campus": payload.campus, "name": payload.tribe},
-        {"$set": {"color": payload.color, "svg": payload.svg}},
-        upsert=True,
+    before = (
+        state.db.web_tribes.find_one_and_update(
+            {"campus": payload.campus, "name": payload.tribe},
+            {"$set": {"color": payload.color, "svg": payload.svg}},
+            upsert=True,
+        )
+        or {}
     )
-    audit(state, actor, "tribes.metadata", payload.campus, tribe=payload.tribe)
+    audit(
+        state,
+        actor,
+        "tribes.metadata",
+        payload.campus,
+        tribe=payload.tribe,
+        artwork_changed=before.get("svg", "") != payload.svg,
+        **changes({"color": before.get("color", "")}, {"color": payload.color}),
+    )
     return dict(
         campus=payload.campus, tribe=payload.tribe, color=payload.color, svg=payload.svg
     )

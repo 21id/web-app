@@ -1,10 +1,11 @@
-import { lazy, Suspense, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { CreditCard, ExternalLink, Globe2, Info, RotateCw } from 'lucide-react'
+import { ExternalLink, Globe2, Info, RotateCw } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
-import type { Save, Student } from '../api'
+import { api } from '../api'
+import type { Student } from '../api'
 import { VerificationCode } from './verify'
-import { Button, Dialog, Empty, Heading, Panel } from '../components/ui'
+import { Button, Dialog, Heading, Panel } from '../components/ui'
 import { publicProfileUrl } from './public-profile'
 import { PhysicalIssuance } from './issuance'
 import { useT } from '../i18n'
@@ -26,6 +27,43 @@ const CardArtwork = lazy(async () => {
 })
 
 type IssuedCard = NonNullable<Student['card']>
+
+/** Issues the card (idempotent). Returns '' once it exists, otherwise why it could not be issued. */
+export async function issueCard(account: string, reload: () => Promise<void>): Promise<string> {
+  try {
+    const { card_error } = await api<{ card_error: string | null }>('/onboarding/complete', 'POST', undefined, account)
+    if (card_error) return card_error
+    await reload()
+    return ''
+  } catch {
+    return 'failed'
+  }
+}
+
+export function useCardIssue(student: Student, reload: () => Promise<void>) {
+  const [error, setError] = useState('')
+  const missingCard = !student.card
+  const issue = useCallback(() => {
+    setError('')
+    void issueCard(student.id, reload).then(setError)
+  }, [student.id, reload])
+  useEffect(() => { if (missingCard) issue() }, [missingCard, issue])
+  return { error, retry: issue }
+}
+
+const issueErrors: Record<string, string> = {
+  card_not_configured: 'Your campus or wave is not set up for cards yet. An admin has to add it. You can ask through Help in the bot.',
+  card_numbers_exhausted: 'There are no card numbers left for your wave. Please ask an admin through Help in the bot.',
+}
+
+export function CardIssueState({ error, retry }: { error: string; retry: () => void }) {
+  const t = useT()
+  if (!error) return <p role="status" className="muted">{t('Issuing your card…')}</p>
+  return <>
+    <p className="notice" role="alert">{t(issueErrors[error] ?? 'We could not issue your card. Please try again.')}</p>
+    <Button icon={RotateCw} onClick={retry}>{t('Try again')}</Button>
+  </>
+}
 
 function CardValue({ x, y, width, value }: { x: number; y: number; width: number; value?: string }) {
   const text = value || missing
@@ -78,35 +116,62 @@ function PersonalNumberBarcode({ number }: { number: string }) {
   </svg>
 }
 
-function machineReadableLines(student: Student, card: IssuedCard) {
-  const encode = (value: string) => value.normalize('NFD').replace(/\p{Mark}/gu, '').toUpperCase().replace(/[^A-Z0-9]+/g, '<')
-  const document = encode(card.document)
+/** The Latin and the Cyrillic spelling of a name, from the profile and School 21. */
+function spellings(own = '', school = '') {
+  const cyrillic = /\p{Script=Cyrillic}/u
+  const all = [own.trim(), school.trim()].filter(Boolean)
+  const latin = all.find(value => !cyrillic.test(value)) ?? ''
+  const other = all.find(value => cyrillic.test(value)) ?? ''
+  return { latin, printed: [latin, other].filter(Boolean).join('/').toUpperCase() }
+}
+
+const cardNames = (student: Student) => ({
+  name: spellings(student.name, student.school_name),
+  surname: spellings(student.surname, student.school_surname),
+})
+
+/** Twelve hex digits that change with the card, printed on both sides as on the template. */
+function cardCode(card: IssuedCard) {
+  return [0x811c9dc5, 0x01000193].map(seed => {
+    let hash = seed
+    for (const char of card.document + card.student_id) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193)
+    return (hash >>> 8).toString(16).padStart(6, '0')
+  })
+}
+
+export function machineReadableLines(student: Student, card: IssuedCard) {
+  const encode = (value: string) => value.normalize('NFD').replace(/\p{Mark}/gu, '').toUpperCase().replace(/[^A-Z0-9-]+/g, '<')
+  const document = encode(card.document.replaceAll(' ', ''))
   const number = encode(card.student_id.replaceAll(' ', ''))
+  const { name, surname } = cardNames(student)
+  const pad = (line: string, length = 30) => line.slice(0, length).padEnd(length, '<')
   return [
-    `I<S21<${document}<${number}`,
-    `${document.slice(1, 4)}<${encode(student.nickname)}`,
-    `${encode(student.surname)}<${encode(student.name)}`,
-  ].map(line => line.slice(0, 30).padEnd(30, '<'))
+    pad(`I<S21<${document}<${number}`),
+    `${pad(`${document.slice(1, 4)}<${encode(student.nickname)}`, 29)}X`,
+    pad(`${encode(surname.latin)}<${encode(name.latin)}`),
+  ]
 }
 
 function CardFront({ student, card, active }: { student: Student; card: IssuedCard; active: boolean }) {
   const t = useT()
+  const { name, surname } = cardNames(student)
+  const code = cardCode(card)
   return <div className="id-card-face id-card-front" aria-hidden={!active}>
     <svg className="id-card-artwork" viewBox="0 0 8560 5398" fill="none" role="img" aria-label={t('Front of School 21 student card')}>
-      <desc>{`Given name ${student.name || missing}. Surname ${student.surname || missing}. Personal number ${card.student_id}. Document number ${card.document}. Nickname ${student.nickname}. Wave ${student.wave || missing}. Tribe ${student.tribe_name || missing}.`}</desc>
+      <desc>{`Given name ${name.printed || missing}. Surname ${surname.printed || missing}. Personal number ${card.student_id}. Document number ${card.document}. Nickname ${student.nickname}. Wave ${student.wave || missing}. Tribe ${student.tribe_name || missing}.`}</desc>
       <defs>
         <CardPortrait id="image1_368_2645" student={student} />
         {student.tribe_logo && <image id="image0_368_2645" href={student.tribe_logo} width="640" height="640" />}
       </defs>
       <CardArtwork side="front" />
-      <CardValue x={3490} y={1600} width={4200} value={student.name} />
-      <CardValue x={3490} y={2290} width={4200} value={student.surname} />
+      <CardValue x={3490} y={1600} width={4200} value={name.printed} />
+      <CardValue x={3490} y={2290} width={4200} value={surname.printed} />
       <CardValue x={3490} y={3626} width={2460} value={card.student_id} />
       <CardValue x={6065} y={3626} width={2295} value={student.wave} />
       <CardValue x={3490} y={4317} width={2460} value={card.document} />
-      <CardValue x={6065} y={4317} width={2295} />
       <CardValue x={3490} y={5008} width={2460} value={student.nickname} />
-      <CardValue x={6065} y={5008} width={1680} value={student.tribe_name} />
+      <CardValue x={6065} y={5008} width={1680} value={student.tribe_name?.toUpperCase()} />
+      <text className="id-card-code" x="240" y="5130" fontSize="170" textLength="2940" lengthAdjust="spacing">{[...code.join(' ')].join(' ')}</text>
     </svg>
   </div>
 }
@@ -116,25 +181,24 @@ function CardBack({ student, card, active }: { student: Student; card: IssuedCar
   const publicUrl = publicProfileUrl(student.nickname)
   const issuedDate = card.issued_at?.match(/^(\d{4})-(\d{2})-(\d{2})/)
   const issueDate = issuedDate ? `${issuedDate[3]} ${issuedDate[2]} ${issuedDate[1]}` : undefined
+  const code = cardCode(card)
 
   return <div className="id-card-face id-card-back" aria-hidden={!active}>
     <svg className="id-card-artwork" viewBox="0 0 8560 5398" fill="none" role="img" aria-label={t('Back of School 21 student card')}>
-      <desc>{`Personal number ${card.student_id}. Nickname ${student.nickname}. Campus ${student.campus || missing}. SPIC ${card.spic}. Issue date ${issueDate || missing}. ISIC number ${student.isic || missing}. QR code links to the public student profile.`}</desc>
+      <desc>{`Personal number ${card.student_id}. Nickname ${student.nickname}. SPIC ${card.spic}. Issue date ${issueDate || missing}. ISIC number ${student.isic || missing}. QR code links to the public student profile.`}</desc>
       <defs>
         <CardPortrait id="image0_368_2648" student={student} />
         {student.tribe_logo && <image id="image1_368_2648" href={student.tribe_logo} width="640" height="640" style={{ filter: 'brightness(0) saturate(100%) invert(26%) sepia(23%) saturate(1055%) hue-rotate(56deg)' }} />}
       </defs>
       <CardArtwork side="back" />
-      <QRCodeSVG value={publicUrl} x={200} y={1276} size={1735} marginSize={0} bgColor="transparent" level="M" title={t('Link to public student profile')} />
+      <QRCodeSVG value={publicUrl} x={200} y={1276} size={1772} marginSize={0} bgColor="transparent" level="M" title={t('Link to public student profile')} />
       <PersonalNumberBarcode number={card.student_id} />
       <CardValue x={2615} y={623} width={1980} value={card.student_id} />
       <CardValue x={2375} y={1690} width={2210} value={student.nickname} />
-      <text className="id-card-campus-label" x="2375" y="1915">Campus / Кампус</text>
-      <CardValue x={2375} y={2195} width={2210} value={student.campus} />
       <CardValue x={2375} y={2761} width={2210} value={card.spic} />
       <CardValue x={4657} y={1688} width={3150} value={issueDate} />
       <CardValue x={4657} y={2391} width={3100} value={student.isic} />
-      <CardValue x={4657} y={2762} width={3100} />
+      {code.map((part, index) => <text className="id-card-code" key={index} x="7185" y={1205 + 195 * index} fontSize="170">{part}</text>)}
       {machineReadableLines(student, card).map((line, index) =>
         <text className="id-card-machine-text" key={index} x="310" y={3818.28 + 580 * index} textLength="7948.1" lengthAdjust="spacing">{line}</text>,
       )}
@@ -142,10 +206,10 @@ function CardBack({ student, card, active }: { student: Student; card: IssuedCar
   </div>
 }
 
-export function CardPage({ student, save, busy }: { student: Student; save: Save; busy: boolean }) {
+export function CardPage({ student, reload }: { student: Student; reload: () => Promise<void> }) {
   const t = useT()
   const [tab, setTab] = useState<Tab>(initialTab)
-  const [confirmIssue, setConfirmIssue] = useState(false)
+  const issue = useCardIssue(student, reload)
   const [expanded, setExpanded] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [verificationInfo, setVerificationInfo] = useState(false)
@@ -214,6 +278,7 @@ export function CardPage({ student, save, busy }: { student: Student; save: Save
         {viewport}
         <footer><p>{t('Drag to rotate or tap to flip.')}</p><Button icon={RotateCw} onClick={flip}>{back ? t('Show front') : t('Show back')}</Button></footer>
       </Dialog> : viewport}
+      {!student.photo_url && <p className="muted">{t('Your card shows your initials until you add a photo.')} <a href="/profile">{t('Add a photo')}</a></p>}
       <div className="id-card-actions">
         <Button icon={RotateCw} variant="primary" aria-controls="student-card" onClick={flip}>{back ? t('Show front') : t('Show back & QR')}</Button>
         <Button icon={Globe2} onClick={() => setShareOpen(true)}>{t('Public profile')}</Button>
@@ -231,19 +296,7 @@ export function CardPage({ student, save, busy }: { student: Student; save: Save
           <p>{t('Show this code when someone needs to verify your student card. The code can be used once and expires after 60 seconds.')}</p>
         </Dialog>}
       </Panel>
-    </div> : <>
-      <Panel className="center-panel">
-        <Empty icon={CreditCard} title={t('Issue your digital card')}>{t('Use your card to verify your School 21 student identity.')}</Empty>
-        <Button icon={CreditCard} variant="primary" disabled={busy} onClick={() => setConfirmIssue(true)}>{busy ? t('Issuing…') : t('Issue digital card')}</Button>
-      </Panel>
-      {confirmIssue && <Dialog title={t('Issue your digital card?')} close={() => setConfirmIssue(false)}>
-        <p>{t('Your card will be assigned a document number and will appear here.')}</p>
-        <div className="dialog-actions">
-          <Button onClick={() => setConfirmIssue(false)}>{t('Cancel')}</Button>
-          <Button variant="primary" onClick={() => { setConfirmIssue(false); void save('/card', 'POST', {}) }}>{t('Confirm issuance')}</Button>
-        </div>
-      </Dialog>}
-    </>}
+    </div> : <Panel className="center-panel"><CardIssueState {...issue} /></Panel>}
   </>
   const select = (next: Tab) => {
     setTab(next)

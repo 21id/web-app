@@ -14,8 +14,12 @@ def derive(bot_token: bytes):
 
 
 if __name__ == "__main__":
-    mini, widget = derive(getpass("Telegram bot token: ").encode())
+    token = getpass("Telegram bot token: ")
+    mini, widget = derive(token.encode())
     with open(
         ".telegram.env", "x", opener=lambda path, flags: os.open(path, flags, 0o600)
     ) as output:
-        output.write(f"MINI_KEY={mini.hex()}\nWIDGET_KEY={widget.hex()}\n")
+        output.write(
+            f"MINI_KEY={mini.hex()}\nWIDGET_KEY={widget.hex()}\n"
+            f"TELEGRAM_BOT_ID={int(token.partition(':')[0])}\n"
+        )

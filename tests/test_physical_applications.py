@@ -9,7 +9,8 @@ from uuid import uuid4
 import pytest
 
 from web21 import issuance
-from web21.physical import legacy_unpaid_numbers, unset_legacy_numbers
+from web21.administration import revision
+from web21.physical import REVIEWED, legacy_unpaid_numbers, unset_legacy_numbers
 from web21.sessions import active_member, now
 
 from .test_api import client as client
@@ -189,7 +190,17 @@ def test_linked_order_cannot_bypass_fulfillment(
     hardware = Mock()
     monkeypatch.setattr("web21.physical.call", hardware)
     path = f"/api/physical/{row['_id']}"
-    assert c.post(path, json={"action": action}).status_code == 409
+    assert (
+        c.post(
+            path,
+            json={
+                "action": action,
+                "reason": "synthetic reason",
+                "revision": revision(row, REVIEWED),
+            },
+        ).status_code
+        == 409
+    )
     assert state.db.physical_cards.find_one() == before
     hardware.assert_not_called()
     state.db.web_card_orders.update_one({}, {"$set": {"status": "delivered"}})
@@ -199,10 +210,30 @@ def test_linked_order_cannot_bypass_fulfillment(
             == 409
         )
         assert state.db.physical_cards.find_one() == before
-        assert c.post(path, json={"action": action}).status_code == 200
+        assert (
+            c.post(
+                path,
+                json={
+                    "action": action,
+                    "reason": "synthetic reason",
+                    "revision": revision(row, REVIEWED),
+                },
+            ).status_code
+            == 200
+        )
         assert state.db.physical_cards.find_one()["uid"] == "0412345678ABCD"
     else:
-        assert c.post(path, json={"action": action}).status_code == 409
+        assert (
+            c.post(
+                path,
+                json={
+                    "action": action,
+                    "reason": "synthetic reason",
+                    "revision": revision(row, REVIEWED),
+                },
+            ).status_code
+            == 409
+        )
 
 
 @pytest.mark.parametrize(
@@ -239,7 +270,14 @@ def test_undelivered_order_blocks_destructive_card_transition(
     before = state.db.physical_cards.find_one()
     order_before = state.db.web_card_orders.find_one()
     assert (
-        c.post(f"/api/physical/{row['_id']}", json={"action": action}).status_code
+        c.post(
+            f"/api/physical/{row['_id']}",
+            json={
+                "action": action,
+                "reason": "synthetic reason",
+                "revision": revision(row, REVIEWED),
+            },
+        ).status_code
         == 409
     )
     assert state.db.physical_cards.find_one() == before
@@ -274,7 +312,14 @@ def test_reservation_race_blocks_stale_destructive_transition(
 
     monkeypatch.setattr(collection, "update_one", reserve_before_transition)
     assert (
-        c.post(f"/api/physical/{row['_id']}", json={"action": action}).status_code
+        c.post(
+            f"/api/physical/{row['_id']}",
+            json={
+                "action": action,
+                "reason": "synthetic reason",
+                "revision": revision(row, REVIEWED),
+            },
+        ).status_code
         == 409
     )
     current = collection.find_one({"_id": row["_id"]})

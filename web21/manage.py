@@ -79,9 +79,9 @@ def main():
             case "wave":
                 if (
                     not re.fullmatch("[A-Z]{3}", args.code)
-                    or not 0 <= args.number <= 999
+                    or not 1 <= args.number <= 999
                 ):
-                    parser.error("Expected uppercase three-letter code and wave 0-999")
+                    parser.error("Expected uppercase three-letter code and wave 1-999")
                 configure(db, args.campus, args.code, args.wave, args.number)
             case "adm":
                 user = db.user.find_one(

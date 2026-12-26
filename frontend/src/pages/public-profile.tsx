@@ -9,7 +9,7 @@ import './public-profile.css'
 
 type Link = { title: string; url: string }
 type PortfolioItem = Link & { description: string }
-type Module = { type: 'social'; entries: Link[] } | { type: 'portfolio'; entries: PortfolioItem[] } | { type: 'resume'; summary: string; link: Link | null } | { type: 'stats' }
+export type Module = { type: 'social'; entries: Link[] } | { type: 'portfolio'; entries: PortfolioItem[] } | { type: 'resume'; summary: string; link: Link | null } | { type: 'stats' }
 type ModuleType = Module['type']
 type ProfileSettings = { enabled: boolean; show_name: boolean; show_photo: boolean; modules: Module[] }
 type Stats = { campus: string; wave: string; projects: number }
@@ -46,7 +46,7 @@ function ProfileLink({ link, description }: { link: Link; description?: string }
   </a>
 }
 
-function PublicModule({ module, stats, preview }: { module: Module; stats?: Stats; preview: boolean }) {
+export function PublicModule({ module, stats, preview }: { module: Module; stats?: Stats; preview: boolean }) {
   const t = useT()
   const { label: sourceLabel, icon: Icon } = moduleTypes[module.type]
   const label = t(sourceLabel)
@@ -98,7 +98,7 @@ export function PublicProfile({ id }: { id: string }) {
   }, [id])
   if (profile) return <main className="public-standalone"><ProfileContent profile={profile} /></main>
   return <main className="standalone"><div className="standalone-card"><Brand />
-    {error ? <><h1>{t('Profile unavailable')}</h1><ErrorMessage>{error}</ErrorMessage></> : <p role="status">{t('Loading profile…')}</p>}
+    {error ? <><h1>{t('Profile unavailable')}</h1><ErrorMessage>{t(error)}</ErrorMessage></> : <p role="status">{t('Loading profile…')}</p>}
   </div></main>
 }
 

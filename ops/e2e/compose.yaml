@@ -1,0 +1,299 @@
+name: 21id-e2e
+
+# End-to-end stack with synthetic data only. From the web-app repository:
+#
+#   docker compose -f ops/e2e/compose.yaml up --build --abort-on-container-exit --exit-code-from e2e
+#
+# `docker compose -f ops/e2e/compose.yaml down -v` removes everything it created.
+# The network is internal: nothing here can reach Telegram, School 21 or a mail provider.
+# Every value below is a throwaway; override any of them from the environment.
+
+x-hosts: &hosts
+  E2E_APP_HOST: ${E2E_APP_HOST:-app.21id.test}
+  E2E_AUTH_HOST: ${E2E_AUTH_HOST:-auth.21id.test}
+
+x-mongo: &mongo-uri mongodb://mongo:27017/?replicaSet=rs0
+x-redis: &redis-url redis://:${E2E_REDIS_PASSWORD:-e2e-redis-password}@redis:6379/0
+x-certs: &certs certs:/certs:ro
+
+services:
+  certs:
+    build: &runner
+      context: ${E2E_WEB_APP_DIR:-../..}
+      dockerfile: ops/e2e/Dockerfile
+    working_dir: /srv
+    command: ["python", "-m", "tests.e2e.fakes", "certs", "/certs"]
+    environment: *hosts
+    volumes:
+      - ${E2E_WEB_APP_DIR:-../..}/tests:/srv/tests:ro
+      - certs:/certs
+
+  fake:
+    build: *runner
+    command: ["python", "-m", "tests.e2e.fakes", "serve"]
+    environment:
+      E2E_CERTS: /certs
+    volumes:
+      - ${E2E_WEB_APP_DIR:-../..}/tests:/srv/tests:ro
+      - *certs
+    networks:
+      e2e:
+        aliases: [api.telegram.org, platform.21-school.ru]
+    depends_on:
+      certs:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/_health', timeout=2)"]
+      interval: 3s
+      retries: 20
+
+  mongo:
+    image: mongo:8.3.17@sha256:0f64db83d5926400d1cbcbaf35fbf2b0dfa6a4eaa71e04a26481a38cd803b27b
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    networks: [e2e]
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - >-
+          try { rs.status() } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongo:27017'}]}) }
+          quit(db.hello().isWritablePrimary ? 0 : 1)
+      interval: 3s
+      timeout: 10s
+      retries: 30
+
+  redis:
+    image: redis:8-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+    command: ["redis-server", "--requirepass", "${E2E_REDIS_PASSWORD:-e2e-redis-password}"]
+    networks: [e2e]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${E2E_REDIS_PASSWORD:-e2e-redis-password}", "ping"]
+      interval: 3s
+      retries: 20
+
+  hydra-db:
+    image: postgres:18-alpine@sha256:123b17998ccaf47e53b502e8c6a1e79afd8f579c6f3eec83c563da026f957395
+    environment:
+      POSTGRES_USER: hydra
+      POSTGRES_PASSWORD: ${E2E_HYDRA_DB_PASSWORD:-e2e-hydra-db-password}
+      POSTGRES_DB: hydra
+    networks: [e2e]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hydra -d hydra"]
+      interval: 3s
+      retries: 30
+
+  hydra-migrate:
+    image: &hydra-image oryd/hydra:v26.2.0@sha256:ff67c7fb5f95074fa53374d41151713554960504b340cd3f95b09e65deaea2a9
+    command: ["migrate", "sql", "up", "-e", "--yes"]
+    environment:
+      DSN: &dsn postgres://hydra:${E2E_HYDRA_DB_PASSWORD:-e2e-hydra-db-password}@hydra-db:5432/hydra?sslmode=disable
+    networks: [e2e]
+    depends_on:
+      hydra-db:
+        condition: service_healthy
+
+  hydra:
+    image: *hydra-image
+    command: ["serve", "all", "--config", "/etc/hydra/hydra.yml", "--dev"]
+    environment:
+      DSN: *dsn
+      SECRETS_SYSTEM: e2e-hydra-system-secret-not-for-production
+      SERVE_PUBLIC_CORS_ALLOWED_ORIGINS: https://${E2E_DOCS_HOST:-docs.21id.test}
+      URLS_SELF_ISSUER: https://${E2E_AUTH_HOST:-auth.21id.test}
+      URLS_SELF_PUBLIC: https://${E2E_AUTH_HOST:-auth.21id.test}
+      URLS_LOGIN: https://${E2E_APP_HOST:-app.21id.test}/auth/login
+      URLS_CONSENT: https://${E2E_APP_HOST:-app.21id.test}/auth/consent
+      URLS_LOGOUT: https://${E2E_APP_HOST:-app.21id.test}/auth/logout
+      URLS_POST_LOGOUT_REDIRECT: https://${E2E_APP_HOST:-app.21id.test}/auth/logout/success
+      URLS_ERROR: https://${E2E_APP_HOST:-app.21id.test}/auth/error
+      URLS_DEVICE_VERIFICATION: https://${E2E_APP_HOST:-app.21id.test}/auth/device
+      URLS_DEVICE_SUCCESS: https://${E2E_APP_HOST:-app.21id.test}/auth/device/success
+    volumes:
+      - ${E2E_AUTH_API_DIR:-../../../auth-api}/hydra/hydra.yml:/etc/hydra/hydra.yml:ro
+    networks: [e2e]
+    depends_on:
+      hydra-migrate:
+        condition: service_completed_successfully
+
+  auth-api:
+    build: ${E2E_AUTH_API_DIR:-../../../auth-api}
+    environment:
+      ENVIRONMENT: test
+      MONGO_URI: *mongo-uri
+      MONGO_DB_NAME: 21id
+      REDIS_URL: *redis-url
+      HYDRA_ADMIN_URL: http://hydra:4445
+      HYDRA_PUBLIC_URL: https://${E2E_AUTH_HOST:-auth.21id.test}
+      PORTAL_ORIGIN: https://${E2E_APP_HOST:-app.21id.test}
+      AUTH_CHANNEL_SECRET: ${E2E_CHANNEL_SECRET:-e2e-channel-secret-not-for-production-000000}
+      SESSION_SECRET: ${E2E_SESSION_SECRET:-e2e-session-secret-not-for-production-000000}
+      TRUSTED_PROXIES: ${E2E_SUBNET:-172.29.121.0/24}
+      FACE_SIGNIN_ENABLED: "false"
+      # The scenarios sign in far more often than a student would.
+      LIMIT_IP_STARTS: "1000"
+      LIMIT_USER_STARTS: "100"
+      LIMIT_TARGET_STARTS: "100"
+      NOT_ME_COOLDOWN_SECONDS: "1"
+    networks: [e2e]
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      hydra:
+        condition: service_started
+
+  web-api:
+    build: ${E2E_WEB_APP_DIR:-../..}
+    environment:
+      MONGO_URI: *mongo-uri
+      MONGO_DB: 21id
+      # Derived from the synthetic bot token below, as Telegram sign-in requires.
+      MINI_KEY: ${E2E_MINI_KEY:-9edd481bce2645e56d131ce89061c23e0765925b7c042ea0dfdff401fe4be865}
+      WIDGET_KEY: ${E2E_WIDGET_KEY:-50c4bcb8931251161983bb6a3000f1799105246b1c6bc8cf0ccb18caf2039bb3}
+      BOT_USERNAME: e2e_bot
+      # The public number before the colon in the synthetic bot token.
+      TELEGRAM_BOT_ID: ${E2E_BOT_ID:-1000000}
+      DOCS_ORIGIN: https://${E2E_DOCS_HOST:-docs.21id.test}
+      HYDRA_ADMIN: http://hydra:4445
+      AUTH_INTERNAL: http://auth-api:8000
+      S3_ENDPOINT: http://s3.invalid
+      S3_REGION: e2e
+      S3_BUCKET: e2e-photos
+      AWS_ACCESS_KEY_ID: e2e
+      AWS_SECRET_ACCESS_KEY: e2e-not-a-real-key
+      REDIS_URL: *redis-url
+      OTP_KEY: ${E2E_OTP_KEY:-e2e-otp-key-not-for-production-0000000000}
+      SMTP_HOST: fake
+      SMTP_LOGIN: e2e
+      SMTP_PASSWORD: e2e-smtp-password
+      SMTP_SENDER: noreply@21id.test
+      GLOBAL_ADMIN_IDS: aaaaaaaaaaaaaaaaaaaaaaaa
+      TRUSTED_PROXIES: ${E2E_SUBNET:-172.29.121.0/24}
+      FACE_ENABLED: "false"
+      S21API_AUTH_URL: https://platform.21-school.ru
+      S21API_LOGIN: e2e-service
+      S21API_PASSWORD: e2e-service-password
+      SSL_CERT_FILE: /certs/ca.pem
+    volumes: [*certs]
+    networks: [e2e]
+    depends_on:
+      certs:
+        condition: service_completed_successfully
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      hydra:
+        condition: service_started
+
+  web-ui:
+    build:
+      context: ${E2E_WEB_APP_DIR:-../..}
+      dockerfile: Dockerfile.ui
+    networks: [e2e]
+    depends_on:
+      web-api:
+        condition: service_started
+      auth-api:
+        condition: service_started
+
+  bot:
+    build: ${E2E_BOT_DIR:-../../../bot}
+    platform: linux/amd64
+    # aiogram trusts certifi's bundle only; swap in the stack's CA inside this throwaway container.
+    user: root
+    command:
+      - sh
+      - -c
+      - cp /certs/ca.pem "$$(python3 -c 'import certifi; print(certifi.where())')" && exec python3 -m app
+    environment:
+      BOTAPI_TOKEN: ${E2E_BOT_TOKEN:-1000000:e2e-synthetic-token-not-a-real-bot-0000}
+      ADMIN_ID: "999000"
+      MONGO_URI: *mongo-uri
+      MONGO_DB_NAME: 21id
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${E2E_REDIS_PASSWORD:-e2e-redis-password}
+      AUTH_CHANNEL_SECRET: ${E2E_CHANNEL_SECRET:-e2e-channel-secret-not-for-production-000000}
+      S21API_BASE_URL: https://platform.21-school.ru/services/21-school/api
+      S21API_AUTH_URL: https://platform.21-school.ru
+      S21API_AUTH_REALM: EduPowerKeycloak
+      S21API_LOGIN: e2e-service
+      S21API_PASSWORD: e2e-service-password
+      TEMPLATES_BASEDIR: app/infrastructure/mailer/templates
+      SMTP_HOST: fake
+      SMTP_PORT: "587"
+      SMTP_LOGIN: e2e
+      SMTP_PASSWORD: e2e-smtp-password
+      SMTP_SENDER: noreply@21id.test
+      WEBHOOK_BASE_URL: https://bot.21id.test
+      WEBHOOK_SECRET_TOKEN: &webhook-secret e2e-webhook-secret-not-for-production-0000
+      SSL_CERT_FILE: /certs/ca.pem
+    volumes: [*certs]
+    networks: [e2e]
+    depends_on:
+      fake:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"]
+      interval: 3s
+      retries: 60
+
+  edge:
+    image: nginxinc/nginx-unprivileged:alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
+    environment: *hosts
+    volumes:
+      - ./edge.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - *certs
+    networks:
+      e2e:
+        aliases:
+          - ${E2E_APP_HOST:-app.21id.test}
+          - ${E2E_AUTH_HOST:-auth.21id.test}
+    depends_on:
+      certs:
+        condition: service_completed_successfully
+      web-ui:
+        condition: service_started
+      hydra:
+        condition: service_started
+
+  e2e:
+    build: *runner
+    command: ["pytest", "-p", "no:cacheprovider", "-v", "tests/e2e/test_e2e.py"]
+    environment:
+      E2E_APP_ORIGIN: https://${E2E_APP_HOST:-app.21id.test}
+      E2E_AUTH_ORIGIN: https://${E2E_AUTH_HOST:-auth.21id.test}
+      E2E_CA: /certs/ca.pem
+      E2E_FAKE: http://fake:8081
+      E2E_BOT: http://bot:8080
+      E2E_WEBHOOK_SECRET: *webhook-secret
+      E2E_BOT_TOKEN: ${E2E_BOT_TOKEN:-1000000:e2e-synthetic-token-not-a-real-bot-0000}
+      E2E_MONGO_URI: *mongo-uri
+      E2E_HYDRA_ADMIN: http://hydra:4445
+    volumes:
+      - ${E2E_WEB_APP_DIR:-../..}/tests:/srv/tests:ro
+      - *certs
+    networks: [e2e]
+    depends_on:
+      bot:
+        condition: service_healthy
+      edge:
+        condition: service_started
+
+volumes:
+  certs:
+
+networks:
+  e2e:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${E2E_SUBNET:-172.29.121.0/24}

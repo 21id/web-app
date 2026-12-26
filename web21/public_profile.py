@@ -129,9 +129,10 @@ def public_profile(key: str, request: Request):
     user = public_user(db, key)
     uid = user["_id"]
     settings = get_settings(db, uid)
-    data = {"nickname": user["nickname"]}
+    # An unpublished page must look exactly like an unknown student.
     if not settings.enabled:
-        return data
+        raise HTTPException(404, "Profile not found")
+    data = {"nickname": user["nickname"]}
     profile = (
         db.web_profiles.find_one(
             {"_id": uid}, {"_id": 0, "name": 1, "surname": 1, "photo": 1}

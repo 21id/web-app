@@ -1,0 +1,8 @@
+{
+  "ignore": [
+    { "file": "src/pages/card.css", "rule": "font", "reason": "student card artwork uses its own machine-readable and number faces" },
+    { "file": "src/pages/card.css", "rule": "color", "reason": "student card artwork keeps School 21 colours" },
+    { "file": "src/pages/card.tsx", "rule": "color", "match": "#2f6f50", "reason": "student card artwork keeps School 21 colours" },
+    { "file": "src/pages/issuance.css", "rule": "color", "match": "#2f6f50", "reason": "physical card preview keeps School 21 colours" }
+  ]
+}

@@ -1,20 +1,52 @@
 import hashlib
+import logging
 import secrets
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+import httpx
 from bson import ObjectId
 from fastapi import HTTPException, Request, Response
 from pymongo.errors import DuplicateKeyError
 
+from . import security_events
+from .apps import CONSENTS
+from .mini_state import end_mini
 from .security import Login, verify
 
 COOKIE = "__Host-21id"
 AGE = 30 * 86400
+IDLE = timedelta(days=14)
+# Remembers a browser so that only a new one is announced.
+DEVICE_COOKIE = "__Host-21device"
+DEVICE_AGE = 365 * 86400
+# How fresh a sign-in must be for destructive actions.
+RECENT = timedelta(minutes=5)
 
 
 def now():
     return datetime.now(UTC)
+
+
+def live():
+    """Mongo filter for device sessions that are neither expired nor idle."""
+    stamp = now()
+    return {"expires": {"$gt": stamp}, "last_seen": {"$gt": stamp - IDLE}}
+
+
+def device_filter(user):
+    """Mongo filter for every live device session of this account."""
+    member = "members." + str(user["_id"])
+    simple = ["email"]
+    if user.get("telegram_id"):
+        simple.append(user["telegram_id"])
+    return {
+        "$or": [
+            {member: {"$in": simple}},
+            {member: {"$regex": "^(face|passkey|id_card):"}},
+        ],
+        **live(),
+    }
 
 
 def session(request: Request):
@@ -23,7 +55,7 @@ def session(request: Request):
         request.app.state.db.web_devices.find_one(
             {
                 "secret": hashlib.sha256(secret.encode()).hexdigest(),
-                "expires": {"$gt": now()},
+                **live(),
             }
         )
         if secret
@@ -79,6 +111,17 @@ def current(request: Request):
         launch and device.get("launch") != hashlib.sha256(launch.encode()).hexdigest()
     ):
         raise HTTPException(401, "Sign in to continue")
+    # The Face ID kill switch ends sessions that were opened with a face.
+    if not getattr(request.app.state.settings, "face_enabled", False):
+        faces = [k for k, v in device["members"].items() if _is_face(v)]
+        if faces:
+            db.web_devices.update_one(
+                {"_id": device["_id"]},
+                {"$unset": {"members." + k: "" for k in faces}},
+            )
+            db.web_devices.delete_one({"_id": device["_id"], "members": {}})
+            for key in faces:
+                del device["members"][key]
     users = {
         str(u["_id"]): u
         for u in db.user.find(
@@ -96,17 +139,189 @@ def current(request: Request):
     if expected and expected != main:
         raise HTTPException(409, "Active account changed. Reload before editing.")
     db.web_devices.update_one({"_id": device["_id"]}, {"$set": {"last_seen": now()}})
+    request.state.device_id = device["_id"]
     return device, users, users[main]
+
+
+def _is_face(value):
+    return isinstance(value, str) and value.startswith("face:")
+
+
+def end_face_sessions(db):
+    """Remove every face membership. Run when Face ID is switched off."""
+    for device in db.web_devices.find({}, {"members": 1}):
+        faces = [k for k, v in device["members"].items() if _is_face(v)]
+        if faces:
+            db.web_devices.update_one(
+                {"_id": device["_id"]},
+                {"$unset": {"members." + k: "" for k in faces}},
+            )
+    db.web_devices.delete_many({"members": {}})
+    db.web_handoffs.delete_many({"method": "face"})
+
+
+def require_recent(request: Request):
+    """The current account, only if it signed in within the last five minutes."""
+    device, _, user = current(request)
+    proof = device.get("face_reauth") or {}
+    if proof.get("subject") != user["_id"] or not (
+        now() - RECENT < proof.get("at", datetime.min.replace(tzinfo=UTC)) <= now()
+    ):
+        raise HTTPException(
+            428,
+            {
+                "code": "recent_sign_in_required",
+                "message": "Sign in again to continue.",
+            },
+        )
+    return user
+
+
+def revoke_consents(state, user_id, client=None):
+    """Revoke one client's consent, or every one, and with it its tokens."""
+    scope = {"client": client} if client else {"all": "true"}
+    response = state.hydra.delete(CONSENTS, params={"subject": str(user_id), **scope})
+    if not response.is_success and response.status_code != 404:
+        response.raise_for_status()
+
+
+def revoke_cli(state, user_id):
+    """The CLI's tokens can deploy code, so they end with the sessions."""
+    client = getattr(state.settings, "cli_client_id", "21id-cli")
+    revoke_consents(state, user_id, client)
+
+
+def end_all(state, user, *, apps=False):
+    """Remove the account from every device, pending sign-in and OAuth login session.
+
+    `apps` also disconnects every app: for an account that is no longer verified or
+    changes hands. Hydra renews tokens without asking who the student is now.
+    """
+    db = state.db
+    uid = user["_id"]
+    # OAuth first: if it fails nothing is removed and the person can try again.
+    try:
+        response = state.hydra.delete(
+            "/admin/oauth2/auth/sessions/login", params={"subject": str(uid)}
+        )
+        if not response.is_success and response.status_code != 404:
+            response.raise_for_status()
+        if apps:
+            revoke_consents(state, uid)
+        else:
+            revoke_cli(state, uid)
+    except httpx.HTTPError:
+        logging.getLogger(__name__).warning("OAuth login sessions were not ended")
+        raise HTTPException(
+            502,
+            {
+                "code": "sessions_not_ended",
+                "message": "Could not end all sessions. Try again.",
+            },
+        ) from None
+    member = "members." + str(uid)
+    db.web_devices.update_many({member: {"$exists": True}}, {"$unset": {member: ""}})
+    db.web_devices.delete_many({"members": {}})
+    db.web_handoffs.delete_many({"subject": uid})
+    db.web_links.delete_many({"subject": uid})
+    end_mini(db, user_id=uid)
+    if user.get("nickname"):
+        db.web_logins.delete_many({"nickname": user["nickname"]})
+    db.auth_qr.update_many(
+        {"subject": str(uid), "state": "approved"}, {"$set": {"state": "denied"}}
+    )
+
+
+def device_label(user_agent: str):
+    """A short "Browser on System" name; never the raw header."""
+    browser = next(
+        (
+            name
+            for mark, name in (
+                ("Telegram", "Telegram"),
+                ("Edg", "Edge"),
+                ("OPR", "Opera"),
+                ("Firefox", "Firefox"),
+                ("CriOS", "Chrome"),
+                ("Chrome", "Chrome"),
+                ("Safari", "Safari"),
+            )
+            if mark in user_agent
+        ),
+        "Browser",
+    )
+    system = next(
+        (
+            name
+            for mark, name in (
+                ("Android", "Android"),
+                ("iPhone", "iPhone"),
+                ("iPad", "iPad"),
+                ("Windows", "Windows"),
+                ("Mac OS", "macOS"),
+                ("Linux", "Linux"),
+            )
+            if mark in user_agent
+        ),
+        "",
+    )
+    return f"{browser} on {system}" if system else browser
+
+
+def _method(credential):
+    return "telegram" if isinstance(credential, int) else credential.partition(":")[0]
+
+
+def _new_device(db, request, response, user):
+    """Remember this browser; true the first time it signs in to the account."""
+    token = request.cookies.get(DEVICE_COOKIE, "")
+    if len(token) != 43:
+        token = secrets.token_urlsafe(32)
+        response.set_cookie(
+            DEVICE_COOKIE,
+            token,
+            max_age=DEVICE_AGE,
+            secure=True,
+            httponly=True,
+            samesite="lax",
+        )
+    known = db.web_known_browsers.update_one(
+        {"_id": hashlib.sha256(f"{token}:{user['_id']}".encode()).hexdigest()},
+        {"$set": {"expires_at": now() + timedelta(seconds=DEVICE_AGE)}},
+        upsert=True,
+    )
+    return known.upserted_id is not None
 
 
 def login(payload: Login, request: Request, response: Response):
     db = request.app.state.db
     settings = request.app.state.settings
-    telegram, proof = verify(
-        payload, bytes.fromhex(settings.mini_key), bytes.fromhex(settings.widget_key)
-    )
+    try:
+        telegram, proof = verify(
+            payload,
+            bytes.fromhex(settings.mini_key),
+            bytes.fromhex(settings.widget_key),
+        )
+    except HTTPException:
+        # The claimed account is unproven, so no student is named.
+        security_events.write(
+            db,
+            action="auth.signin",
+            outcome="failed",
+            request=request,
+            method="telegram",
+            meta={"reason_code": "invalid_telegram_login"},
+        )
+        raise
     user = db.user.find_one({"telegram_id": telegram, "is_verified": True})
     if not user:
+        security_events.write(
+            db,
+            action="auth.signin",
+            outcome="denied",
+            request=request,
+            method="telegram",
+        )
         raise HTTPException(403, "Register with the 21ID bot first")
     old = session(request)
     key = str(user["_id"])
@@ -120,6 +335,14 @@ def login(payload: Login, request: Request, response: Response):
             {"_id": proof, "expires": now() + timedelta(minutes=6)}
         )
     except DuplicateKeyError:
+        security_events.write(
+            db,
+            action="auth.signin",
+            outcome="denied",
+            subject_id=user["_id"],
+            request=request,
+            method="telegram",
+        )
         raise HTTPException(401, "Telegram login already used") from None
     return attach(
         request, response, user, telegram, old, proof if payload.init_data else None
@@ -136,9 +359,9 @@ def attach(request, response, user, credential, old, launch=None):
         "secret": hashlib.sha256(secret.encode()).hexdigest(),
         "last_seen": now(),
         "main": key,
+        # Proof of a fresh sign-in; every sign-in method counts.
+        "face_reauth": {"subject": user["_id"], "at": now()},
     }
-    if credential == "email" or isinstance(credential, int):
-        values["face_reauth"] = {"subject": user["_id"], "at": now()}
     if launch:
         values["launch"] = launch
         if old:
@@ -150,11 +373,13 @@ def attach(request, response, user, credential, old, launch=None):
         ).matched_count:
             raise HTTPException(409, "Device changed")
         age = int((old["expires"] - now()).total_seconds())
+        device_id = old["_id"]
     else:
         age = AGE
+        device_id = str(uuid4())
         db.web_devices.insert_one(
             {
-                "_id": str(uuid4()),
+                "_id": device_id,
                 **values,
                 "members": {key: credential},
                 "expires": now() + timedelta(seconds=age),
@@ -163,5 +388,17 @@ def attach(request, response, user, credential, old, launch=None):
         )
     response.set_cookie(
         COOKIE, secret, max_age=age, secure=True, httponly=True, samesite="lax"
+    )
+    method = _method(credential)
+    new_device = _new_device(db, request, response, user)
+    request.state.device_id = device_id
+    security_events.write(
+        db,
+        action="auth.signin",
+        actor_id=user["_id"],
+        subject_id=user["_id"],
+        request=request,
+        method=method,
+        meta={"new_device": new_device},
     )
     return {"id": key}

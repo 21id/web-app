@@ -18,7 +18,9 @@ from web21.sessions import now
 @pytest.fixture
 def privilege(monkeypatch):
     actor, device_id = ObjectId(), ObjectId()
-    state = SimpleNamespace(db=mongomock.MongoClient(tz_aware=True).test)
+    state = SimpleNamespace(
+        db=mongomock.MongoClient(tz_aware=True).test, settings=SimpleNamespace()
+    )
     request = SimpleNamespace()
     monkeypatch.setattr(issuance_keys, "operator", lambda request: (state, actor))
     monkeypatch.setattr(

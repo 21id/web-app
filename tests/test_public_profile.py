@@ -37,8 +37,12 @@ def test_public_profile_visibility_order_and_legacy_link(client):
     short = "/api/p/STUDENT"
     legacy = f"/api/p/{uid}"
     photo = "/api/p/student/photo"
-    assert client.get(short).json() == {"nickname": "student"}
-    assert client.get(legacy).json() == {"nickname": "student"}
+    # Unpublished pages are indistinguishable from unknown students.
+    unknown = client.get("/api/p/nobody")
+    for path in (short, legacy):
+        response = client.get(path)
+        assert response.status_code == 404
+        assert response.json() == unknown.json()
     assert client.get(photo).status_code == 404
     assert client.get("/api/public-profile").status_code == 401
     assert (
@@ -96,8 +100,8 @@ def test_public_profile_visibility_order_and_legacy_link(client):
     assert client.patch(
         "/api/public-profile", json={**settings, "enabled": False}
     ).is_success
-    assert client.get(short).json() == {"nickname": "student"}
-    assert client.get(legacy).json() == {"nickname": "student"}
+    assert client.get(short).status_code == 404
+    assert client.get(legacy).status_code == 404
     assert client.get(photo).status_code == 404
     assert (
         client.get("/api/public-profile").json()["settings"]["modules"]

@@ -1,0 +1,23 @@
+.table-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.table-tools input, .table-tools select { min-height: 40px; padding: 7px 11px; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: var(--id21-radius-control); font: inherit; }
+.table-tools input { flex: 1 1 220px; max-width: 340px; min-width: 0; }
+.table-wrap { overflow: hidden; border: 1px solid var(--line); border-radius: var(--id21-radius-card); background: var(--surface); margin-bottom: 14px; }
+.data-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: .87rem; }
+.data-table th { text-align: start; padding: 8px 12px; color: var(--muted); font-size: .72rem; font-weight: 750; text-transform: uppercase; letter-spacing: .05em; border-bottom: 1px solid var(--line); }
+.data-table td { padding: 6px 12px; height: 52px; vertical-align: middle; overflow-wrap: anywhere; }
+.data-table tr + tr td { border-top: 1px solid var(--line); }
+.data-table tbody tr { position: relative; transition: background-color var(--id21-fast); }
+.data-table tbody tr:hover { background: var(--raised); }
+.data-table .mono { font-family: var(--id21-font-mono); font-size: .8rem; }
+.data-table td:first-child { width: 46%; }
+/* The first cell's link covers the row. */
+.data-table .row-link { display: flex; align-items: center; gap: 10px; min-height: 40px; font-weight: 750; min-width: 0; }
+.data-table .row-link::after { content: ''; position: absolute; inset: 0; }
+.data-table .row-link > span:last-child { display: grid; min-width: 0; }
+.data-table .row-link small { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.data-table .tile-icon, .data-table .avatar { width: 34px; height: 34px; font-size: .72rem; border-radius: 10px; }
+.data-table .chip { white-space: normal; }
+@media (max-width: 640px) {
+  .data-table th:not(:first-child):not(:last-child), .data-table td:not(:first-child):not(:last-child) { display: none; }
+  .data-table td:first-child { width: 68%; }
+}

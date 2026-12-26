@@ -10,7 +10,7 @@ import pytest
 
 from web21 import face_engine, room_faces
 
-CFG = SimpleNamespace(face_threshold=0.5)
+CFG = SimpleNamespace(face_threshold=0.5, face_room_standalone=True)
 ALEX, BOB = "a" * 24, "b" * 24
 
 
@@ -103,6 +103,22 @@ def test_movement_sequence_approves_canonical_subject(scene, clock):
     assert call(db)["status"] in ("left", "right")
 
 
+@pytest.mark.parametrize("want, shift", [("left", -0.3), ("right", 0.3)])
+def test_door_camera_image_direction(monkeypatch, scene, clock, want, shift):
+    monkeypatch.setattr(
+        room_faces.secrets,
+        "choice",
+        lambda choices: want if want in choices else choices[0],
+    )
+    db = make_db()
+    scene["result"] = (0.0, [1.0, 0.0])
+    assert call(db)["status"] == want
+    scene["result"] = (shift, [1.0, 0.0])
+    step(clock)
+    assert call(db)["status"] != "denied"
+    assert room_faces._states["cam1"]["index"] == 1
+
+
 def test_wrong_direction_denies_then_cools_down(scene, clock):
     db = make_db()
     scene["result"] = (0.0, [1.0, 0.0])
@@ -183,3 +199,16 @@ def test_candidates_are_sanitised(scene):
     scene["result"] = None
     call(db, candidates=["Alex", "alex", "x y", "al;ex", "é", "bob"])
     assert db.user.queries[0]["nickname"]["$in"] == ["alex", "bob"]
+
+
+def test_door_match_is_denied_unless_standalone_is_explicit(scene, clock):
+    db = make_db()
+    scene["result"] = (0.0, [1.0, 0.0])
+    off = SimpleNamespace(face_threshold=0.5)
+    assert room_faces.identify(off, db, "cam1", None, ["alex"], 60, 60, "auto") == {
+        "status": "denied"
+    }
+    off = SimpleNamespace(face_threshold=0.5, face_room_standalone=False)
+    assert room_faces.identify(off, db, "cam1", None, ["alex"], 60, 60, "auto") == {
+        "status": "denied"
+    }

@@ -20,16 +20,29 @@ const app: Application = {
 const appPath = '/apps/example%20%2F%20app'
 
 describe('student app request controls', () => {
-  it('links a pending request to its encoded edit route and pre-fills the form', () => {
-    const props = { apps: [app], account: 'student-id', save: vi.fn(), busy: false, error: '' }
-    const details = renderToStaticMarkup(<Applications {...props} path={appPath} />)
-    const editor = renderToStaticMarkup(<Applications {...props} path={appPath + '/edit'} />)
+  const props = { account: 'student-id', save: vi.fn(), busy: false, error: '', path: appPath }
 
-    expect(details).toContain('href="' + appPath + '/edit"')
-    expect(editor).toContain('Edit app request')
-    expect(editor).toMatch(/<input[^>]*name="name"[^>]*value="Example app"/)
-    expect(editor).toMatch(/<input[^>]*name="redirect_uri"[^>]*value="https:\/\/example.org\/callback"/)
-    expect(editor).toMatch(/<button type="submit"[^>]*>Save changes<\/button>/)
+  it('links a pending request to its encoded edit route', () => {
+    expect(renderToStaticMarkup(<Applications {...props} apps={[app]} />)).toContain('href="' + appPath + '/edit"')
+  })
+
+  it('shows why an app was rejected and offers no developer tools', () => {
+    const html = renderToStaticMarkup(<Applications {...props} apps={[{ ...app, status: 'rejected', review_reason: 'Broken callback' } as Application]} />)
+    expect(html).toContain('This app was rejected: Broken callback')
+    expect(html).not.toContain('API keys')
+    expect(html).not.toContain('/edit"')
+  })
+
+  it('lets long cross-app scope ids wrap', () => {
+    const scope = 'app.' + 'a'.repeat(32) + '.' + 'b'.repeat(32)
+    expect(renderToStaticMarkup(<Applications {...props} apps={[{ ...app, scopes: [scope] }]} />)).toContain(`<span class="chip wrap">${scope}</span>`)
+  })
+
+  it('explains a suspension and hides the integration tools', () => {
+    const html = renderToStaticMarkup(<Applications {...props} apps={[{ ...app, status: 'suspended', client_id: 'live', test_client_id: 'test' } as Application]} />)
+    expect(html).toContain('This app is suspended: No reason given.')
+    expect(html).not.toContain('Sandbox testing')
+    expect(html).not.toContain('data-client-id')
   })
 })
 

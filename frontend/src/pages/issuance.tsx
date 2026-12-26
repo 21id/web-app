@@ -91,7 +91,7 @@ export function PhysicalIssuance({ account, embedded = false }: { account: strin
     {registry && <>
       {(!existingCard || application) && <Panel title={t('Your print details')}>
         <Portrait details={registry.preview} />
-        <p className="muted">{t('Update your photograph and full name in the profile, then approve the latest details here.')} <a href="/">{t('Profile')}</a></p>
+        <p className="muted">{t('Update your photograph and full name in the profile, then approve the latest details here.')} <a href="/profile">{t('Profile')}</a></p>
         {detailsReady ? <div className="form"><Checkbox checked={printConsent} onChange={event => setPrintConsent(event.target.checked)}>{t('I approve this photograph and these personal details for printing.')}</Checkbox><Button variant="primary" disabled={busy || !printConsent || (!!application && orders.some(item => item.application_id === application.id && (['printed', 'delivered'].includes(item.status) || series.some(s => s.id === item.series_id && new Date(s.details_deadline).getTime() <= Date.now()))))} onClick={() => void run(() => api(application ? `/physical/${encodeURIComponent(application.id)}` : '/physical', application ? 'PATCH' : 'POST', { approve: true, version: registry.version, card_type: '21ID Original' }, account))}>{application ? t('Approve updated print details') : t('Submit physical card application')}</Button></div> : <p>{t('Save a photograph and full name in your profile before applying. A verified linked account is required.')}</p>}
       </Panel>}
       {!order && <Panel title={t('Choose an issuance series')}><div className="form">

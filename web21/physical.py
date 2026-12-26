@@ -7,12 +7,26 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
 from pymongo.errors import DuplicateKeyError
 
-from .administration import Input, audit, events, oid, operator, photo
+from . import sessions
+from .administration import (
+    Input,
+    audit,
+    events,
+    matching,
+    oid,
+    operator,
+    photo,
+    reason_required,
+    revision,
+    revision_changed,
+)
 from .hardware import call
 from .sessions import now
 
 router = APIRouter(prefix="/api/physical")
 TYPES = {"21ID Original": "MIFARE Ultralight C"}
+# What an administrator looks at before approving or rejecting an application.
+REVIEWED = ("details", "card_type")
 
 
 def snapshot(state, uid):
@@ -35,14 +49,13 @@ def preview(state, data):
 
 
 @router.get("")
-def cards(request: Request, admin: bool = False):
-    state, actor = operator(request, required=admin)
+def cards(request: Request):
+    """The caller's own applications. Administrators use the card registry."""
+    state, actor = operator(request, required=False)
     db = state.db
     current = snapshot(state, actor)
     rows = []
-    if admin:
-        audit(state, actor, "cards.list", "registry")
-    for row in db.physical_cards.find({} if admin else {"subject": actor}).sort(
+    for row in db.physical_cards.find({"subject": actor}).sort(
         "approved_details_at", -1
     ):
         item = {
@@ -57,6 +70,7 @@ def cards(request: Request, admin: bool = False):
                 "approved_details_at",
                 "revoked_at",
                 "uid",
+                "review_reason",
             )
         }
         item.update(
@@ -123,7 +137,7 @@ def apply(payload: Apply, request: Request):
     except DuplicateKeyError:
         state.s3.delete_object(Bucket=bucket, Key=key)
         raise HTTPException(409, "An application already exists") from None
-    audit(state, actor, "card.applied", result.inserted_id)
+    audit(state, actor, "card.applied", result.inserted_id, subject=actor)
 
 
 def copy_portrait(state, source):
@@ -202,7 +216,7 @@ def refresh_details(key: str, payload: Apply, request: Request):
     except Exception:
         state.s3.delete_object(Bucket=state.settings.s3_bucket, Key=portrait)
         raise
-    audit(state, actor, "card.details.refreshed", key)
+    audit(state, actor, "card.details.refreshed", key, subject=actor)
 
 
 LEGACY_PROTECTED = (
@@ -274,6 +288,37 @@ def unset_legacy_numbers(db, keys: list[str], *, dry_run: bool = True):
     return transaction(db, commit)
 
 
+def actions(row, orders):
+    """Administrator actions `transition` accepts for this card right now."""
+    status = row.get("status", "submitted")
+    delivered = all(order.get("status") == "delivered" for order in orders)
+    # A reserved or paid order has to be delivered or resolved before closing.
+    closable = all(
+        order.get("status") == "delivered"
+        or (
+            order.get("status") == "cancelled" and order.get("payment_status") != "paid"
+        )
+        for order in orders
+    )
+    own_stock = not orders and bool(row.get("uid"))
+    provisioned = bool(row.get("key_ref"))
+    result = []
+    if status == "submitted":
+        result = ["approve"] + (["reject"] if closable else [])
+    elif status == "approved" and own_stock:
+        result = ["produce"]
+    elif status == "production":
+        if own_stock and not provisioned:
+            result = ["provision"]
+        elif provisioned and delivered:
+            result = ["issue"]
+    elif status == "issued" and provisioned and delivered:
+        result = ["activate"]
+    if closable and status in ("approved", "production", "issued", "active"):
+        result += ["revoke", "replace"]
+    return result
+
+
 class Transition(Input):
     action: Literal[
         "approve",
@@ -286,6 +331,8 @@ class Transition(Input):
         "replace",
     ]
     uid: str = Field("", pattern=r"^(?:04[0-9a-fA-F]{12})?$")
+    reason: str = Field("", max_length=240)
+    revision: str = Field("", max_length=64)
 
 
 @router.post("/{key}")
@@ -298,7 +345,12 @@ def transition(key: str, payload: Transition, request: Request):
     status = row["status"]
     action = payload.action
     query = {"_id": row["_id"], "status": status}
-    audit(state, actor, "card.request." + action, key)
+    if action in ("reject", "revoke", "replace") and len(payload.reason) < 4:
+        raise reason_required()
+    if action in ("revoke", "replace"):
+        sessions.require_recent(request)
+    subject = row.get("subject")
+    audit(state, actor, "card.request." + action, key, subject=subject)
     orders = list(
         state.db.web_card_orders.find({"application_id": {"$in": [key, row["_id"]]}})
     )
@@ -333,7 +385,7 @@ def transition(key: str, payload: Transition, request: Request):
             card_id=key,
             uid=row["uid"],
         )
-        audit(state, actor, "card.provision", key)
+        audit(state, actor, "card.provision", key, subject=subject)
         return
     steps = {
         ("submitted", "approve"): "approved",
@@ -352,7 +404,13 @@ def transition(key: str, payload: Transition, request: Request):
         target = "revoked"
     if not target:
         raise HTTPException(409, "Invalid card status transition")
+    if action in ("approve", "reject"):
+        if payload.revision != revision(row, REVIEWED):
+            raise revision_changed()
+        query.update(matching(row, REVIEWED))
     values = {"status": target, target + "_at": now()}
+    if payload.reason:
+        values["review_reason"] = payload.reason
     update = {"$set": values}
     if target == "production":
         query["uid"] = row["uid"]
@@ -369,4 +427,13 @@ def transition(key: str, payload: Transition, request: Request):
             raise HTTPException(409, "Card status changed")
     except DuplicateKeyError:
         raise HTTPException(409, "Card UID already registered") from None
-    audit(state, actor, "card." + action, key)
+    audit(
+        state,
+        actor,
+        "card." + action,
+        key,
+        subject=subject,
+        before_status=status,
+        after_status=target,
+        reason=payload.reason,
+    )

@@ -2,7 +2,22 @@ services:
   web-api:
     build: .
     env_file: [.env, .telegram.env]
-    networks: [identity]
+    # Face ID captures and uploads are spooled to memory, never to disk.
+    environment:
+      TMPDIR: /capture
+    tmpfs:
+      - /capture:size=64m,mode=0700,uid=65532,gid=65532,noexec,nosuid,nodev
+    # Operator-supplied face models; nothing is downloaded.
+    volumes:
+      - ${FACE_MODELS_DIR:-./models}:/models:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
+    cpus: 2
+    pids_limit: 256
+    # runtime: only the mini-app host shares it, for /api/internal/mini/.
+    networks: [identity, runtime]
     restart: unless-stopped
   web-ui:
     build:
@@ -16,3 +31,7 @@ networks:
   identity:
     external: true
     name: 21id
+  # docker network create 21id-internal
+  runtime:
+    external: true
+    name: 21id-internal

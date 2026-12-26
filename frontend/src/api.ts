@@ -1,3 +1,6 @@
+import { errorCodes } from './locales/errors'
+import type { Locale } from './i18n'
+
 export interface Application {
   id: string
   name: string
@@ -15,7 +18,7 @@ export interface Application {
   testers?: { nickname: string; status: string }[]
 }
 
-export interface Grant {
+interface Grant {
   client_id: string
   name: string
   scopes: string[]
@@ -28,6 +31,8 @@ export interface Student {
   nickname: string
   name: string
   surname: string
+  school_name?: string
+  school_surname?: string
   phone_number: string
   isic: string
   photo_url: string
@@ -43,20 +48,25 @@ export interface Student {
   grants: Grant[]
   signed_in?: Grant[]
   face_enrolled?: boolean
-  language?: 'ru' | 'en' | 'uz'
+  language?: Locale
   telegram_linked?: boolean
   apps: Application[]
 }
 
 export interface WebConfig {
   bot_username: string
+  telegram_bot_id?: number | string | null
   face_available?: boolean
   face_practice?: boolean
   hardware?: boolean
+  /** False when no card reader is set up; an older server says nothing. */
+  hardware_cards?: boolean
 }
 
 export interface AuthStatus {
-  status: 'pending' | 'ready'
+  status: 'pending' | 'ready' | 'second_factor'
+  id?: string
+  demo_code?: string
 }
 
 export interface QrPreview {
@@ -69,7 +79,7 @@ export interface QrPreview {
 }
 
 export class RequestError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public code?: string, public body?: Record<string, unknown>) {
     super(message)
   }
 }
@@ -95,8 +105,12 @@ export async function api<T = unknown>(path: string, method: 'GET' | Method = 'G
   })
   const result = await response.json().catch(() => null)
   if (!response.ok) {
-    const detail = result?.detail
-    throw new RequestError(response.status, typeof detail === 'string' ? detail : 'Request failed. Please try again.')
+    // Errors are {code, message}; older endpoints still send {detail}.
+    const problem = typeof result?.detail === 'object' && result.detail ? result.detail : result
+    const code = typeof problem?.code === 'string' ? problem.code : undefined
+    const text = code && Object.hasOwn(errorCodes, code) ? errorCodes[code]
+      : [problem?.message, result?.detail].find(value => typeof value === 'string')
+    throw new RequestError(response.status, text ?? 'Request failed. Please try again.', code, result ?? undefined)
   }
   return result
 }

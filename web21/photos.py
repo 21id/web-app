@@ -33,3 +33,14 @@ def upload(state, uid, data):
     )
     if old and old.get("photo"):
         state.s3.delete_object(Bucket=bucket, Key=old["photo"])
+
+
+def photo_url(state, key):
+    """A short-lived URL; only hand it to signed-in students."""
+    if not key:
+        return None
+    return state.s3.generate_presigned_url(
+        "get_object",
+        Params={"Bucket": state.settings.s3_bucket, "Key": key},
+        ExpiresIn=600,
+    )

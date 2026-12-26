@@ -5,6 +5,7 @@ import hashlib
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, StrictBool
 
+from . import security_events
 from .sessions import current, now
 
 router = APIRouter(prefix="/api/qr")
@@ -30,10 +31,24 @@ class Decision(Scan):
     approve: StrictBool
 
 
+def problem(status, code, message):
+    return HTTPException(status, {"code": code, "message": message})
+
+
+def unavailable(db, payload):
+    """Why there is no pending request: already answered, or gone."""
+    query = payload.pending()
+    del query["state"]
+    if db.auth_qr.find_one(query, {"_id": 1}):
+        return problem(409, "qr_used", "This sign-in code was already used.")
+    return problem(410, "qr_expired", "This sign-in code has expired.")
+
+
 @router.post("/preview")
 def preview(payload: Scan, request: Request):
     current(request)
-    info = request.app.state.db.auth_qr.find_one(
+    db = request.app.state.db
+    info = db.auth_qr.find_one(
         payload.pending(),
         {
             "_id": 0,
@@ -43,10 +58,14 @@ def preview(payload: Scan, request: Request):
             "secure": 1,
             "expires_at": 1,
             "purpose": 1,
+            "device": 1,
+            "ip": 1,
+            "city": 1,
+            "country": 1,
         },
     )
     if not info:
-        raise HTTPException(410, "This sign-in code has expired or was already used.")
+        raise unavailable(db, payload)
     return info
 
 
@@ -57,19 +76,10 @@ def decide(payload: Decision, request: Request):
     if payload.approve and request.app.state.db.auth_qr.find_one(
         {**payload.pending(), "purpose": "portal_passkey"}
     ):
-        raise HTTPException(403, "Approve this request with a passkey")
+        raise problem(
+            403, "qr_passkey_required", "Approve this request with a passkey."
+        )
     if payload.approve:
-        credential = device["members"].get(str(user["_id"]))
-        if (
-            len(payload.token) == 36
-            and isinstance(credential, str)
-            and credential.startswith("face:")
-        ):
-            raise HTTPException(
-                403,
-                "Face ID sessions cannot approve a terminal sign-in. "
-                "Sign in with school email, Telegram or a passkey.",
-            )
         decision = {
             "state": "approved",
             "subject": str(user["_id"]),
@@ -83,5 +93,13 @@ def decide(payload: Decision, request: Request):
         payload.pending(), {"$set": decision}
     )
     if not result.modified_count:
-        raise HTTPException(410, "This sign-in code has expired or was already used.")
+        raise unavailable(request.app.state.db, payload)
+    security_events.write(
+        request.app.state.db,
+        action="auth.qr.approve" if payload.approve else "auth.qr.deny",
+        actor_id=user["_id"],
+        subject_id=user["_id"],
+        request=request,
+        method="terminal" if len(payload.token) == 36 else None,
+    )
     return {"ok": True}
