@@ -5,7 +5,7 @@ import json
 import re
 from collections import Counter
 from contextvars import ContextVar
-from datetime import timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from itertools import islice
 from typing import Literal
 from uuid import UUID, uuid4
@@ -157,6 +157,16 @@ def student_search(db, term):
     return {"$or": conditions}
 
 
+def day_range(start: date | None, end: date | None) -> dict:
+    """A closed range of whole UTC days, either end optional."""
+    span = {}
+    if start:
+        span["$gte"] = datetime.combine(start, time.min, UTC)
+    if end:
+        span["$lt"] = datetime.combine(end + timedelta(days=1), time.min, UTC)
+    return span
+
+
 def oid(key):
     if not ObjectId.is_valid(key):
         raise HTTPException(404, "Unknown record")
@@ -219,7 +229,11 @@ class WaveConfiguration(Input):
     campus: str = Field(min_length=1, max_length=80)
     code: str = Field(pattern=r"^[A-Z]{3}$")
     wave: str = Field(min_length=1, max_length=80)
-    number: int = Field(ge=0, le=999, strict=True)
+    number: int = Field(ge=1, le=999, strict=True)
+
+
+# Core-programme or not yet known: the only students whose waves are numbered.
+NUMBERED = {"$in": [None, "", cards.CORE]}
 
 
 def wave_prefix(campus_number, wave_number):
@@ -261,6 +275,7 @@ def card_settings(request: Request):
                 "$match": {
                     "campus.short_name": {"$type": "string", "$ne": ""},
                     "wave_name": {"$type": "string", "$ne": ""},
+                    "parallel": NUMBERED,
                 }
             },
             {
@@ -301,9 +316,12 @@ def card_settings(request: Request):
 def configure_wave(payload: WaveConfiguration, request: Request):
     state, actor = operator(request)
     db = state.db
-    if not db.user.find_one(
-        {"campus.short_name": payload.campus, "wave_name": payload.wave}, {"_id": 1}
-    ):
+    members = {"campus.short_name": payload.campus, "wave_name": payload.wave}
+    if not db.user.find_one({**members, "parallel": NUMBERED}, {"_id": 1}):
+        if db.user.find_one(members, {"_id": 1}):
+            raise problem(
+                409, "wave_is_intensive", "Only core-programme waves get a number."
+            )
         raise HTTPException(
             404, "Campus and wave not found in School 21 student records"
         )
@@ -383,6 +401,11 @@ def applications(
     status: Literal["pending", "approved", "rejected", "suspended", "changes"]
     | None = None,
     sort: Literal["oldest", "newest", "name"] = "oldest",
+    q: str = Query("", max_length=64),
+    owner: str = Query("", max_length=33),
+    reviewed: Literal["yes", "no"] | None = None,
+    created_from: date | None = None,
+    created_to: date | None = None,
     after: str = "",
     limit: int = Query(40, ge=1, le=100),
 ):
@@ -400,6 +423,20 @@ def applications(
         query["status"] = (
             {"$in": ["pending", "approving"]} if status == "pending" else status
         )
+    narrow: list[dict] = []
+    if q.strip():
+        narrow.append({"name": {"$regex": re.escape(q.strip()), "$options": "i"}})
+    if owner.strip().lstrip("@"):
+        start_of = "^" + re.escape(owner.strip().lstrip("@").lower())
+        found = db.user.distinct("_id", {"nickname": {"$regex": start_of}})
+        narrow.append({"owner": {"$in": found}})
+    if reviewed:
+        secure = reviewed == "yes"
+        narrow.append({"security_reviewed": True if secure else {"$ne": True}})
+    if span := day_range(created_from, created_to):
+        narrow.append({"created_at": span})
+    if narrow:
+        query = {"$and": [query, *narrow]}
     start = offset(after)
     rows = list(db.web_apps.find(query).sort(SORTS[sort]).skip(start).limit(limit + 1))
     if reviewer and scope != "assigned":

@@ -5,6 +5,21 @@ from datetime import UTC, datetime
 from fastapi import HTTPException
 from pymongo import ReturnDocument
 
+# School 21's parallel name for the core programme; any other parallel is an intensive.
+CORE = "Core program"
+# Intensives are not numbered: their students get wave 000 on the card.
+NO_WAVE = {"number": 0}
+
+
+def parallel_kind(value):
+    if not value:
+        return None
+    return "core" if value == CORE else "intensive"
+
+
+def parallel_query(kind):
+    return CORE if kind == "core" else {"$nin": [None, "", CORE]}
+
 
 def indexes(db):
     for col in (db.web_devices, db.web_proofs):
@@ -26,6 +41,7 @@ def indexes(db):
     for key in ("student_id", "document"):
         db.web_cards.create_index(key, unique=True)
     db.web_apps.create_index("owner")
+    db.web_apps.create_index([("status", 1), ("created_at", 1)])
     db.physical_cards.create_index("document", unique=True, sparse=True)
     db.physical_cards.create_index("uid", unique=True, sparse=True)
     db.physical_cards.create_index("open_subject", unique=True, sparse=True)
@@ -105,15 +121,17 @@ def display_card(card):
 
 
 def numbering(db, user, session=None):
-    """The configured campus and wave of a student, each None when missing."""
+    """The configured campus and wave of a student, each None when missing.
+
+    Only core-programme waves are numbered; an intensive student gets `NO_WAVE`."""
     campus = (user.get("campus") or {}).get("short_name")
     if not campus:
         return None, None
-    return (
-        db.web_campuses.find_one({"_id": campus}, session=session),
-        db.web_waves.find_one(
-            {"campus": campus, "wave": user.get("wave_name")}, session=session
-        ),
+    site = db.web_campuses.find_one({"_id": campus}, session=session)
+    if parallel_kind(user.get("parallel")) == "intensive":
+        return site, NO_WAVE
+    return site, db.web_waves.find_one(
+        {"campus": campus, "wave": user.get("wave_name")}, session=session
     )
 
 
@@ -138,7 +156,10 @@ def issue(db, user, session):
             },
         )
     campus = site["_id"]
-    serial = next_number(db, f"wave:{wave['_id']}", 999, session)
+    if wave is NO_WAVE:
+        serial = next_number(db, f"intensive:{campus}", 999999, session)
+    else:
+        serial = next_number(db, f"wave:{wave['_id']}", 999, session)
     document = next_number(db, f"document:{campus}", 999999, session)
     card = {
         "_id": uid,

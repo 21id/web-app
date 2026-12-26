@@ -753,3 +753,14 @@ def test_face_sign_in_fails_closed_without_school_email(demo, monkeypatch):
     )
     assert start.status_code == 503
     assert browser.get("/api/me").status_code == 401
+
+
+def test_an_intensive_student_card_carries_no_wave_number():
+    db = mongomock.MongoClient().db
+    configure(db, "TAS", "TAS", "Alpha", 2)
+    campus = {"short_name": "TAS"}
+    cards = {}
+    for uid, parallel in ((1, "I_TAS_1"), (2, "Core program")):
+        user = {"_id": uid, "campus": campus, "wave_name": "Alpha"}
+        cards[uid] = issue(db, {**user, "parallel": parallel}, None)["student_id"]
+    assert cards == {1: "01 000 001", 2: "01 002 001"}

@@ -414,3 +414,65 @@ def test_identity_actions_are_not_offered_for_administrators(admin):
     assert own == ["cancel_auth"]
     theirs = c.get(f"/api/admin/students/{other}").json()["actions"]
     assert theirs == ["cancel_auth", "telegram", "invalidate"]
+
+
+def test_student_search_combines_linked_factors_apps_and_dates(admin):
+    c, state, me, other = admin
+    db = state.db
+    db.user.update_one(
+        {"_id": other},
+        {"$set": {"verified_at": now() - timedelta(days=30), "parallel": "I_TAS_1"}},
+    )
+    db.auth_passkeys.insert_one(
+        dict(_id="k", subject=str(other), public_key=b"", counter=0, revoked_at=None)
+    )
+    db.web_apps.insert_one(
+        dict(_id="a", name="Rooms", owner=other, status="approved", client_id="a")
+    )
+    db.web_tribes.insert_one(dict(campus="SAM", name="Lions", members=[other]))
+
+    def found(**params):
+        response = c.get("/api/admin/students", params=params)
+        assert response.is_success, response.text
+        return {row["id"] for row in response.json()["items"]}
+
+    everyone = found()
+    assert str(me) in everyone and str(other) in everyone
+    narrowed = dict(passkey="yes", owner="yes", tribe="Lions", parallel="intensive")
+    assert found(**narrowed) == {str(other)}
+    assert found(**narrowed, card="yes") == set()
+    assert str(other) not in found(passkey="no")
+    old = (now() - timedelta(days=20)).date().isoformat()
+    assert found(registered_to=old, passkey="yes") == {str(other)}
+    assert found(registered_from=old, passkey="yes") == set()
+    assert c.get("/api/admin/students", params={"passkey": "maybe"}).status_code == 422
+    apps = c.get("/api/admin/apps", params={"scope": "global", "owner": "oth"})
+    assert [row["id"] for row in apps.json()["items"]] == ["a"]
+    assert not c.get(
+        "/api/admin/apps", params={"scope": "global", "owner": "nobody"}
+    ).json()["items"]
+
+
+def test_only_core_waves_are_numbered(admin):
+    c, state, _, other = admin
+    db = state.db
+    path = "/api/admin/card-settings"
+    seen = db.user.find_one({"wave_name": "Alpha"})
+    body = dict(campus="TAS", code="TAS", wave="Alpha", number=1)
+    assert seen and c.post(path + "/waves", json=body).is_success
+    db.user.update_one(
+        {"_id": other},
+        {
+            "$set": {
+                "campus": {"short_name": "TAS"},
+                "wave_name": "Pool",
+                "parallel": "I_TAS_1",
+            }
+        },
+    )
+    missing = c.get(path).json()["missing"]
+    assert all(row["wave"] != "Pool" for row in missing)
+    refused = c.post(path + "/waves", json={**body, "wave": "Pool", "number": 2})
+    assert refused.status_code == 409
+    assert refused.json()["code"] == "wave_is_intensive"
+    assert db.web_waves.count_documents({}) == 1

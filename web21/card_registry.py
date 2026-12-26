@@ -1,7 +1,7 @@
 """Restricted administrative card registry. Reviews go through /api/physical/{id}."""
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from .administration import (
     Input,
     audit,
+    day_range,
     events,
     oid,
     operator,
@@ -16,7 +17,8 @@ from .administration import (
     revision,
     student_search,
 )
-from .cards import display_document
+from .cards import display_document, parallel_query
+from .directory import tribe_condition
 from .physical import REVIEWED, actions
 
 router = APIRouter(prefix="/api/admin")
@@ -188,7 +190,7 @@ def presented(db, rows, kind):
     return [present(row, kind, users, profiles) for row in rows]
 
 
-def filters(db, kind, q, status, campus, wave):
+def filters(db, kind, q, status, campus, wave, parallel=None, tribe="", created=None):
     match: dict = {}
     subject = "_id" if kind == "digital" else "subject"
     users = {}
@@ -196,6 +198,12 @@ def filters(db, kind, q, status, campus, wave):
         users["campus.short_name"] = campus
     if wave:
         users["wave_name"] = wave
+    if parallel:
+        users["parallel"] = parallel_query(parallel)
+    if tribe:
+        users.update(tribe_condition(db, tribe))
+    if created:
+        match["issued_at" if kind == "digital" else "created_at"] = created
     if users:
         match[subject] = {"$in": db.user.distinct("_id", users)}
     if q.strip():
@@ -223,6 +231,10 @@ def registry(
     status: Status | None = None,
     campus: str = Query("", max_length=80),
     wave: str = Query("", max_length=80),
+    parallel: Literal["intensive", "core"] | None = None,
+    tribe: str = Query("", max_length=120),
+    created_from: date | None = None,
+    created_to: date | None = None,
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
 ):
@@ -230,7 +242,8 @@ def registry(
     db = state.db
     # The applications queue shows what still waits for a decision.
     status = status or ("pending" if kind == "applications" else "all")
-    match = filters(db, kind, q, status, campus, wave)
+    created = day_range(created_from, created_to)
+    match = filters(db, kind, q, status, campus, wave, parallel, tribe, created)
     if kind == "digital":
         total = db.web_cards.count_documents(match)
         rows = list(

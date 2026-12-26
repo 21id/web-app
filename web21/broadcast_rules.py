@@ -1,7 +1,7 @@
 """Audience and language rules shared by the admin screens and the portal notices."""
 
 from .campuses_public import STATIC, _resolver
-from .directory import CORE
+from .cards import CORE
 
 LANGS = ("en", "ru", "uz", "uz_new", "tg")
 # A missing language falls back along this chain, then English, then any.

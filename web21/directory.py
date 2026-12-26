@@ -14,12 +14,12 @@ from bson.errors import InvalidId
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
+from .cards import parallel_kind, parallel_query
 from .onboarding import limited
 from .photos import photo_url
 from .sessions import current, now
 
 router = APIRouter(prefix="/api/directory")
-CORE = "Core program"
 STUDENT_FIELDS = {"nickname": 1, "campus": 1, "wave_name": 1, "parallel": 1}
 
 
@@ -55,16 +55,6 @@ def searchable():
         "search_enabled_at": {"$lte": now()},
         "search_hidden": {"$ne": True},
     }
-
-
-def parallel_kind(value):
-    if not value:
-        return None
-    return "core" if value == CORE else "intensive"
-
-
-def parallel_query(kind):
-    return CORE if kind == "core" else {"$nin": [None, "", CORE]}
 
 
 def campus_of(user):

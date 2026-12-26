@@ -13,8 +13,7 @@ from . import sessions
 from .admin_students import shown_campuses, student
 from .administration import audit, global_role, operator, problem
 from .apps import grants
-from .cards import display_card
-from .directory import parallel_kind, parallel_query
+from .cards import display_card, parallel_kind, parallel_query
 from .security_events import _clean
 from .sessions import now
 

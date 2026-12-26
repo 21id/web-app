@@ -1,10 +1,12 @@
 """Student directory for global administrators and School 21 re-sync requests."""
 
-from typing import Literal
+from datetime import date
+from typing import Annotated, Literal
 from uuid import uuid4
 
+from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import Field
+from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 
 from . import campuses_public, face, sessions
@@ -13,6 +15,7 @@ from .administration import (
     Reason,
     audit,
     changes,
+    day_range,
     events,
     global_role,
     oid,
@@ -20,7 +23,8 @@ from .administration import (
     photo,
     student_search,
 )
-from .directory import parallel_kind, parallel_query
+from .cards import parallel_kind, parallel_query
+from .directory import tribe_condition
 from .mini_state import end_mini
 from .sessions import now
 
@@ -37,6 +41,82 @@ async def indexes(db):
     )
     db.student_sync_jobs.create_index([("status", 1), ("created_at", 1)])
     db.user.create_index([("campus.short_name", 1), ("wave_name", 1), ("_id", 1)])
+    for field in ("wave_name", "parallel", "verified_at"):
+        db.user.create_index([(field, 1), ("_id", 1)])
+    db.web_school_tribe_memberships.create_index("tribe_name")
+    db.web_tribes.create_index("name")
+
+
+YesNo = Literal["yes", "no"] | None
+
+
+def object_ids(values):
+    return [ObjectId(v) for v in values if ObjectId.is_valid(v)]
+
+
+class StudentSearch(BaseModel):
+    """Every filter narrows the others."""
+
+    q: str = ""
+    campus: str = Field("", max_length=80)
+    wave: str = Field("", max_length=80)
+    parallel: Literal["intensive", "core"] | None = None
+    tribe: str = Field("", max_length=120)
+    status: Literal["verified", "unverified", "bot_blocked"] | None = None
+    telegram: YesNo = None
+    passkey: YesNo = None
+    face: YesNo = None
+    card: YesNo = None
+    owner: YesNo = None
+    community: YesNo = None
+    registered_from: date | None = None
+    registered_to: date | None = None
+    after: str = ""
+    limit: int = Field(40, ge=1, le=100)
+
+
+def student_query(db, search: StudentSearch) -> dict:
+    conditions: list[dict] = []
+    if search.q.strip():
+        conditions.append(student_search(db, search.q))
+    if search.campus:
+        conditions.append({"campus.short_name": search.campus})
+    if search.wave:
+        conditions.append({"wave_name": search.wave})
+    if search.parallel:
+        conditions.append({"parallel": parallel_query(search.parallel)})
+    if search.tribe:
+        conditions.append(tribe_condition(db, search.tribe))
+    if search.status == "bot_blocked":
+        conditions.append({"bot_blocked_at": {"$ne": None}})
+    elif search.status:
+        verified = search.status == "verified"
+        conditions.append({"is_verified": True if verified else {"$ne": True}})
+    if search.telegram:
+        linked = search.telegram == "yes"
+        conditions.append({"telegram_id": {"$ne": None} if linked else None})
+    if search.community:
+        member = search.community == "yes"
+        conditions.append({"communities.0": {"$exists": member}})
+    # Facts kept in other collections, read only when asked for.
+    held = {
+        "passkey": lambda: object_ids(
+            db.auth_passkeys.distinct("subject", {"revoked_at": None})
+        ),
+        "face": lambda: db.web_profiles.distinct(
+            "_id", {"face_reference": {"$exists": True}}
+        ),
+        "card": lambda: db.web_cards.distinct("_id"),
+        "owner": lambda: db.web_apps.distinct("owner"),
+    }
+    for name, holders in held.items():
+        if wanted := getattr(search, name):
+            conditions.append(
+                {"_id": {"$in" if wanted == "yes" else "$nin": holders()}}
+            )
+    if span := day_range(search.registered_from, search.registered_to):
+        conditions.append({"verified_at": span})
+    return {"$and": conditions} if conditions else {}
 
 
 def summary(user, profile):
@@ -56,26 +136,13 @@ def summary(user, profile):
 
 
 @router.get("/students")
-def students(
-    request: Request,
-    q: str = "",
-    campus: str = Query("", max_length=80),
-    wave: str = Query("", max_length=80),
-    parallel: Literal["intensive", "core"] | None = None,
-    after: str = "",
-    limit: int = Query(40, ge=1, le=100),
-):
+def students(request: Request, search: Annotated[StudentSearch, Query()]):
     state, actor = operator(request)
     db = state.db
-    query = student_search(db, q)
-    if campus:
-        query["campus.short_name"] = campus
-    if wave:
-        query["wave_name"] = wave
-    if parallel:
-        query["parallel"] = parallel_query(parallel)
+    query = student_query(db, search)
+    after, limit = search.after, search.limit
     total = db.user.count_documents(query)
-    page = {**query, "_id": {"$gt": oid(after)}} if after else query
+    page = {"$and": [query, {"_id": {"$gt": oid(after)}}]} if after else query
     rows = list(db.user.find(page).sort("_id", 1).limit(limit + 1))
     more = len(rows) > limit
     rows = rows[:limit]
@@ -129,7 +196,14 @@ def facets(request: Request):
         if r["_id"].get("campus")
     ]
     shown = shown_campuses(state.db, [r["value"] for r in campuses])
+    tribes = {
+        *state.db.web_tribes.distinct("name"),
+        *state.db.web_school_tribe_memberships.distinct(
+            "tribe_name", {"expires_at": {"$gt": now()}}
+        ),
+    }
     return dict(
+        tribes=sorted(t for t in tribes if t),
         campuses=sorted(
             (r for r in campuses if r["value"] in shown), key=lambda r: r["value"]
         ),
