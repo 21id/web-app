@@ -51,7 +51,6 @@ class Settings(BaseSettings):
     issuance_fiscal_name: str = ""
     issuance_fiscal_mxik: str = ""
     issuance_fiscal_package_code: str = ""
-    issuance_fiscal_vat_percent: int = Field(default=0, ge=0, le=100)
     s21api_base_url: str = "https://platform.21-school.ru/services/21-school/api"
     s21api_auth_url: str = "https://auth.21-school.ru"
     s21api_auth_realm: str = "EduPowerKeycloak"
