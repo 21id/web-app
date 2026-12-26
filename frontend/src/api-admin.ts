@@ -60,10 +60,11 @@ export type StudentDetails = StudentRow & {
   actions: string[]
 }
 type Count = { value: string; count: number }
-export type StudentFacets = { campuses: Count[]; waves: (Count & { campus: string })[]; parallels: Count[] }
+export type StudentFacets = { campuses: Count[]; waves: (Count & { campus: string })[]; parallels: Count[]; tribes?: string[] }
 
-export const studentFilterKeys = ['q', 'campus', 'wave', 'parallel'] as const
-export const registryFilterKeys = ['kind', 'q', 'status', 'campus', 'wave', 'offset'] as const
+export const studentFilterKeys = ['q', 'campus', 'wave', 'parallel', 'tribe', 'status', 'telegram', 'passkey', 'face', 'card', 'owner', 'community', 'registered_from', 'registered_to'] as const
+export const registryFilterKeys = ['kind', 'q', 'status', 'campus', 'wave', 'parallel', 'tribe', 'created_from', 'created_to', 'offset'] as const
+export const appFilterKeys = ['status', 'q', 'owner', 'reviewed', 'created_from', 'created_to'] as const
 export const auditFilterKeys = ['actor', 'subject', 'action', 'service', 'from', 'to'] as const
 
 /** Filters and the cursor trail live in the address bar, so a reload or a shared link shows the same page. */

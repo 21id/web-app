@@ -296,6 +296,9 @@
 .manage-filters > label {
   min-width: 0;
 }
+.form.manage-filters > .manage-more { grid-column: 1 / -1; flex: 1 0 100%; }
+.manage-more > summary { min-height: 40px; align-content: center; cursor: pointer; font-weight: 750; color: var(--accent-text); }
+.manage-more .manage-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; align-items: end; padding-top: 8px; }
 .manage-filters .manage-wide {
   grid-column: 1 / -1;
 }

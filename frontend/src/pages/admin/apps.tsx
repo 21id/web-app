@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { AppWindow } from 'lucide-react'
 import { api } from '../../api'
 import type { Application, Student } from '../../api'
-import { apiPath, decision, needsReason, readQuery, writeQuery } from '../../api-admin'
+import { apiPath, appFilterKeys, decision, needsReason, readQuery, writeQuery } from '../../api-admin'
 import type { CursorPage, EventRow } from '../../api-admin'
 import { Button, Empty, Panel } from '../../components/ui'
 import { localeNames, locales, useLocale, useT } from '../../i18n'
@@ -123,21 +123,34 @@ function ActionReview({ account, done }: { account: string; done: () => void }) 
 function AppList({ account, admin, counts }: { account: string; admin: boolean; counts?: Counts }) {
   const t = useT()
   const refresh = useRefreshCounts()
-  const [search] = useSearchState()
-  const { filters, after: initial } = readQuery(search, ['status'])
+  const [search, setSearch] = useSearchState()
+  const { filters, after: initial } = readQuery(search, appFilterKeys)
   const status = filters.status || (admin ? 'pending' : '')
   const [after, setAfter] = useState(initial)
   const home = admin ? '/admin/apps' : '/apps/manage'
   const resource = useResource<CursorPage<ManagedApp> & { total: number }>(
-    status === 'actions' ? '' : apiPath('/admin/apps', { scope: admin ? 'global' : 'assigned', status, sort: status === 'pending' || status === 'changes' ? 'oldest' : 'name' }, after), account)
+    status === 'actions' ? '' : apiPath('/admin/apps', { ...filters, scope: admin ? 'global' : 'assigned', status, sort: status === 'pending' || status === 'changes' ? 'oldest' : 'name' }, after), account)
   const go = (next: string[]) => {
     setAfter(next)
-    history.replaceState(history.state, '', `${home}?${writeQuery({ status: filters.status }, next)}`)
+    history.replaceState(history.state, '', `${home}?${writeQuery(filters, next)}`)
   }
   const tabs = [['pending', 'Pending review', counts?.apps], ['changes', 'Changes', counts?.app_changes], ['actions', 'Custom actions', counts?.app_actions], ['approved', 'Approved'], ['rejected', 'Rejected'], ['suspended', 'Suspended']] as const
   return <>
     {!admin && <div><a className="button primary" href="/apps/new">{t('Create an app')}</a></div>}
     {admin && <Tabs label={t('Application status')} items={tabs.map(([value, title, count]) => ({ href: `${home}?status=${value}`, title: t(title), current: status === value, count }))} />}
+    {admin && status !== 'actions' && <Panel>
+      <Form key={search} className="form manage-filters" submit={form => {
+        setAfter([])
+        setSearch(writeQuery(Object.fromEntries(appFilterKeys.map(key => [key, key === 'status' ? filters.status : String(form.get(key) || '').trim()]))))
+      }}>
+        <label>{t('Application name')}<input name="q" type="search" defaultValue={filters.q} maxLength={64} /></label>
+        <label>{t('Owner nickname')}<input name="owner" defaultValue={filters.owner} maxLength={33} autoCapitalize="none" /></label>
+        <label>{t('Security review')}<select name="reviewed" defaultValue={filters.reviewed}><option value="">{t('All')}</option><option value="yes">{t('Yes')}</option><option value="no">{t('No')}</option></select></label>
+        <label>{t('Created from')}<input name="created_from" type="date" defaultValue={filters.created_from} /></label>
+        <label>{t('Created to')}<input name="created_to" type="date" defaultValue={filters.created_to} /></label>
+        <Button type="submit" variant="primary">{t('Search')}</Button>
+      </Form>
+    </Panel>}
     {status === 'actions' ? <ActionReview account={account} done={refresh} /> : <Loaded resource={resource}>{page => <>
       {page.items.length > 0 && <div className="table-wrap"><table className="data-table">
         <thead><tr><th>{t('App name')}</th><th>{t('Domain')}</th><th>{t('Status')}</th></tr></thead>

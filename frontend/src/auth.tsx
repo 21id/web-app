@@ -22,6 +22,9 @@ declare global {
       setHeaderColor?: (color: string) => void
       setBackgroundColor?: (color: string) => void
       openLink?: (url: string) => void
+      isVersionAtLeast?: (version: string) => boolean
+      showScanQrPopup?: (params: { text?: string }, callback: (value: string) => boolean | void) => void
+      closeScanQrPopup?: () => void
       BackButton?: { show: () => void; hide: () => void; onClick: (handler: () => void) => void; offClick: (handler: () => void) => void }
     } }
   }

@@ -129,6 +129,10 @@ export function CardRegistry({ account }: { account: string }) {
         <label>{t('Status')}<select name="status" defaultValue={filters.status || 'all'}>{statuses.map(value => <option key={value} value={value}>{value === 'all' ? t('All') : t(words(value))}</option>)}</select></label>
         <label>{t('Campus')}<input name="campus" defaultValue={filters.campus} maxLength={80} /></label>
         <label>{t('Wave')}<input name="wave" defaultValue={filters.wave} maxLength={80} /></label>
+        <label>{t('Programme')}<select name="parallel" defaultValue={filters.parallel}><option value="">{t('All')}</option><option value="core">{t('Core programme')}</option><option value="intensive">{t('Intensive')}</option></select></label>
+        <label>{t('Tribe')}<input name="tribe" defaultValue={filters.tribe} maxLength={120} /></label>
+        <label>{t('Created from')}<input name="created_from" type="date" defaultValue={filters.created_from} /></label>
+        <label>{t('Created to')}<input name="created_to" type="date" defaultValue={filters.created_to} /></label>
         <Button type="submit" variant="primary">{t('Search')}</Button>
       </Form>
     </Panel>
@@ -164,7 +168,7 @@ export function CardSetup({ account }: { account: string }) {
         </div>)}</dl> : <p>{t('Every detected wave is set up.')}</p>}
       </Panel>
       <Panel title={t('Configure a wave')}>
-        <p className="muted">{t('Use the campus and wave recorded by School 21. A wave number can change only while no card uses it.')}</p>
+        <p className="muted">{t('Use the campus and wave recorded by School 21. A wave number can change only while no card uses it.')} {t('Only core-programme waves are numbered; intensive students get 000.')}</p>
         <form id="wave-form" className="form" onSubmit={event => {
           event.preventDefault()
           void state.run(async () => {
@@ -173,7 +177,7 @@ export function CardSetup({ account }: { account: string }) {
             resource.reload()
           })
         }}>
-          {([['campus', 'Campus', { maxLength: 80 }], ['code', 'Campus code', { pattern: '[A-Z]{3}', maxLength: 3, placeholder: 'TAS' }], ['wave', 'Wave', { maxLength: 80 }], ['number', 'Wave number', { type: 'number', min: 0, max: 999 }]] as const).map(([key, label, props]) =>
+          {([['campus', 'Campus', { maxLength: 80 }], ['code', 'Campus code', { pattern: '[A-Z]{3}', maxLength: 3, placeholder: 'TAS' }], ['wave', 'Wave', { maxLength: 80 }], ['number', 'Wave number', { type: 'number', min: 1, max: 999 }]] as const).map(([key, label, props]) =>
             <label key={key}>{t(label)}<input {...props} name={key} required value={draft[key]} onChange={event => setDraft({ ...draft, [key]: event.target.value })} /></label>)}
           <Button type="submit" disabled={state.busy} icon={Plus} variant="primary">{t('Save wave')}</Button>
         </form>

@@ -16,17 +16,34 @@ export function StudentFilters({ filters, facets, apply }: { filters: Filters; f
   const t = useT()
   // Keeps the chosen value selectable while facets load or when it no longer has students.
   const options = (values: string[], selected: string) => [...new Set(selected ? [selected, ...values] : values)]
-  const select = (name: keyof Filters, label: string, values: string[], text: (value: string) => string = value => value) => <label>{label}
+  const select = (name: keyof Filters, label: string, values: string[], text: (value: string) => string = value => value) => <label key={name}>{label}
     <select name={name} defaultValue={filters[name]} key={values.length}>
       <option value="">{t('All')}</option>
       {options(values, filters[name]).map(value => <option key={value} value={value}>{text(value)}</option>)}
     </select>
   </label>
+  const yesNo = (name: keyof Filters, label: string) => select(name, label, ['yes', 'no'], value => t(value === 'yes' ? 'Yes' : 'No'))
+  const more = studentFilterKeys.slice(4).some(key => filters[key])
   return <Form className="form manage-filters" submit={form => apply(Object.fromEntries(studentFilterKeys.map(key => [key, String(form.get(key) || '').trim()])) as Filters)}>
     <label className="manage-wide">{t('Search students')}<input name="q" type="search" defaultValue={filters.q} maxLength={64} placeholder={t('Nickname, name, Telegram username or ID')} /></label>
     {select('campus', t('Campus'), facets?.campuses.map(item => item.value) ?? [])}
     {select('wave', t('Wave'), facets?.waves.filter(item => !filters.campus || item.campus === filters.campus).map(item => item.value) ?? [])}
     {select('parallel', t('Programme'), ['intensive', 'core'], value => t(value === 'core' ? 'Core programme' : 'Intensive'))}
+    <details className="manage-more" open={more}>
+      <summary>{t('More filters')}</summary>
+      <div className="manage-filters">
+        {select('tribe', t('Tribe'), facets?.tribes ?? [])}
+        {select('status', t('Status'), ['verified', 'unverified', 'bot_blocked'], value => t(value === 'verified' ? 'Verified' : value === 'unverified' ? 'Not verified' : 'Blocked the bot'))}
+        {yesNo('telegram', t('Telegram linked'))}
+        {yesNo('passkey', t('Has a passkey'))}
+        {yesNo('face', t('Has Face ID'))}
+        {yesNo('card', t('Has a student card'))}
+        {yesNo('owner', t('Owns an app'))}
+        {yesNo('community', t('In a community'))}
+        <label>{t('Registered from')}<input name="registered_from" type="date" defaultValue={filters.registered_from} /></label>
+        <label>{t('Registered to')}<input name="registered_to" type="date" defaultValue={filters.registered_to} /></label>
+      </div>
+    </details>
     <Button type="submit" variant="primary">{t('Search')}</Button>
   </Form>
 }

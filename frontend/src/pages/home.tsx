@@ -1,6 +1,6 @@
 import { useCallback } from 'react'
-import type { PointerEvent } from 'react'
-import { AppWindow, ArrowRight, ChevronRight, CircleCheck, Code2, Camera, CreditCard, LayoutGrid, ScanFace, ScanLine, Search, Send, UserRound } from 'lucide-react'
+import type { CSSProperties, PointerEvent } from 'react'
+import { AppWindow, ArrowRight, ChevronRight, CircleCheck, Code2, Camera, CreditCard, Globe, KeyRound, LayoutGrid, ScanFace, ScanLine, Search, Send, UserRound } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Student } from '../api'
 import { CountUp } from '../components/count'
@@ -22,6 +22,13 @@ const quick: [string, string, LucideIcon][] = [
   ['/mini', 'Open apps', LayoutGrid],
 ]
 
+const account: [string, string, string, LucideIcon][] = [
+  ['/profile', 'Profile', 'Photo, name and contacts', UserRound],
+  ['/devices', 'Security and access', 'Devices, passkeys and sign-ins', KeyRound],
+  ['/public-profile', 'Public profile', 'What others can see', Globe],
+  ['/apps', 'Developer console', 'Create and manage your apps', Code2],
+]
+
 function tilt(event: PointerEvent<HTMLElement>) {
   if (event.pointerType !== 'mouse') return
   const box = event.currentTarget.getBoundingClientRect()
@@ -39,7 +46,9 @@ export function Home({ student, faceAvailable }: { student: Student; faceAvailab
   const apps = useResource(useCallback(() => listMiniApps(locale, student.id), [locale, student.id]))
   const items = [...apps.data ?? []].sort((a, b) => a.position - b.position)
   const recent = recentApps(student.id).flatMap(slug => items.find(app => app.slug === slug) ?? [])
-  const offered = [...recent, ...items.filter(app => !recent.includes(app))].slice(0, 6)
+  const offered = [...recent, ...items.filter(app => !recent.includes(app))].slice(0, 5)
+  // One more tile leads to the whole list and takes whatever is left of the last row.
+  const columns = offered.length === 3 ? 2 : Math.min(offered.length + 1, 3)
   const name = student.name || student.nickname
 
   const todo: [string, string, string, LucideIcon][] = []
@@ -74,7 +83,10 @@ export function Home({ student, faceAvailable }: { student: Student; faceAvailab
       </div>
       <Panel className="home-apps" title={recent.length ? t('Recently used') : t('Apps')} action={<a className="panel-link" href="/mini">{t('All apps')}</a>}>
         {!apps.data ? apps.error ? <LoadState error={apps.error} loading={t('Loading apps…')} retry={apps.reload} /> : <Skeleton shape="tiles" count={6} label={t('Loading apps…')} />
-          : offered.length ? <ul className="mini-grid">{offered.map(app => <li key={app.id}><AppLink app={app} /></li>)}</ul>
+          : offered.length ? <ul className="mini-grid" style={{ '--columns': columns } as CSSProperties}>
+            {offered.map(app => <li key={app.id}><AppLink app={app} /></li>)}
+            <li style={{ gridColumn: `span ${columns - offered.length % columns}` }}><a className="home-more" href="/mini"><LayoutGrid size={22} aria-hidden />{t('Browse apps')}</a></li>
+          </ul>
             : <div className="all-set"><AppWindow size={20} aria-hidden /><p>{t('Apps appear here after an administrator approves them.')}</p></div>}
       </Panel>
       <div className="home-aside">
@@ -88,6 +100,11 @@ export function Home({ student, faceAvailable }: { student: Student; faceAvailab
             : <p className="muted">{t('Find a community to join.')}</p>}
         </Panel>
       </div>
+      <nav className="home-account" aria-label={t('Your account')}>
+        {account.map(([href, title, detail, Icon]) => <a key={href} href={href}>
+          <span className="tile-icon"><Icon size={18} aria-hidden /></span><span><strong>{t(title)}</strong><small>{t(detail)}</small></span>
+        </a>)}
+      </nav>
     </div>
   </>
 }

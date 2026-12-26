@@ -13,7 +13,7 @@ describe('student filters', () => {
   it('round-trips filters and the cursor trail through the address, sending only the current cursor', () => {
     const search = '?q=ab&campus=Tashkent&parallel=core&after=one&after=two'
     const { filters, after } = readQuery(search, studentFilterKeys)
-    expect(filters).toEqual({ q: 'ab', campus: 'Tashkent', wave: '', parallel: 'core' })
+    expect(filters).toEqual({ ...Object.fromEntries(studentFilterKeys.map(key => [key, ''])), q: 'ab', campus: 'Tashkent', parallel: 'core' })
     expect('?' + writeQuery(filters, after)).toBe(search)
     expect(apiPath('/admin/students', filters, after)).toBe('/admin/students?q=ab&campus=Tashkent&parallel=core&after=two')
   })

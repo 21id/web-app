@@ -113,7 +113,7 @@ export function AccountNavigation({ path, student }: { path: string; student: St
     <header className="mobile-header glass">
       <a href="/" className="home-link"><Brand /></a>
       <span className="mobile-header-actions">
-        <a href="/scan" className="icon-button mobile-scan" aria-label={t('Scan sign-in QR')} aria-current={active === '/scan' ? 'page' : undefined}><ScanLine size={22} aria-hidden /></a>
+        <a href="/scan" className="button primary mobile-scan" aria-label={t('Scan sign-in QR')} aria-current={active === '/scan' ? 'page' : undefined}><ScanLine size={20} aria-hidden />{t('Scan')}</a>
         <a href="/profile" className="mobile-avatar" aria-label={t('Profile')} aria-current={active === '/profile' ? 'page' : undefined}><Avatar url={student.photo_url} nickname={student.nickname} /></a>
       </span>
     </header>

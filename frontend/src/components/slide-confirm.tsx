@@ -16,7 +16,7 @@ export function SlideConfirm({ children, label, disabled, onConfirm }: {
   const timer = useRef<number>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
 
-  const max = () => Math.max(0, rail.current!.clientWidth - knob.current!.offsetWidth - 10)
+  const max = () => Math.max(0, rail.current!.clientWidth - knob.current!.offsetWidth - 8)
   function reset() {
     gesture.current = null
     rail.current?.classList.remove('dragging', 'done')
@@ -46,7 +46,7 @@ export function SlideConfirm({ children, label, disabled, onConfirm }: {
         const delta = event.clientX - start.x
         suppress.current ||= Math.abs(delta) > 4
         const offset = Math.max(0, Math.min(max(), delta))
-        event.currentTarget.style.left = `${5 + offset}px`
+        event.currentTarget.style.left = `${4 + offset}px`
         fill.current!.style.width = `${event.currentTarget.offsetWidth + offset}px`
       }}
       onPointerUp={event => {

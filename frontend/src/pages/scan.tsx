@@ -159,10 +159,17 @@ function Review({ token, account, reset, hardware }: { hardware?: boolean; token
     decide={approve => { void decide(approve) }} passkey={() => { void decide(true, true) }} />
 }
 
+/** Telegram's own QR scanner: faster than a web camera, and it works where the webview blocks one. */
+function telegramScanner() {
+  const app = window.Telegram?.WebApp
+  return app?.initData && app.showScanQrPopup && app.isVersionAtLeast?.('6.4') ? app : undefined
+}
+
 export function ScanPage({ account, hardware }: { hardware?: boolean; account: string }) {
   const t = useT()
   const [token, setToken] = useState(() => qrToken(location.hash))
-  const [camera, setCamera] = useState(false)
+  // Opening this page on a phone means "scan now": no extra tap for the camera.
+  const [camera, setCamera] = useState(() => !location.hash && !telegramScanner() && Boolean(window.matchMedia?.('(pointer: coarse)').matches))
   const [reading, setReading] = useState(false)
   const [error, setError] = useState(() => location.hash && !qrToken(location.hash) ? invalidLink : '')
   const upload = useRef<HTMLInputElement>(null)
@@ -184,6 +191,23 @@ export function ScanPage({ account, hardware }: { hardware?: boolean; account: s
     setError(found ? '' : 'This is not a 21ID sign-in QR code or link.')
     if (found) setToken(found)
   }, [])
+
+  const scanInTelegram = useCallback(() => {
+    const app = telegramScanner()
+    app?.showScanQrPopup?.({ text: t('Point at the sign-in code on the other screen') }, value => {
+      // Another code keeps the scanner open.
+      if (!scanToken(value, location.origin)) return false
+      scan(value)
+      app.closeScanQrPopup?.()
+      return true
+    })
+  }, [scan, t])
+  const opened = useRef(false)
+  useEffect(() => {
+    if (opened.current || location.hash) return
+    opened.current = true
+    scanInTelegram()
+  }, [scanInTelegram])
 
   async function loadImage(file: File) {
     setCamera(false)
@@ -207,7 +231,9 @@ export function ScanPage({ account, hardware }: { hardware?: boolean; account: s
       setToken('')
     }} /> : <Panel className="scan-panel">
       {camera && <QrCamera onScan={scan} />}
-      <div className="scan-actions"><Button icon={ScanLine} variant={camera ? 'secondary' : 'primary'} disabled={reading} onClick={() => { setCamera(!camera); setError('') }}>{camera ? t('Stop camera') : t('Open camera')}</Button>
+      <div className="scan-actions">
+        {telegramScanner() && <Button icon={ScanLine} variant="primary" disabled={reading} onClick={() => { setCamera(false); setError(''); scanInTelegram() }}>{t('Scan QR code')}</Button>}
+        {!telegramScanner() && <Button icon={ScanLine} variant={camera ? 'secondary' : 'primary'} disabled={reading} onClick={() => { setCamera(!camera); setError('') }}>{camera ? t('Stop camera') : t('Open camera')}</Button>}
         <Button icon={ImagePlus} disabled={reading} onClick={() => upload.current?.click()}>{reading ? t('Reading image…') : t('Upload QR image')}</Button>
         <input ref={upload} type="file" accept="image/*" hidden onChange={event => {
           const file = event.currentTarget.files?.[0]

@@ -91,7 +91,7 @@ small { color: var(--muted); }
 .sidebar-account div:last-child { display: grid; gap: 2px; min-width: 0; }
 .sidebar-account strong, .sidebar-account span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar-account span { font-size: .76rem; color: var(--muted); }
-.mobile-nav, .mobile-header, .icon-button.mobile-scan { display: none; }
+.mobile-nav, .mobile-header, .button.mobile-scan { display: none; }
 .main-content { width: min(100%, 1250px); padding: 30px clamp(16px, 3.4vw, 48px) max(55px, env(safe-area-inset-bottom)); margin-inline: auto; }
 .page-heading { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 18px; margin-bottom: 20px; }
 .page-heading p { color: var(--muted); margin-top: 6px; line-height: 1.5; }
@@ -243,8 +243,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--field); 
   .mobile-header .home-link { padding: 5px; width: max-content; min-height: 44px; min-width: 57px; justify-content: center; }
   .home-link .brand { width: 54px; }
   .sidebar .sidebar-nav, .sidebar-foot { display: none; }
-  .icon-button.mobile-scan { display: inline-flex; width: 44px; min-height: 44px; border-radius: 50%; background: var(--glass-glow); border-color: var(--glass-line); }
-  .mobile-scan[aria-current] { color: var(--accent-text); background: var(--accent-soft); }
+  .button.mobile-scan { display: inline-flex; min-height: 44px; padding-inline: 16px; gap: 7px; border-radius: 999px; }
+  .mobile-scan[aria-current] { box-shadow: 0 0 0 3px var(--accent-soft); }
   .main-content { padding-top: 25px; padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
   .mobile-nav { position: fixed; z-index: 10; inset-inline: 0; bottom: calc(9px + env(safe-area-inset-bottom)); margin-inline: auto; width: min(365px, calc(100% - 24px)); display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding: 4px; border-radius: 32px; corner-shape: squircle; }
   .mobile-nav-item { display: grid; justify-items: center; align-content: center; min-height: 57px; gap: 3px; padding: 3px; border: 0; background: none; color: var(--muted); border-radius: 21px; font-size: .68rem; font-weight: 760; white-space: nowrap; transition: color 150ms ease, transform 150ms ease; }
