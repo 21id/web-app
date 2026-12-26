@@ -17774,6 +17774,32 @@
           },
           "rules": {
             "$ref": "#/components/schemas/web21__join_links__Rules"
+          },
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 365.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires In Days"
+          },
+          "max_uses": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Uses"
           }
         },
         "additionalProperties": false,
@@ -19563,7 +19589,11 @@
             "default": {
               "anti_bots": false,
               "anti_spam": false,
-              "delete_service_messages": false
+              "delete_service_messages": false,
+              "captcha": false,
+              "captcha_timeout": 120,
+              "warn_limit": 3,
+              "warn_action": "mute"
             }
           }
         },
@@ -22117,6 +22147,35 @@
             "type": "boolean",
             "title": "Delete Service Messages",
             "default": false
+          },
+          "captcha": {
+            "type": "boolean",
+            "title": "Captcha",
+            "default": false
+          },
+          "captcha_timeout": {
+            "type": "integer",
+            "maximum": 600.0,
+            "minimum": 30.0,
+            "title": "Captcha Timeout",
+            "default": 120
+          },
+          "warn_limit": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Warn Limit",
+            "default": 3
+          },
+          "warn_action": {
+            "type": "string",
+            "enum": [
+              "mute",
+              "kick",
+              "ban"
+            ],
+            "title": "Warn Action",
+            "default": "mute"
           }
         },
         "additionalProperties": false,
@@ -22337,6 +22396,27 @@
             "type": "array",
             "maxItems": 1000,
             "title": "Student Ids"
+          },
+          "nicknames": {
+            "items": {
+              "type": "string",
+              "pattern": "^@?[A-Za-z0-9_]{1,32}$"
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "title": "Nicknames"
+          },
+          "education": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "core",
+                "intensive"
+              ]
+            },
+            "type": "array",
+            "maxItems": 2,
+            "title": "Education"
           }
         },
         "additionalProperties": false,

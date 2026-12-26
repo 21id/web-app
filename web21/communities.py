@@ -194,6 +194,10 @@ class Rules(Input):
     anti_bots: bool = False
     anti_spam: bool = False
     delete_service_messages: bool = False
+    captcha: bool = False
+    captcha_timeout: int = Field(120, ge=30, le=600)
+    warn_limit: int = Field(3, ge=1, le=20)
+    warn_action: Literal["mute", "kick", "ban"] = "mute"
 
 
 class Policy(Draft):

@@ -29,6 +29,7 @@ from . import (
     card_registry,
     communities,
     community_groups,
+    community_page,
     community_search,
     delegated_messages,
     developers,
@@ -159,6 +160,7 @@ app = FastAPI(
 )
 app.include_router(qr_router)
 app.include_router(campuses_public.router)
+app.include_router(community_page.router)
 for module in (
     developers,
     app_notifications,

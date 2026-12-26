@@ -25,7 +25,12 @@ def test_owner_private_links_pending_jobs_and_rule_isolation(portal):
     second = dict(first, _id=ObjectId(), invite_link="https://t.me/+synthetic-second")
     state.db.web_community_join_links.insert_one(second)
     rules = dict(
-        campuses=["KZN"], tribes=["Synthetic"], waves=["Wave"], student_ids=[str(other)]
+        campuses=["KZN"],
+        tribes=["Synthetic"],
+        waves=["Wave"],
+        student_ids=[str(other)],
+        nicknames=["jdoe"],
+        education=["core"],
     )
     response = c.post(BASE, json=dict(label="Requested", rules=rules))
     assert response.status_code == 202
@@ -38,7 +43,14 @@ def test_owner_private_links_pending_jobs_and_rule_isolation(portal):
     listing = c.get(BASE).json()
     assert listing["jobs"][0]["id"] == str(job["_id"])
     assert listing["jobs"][0]["status"] == "pending"
-    assert listing["links"][0]["invite_link"] == first["invite_link"]
+    assert first["invite_link"] not in c.get(BASE).text
+    assert listing["links"][0]["url"] is None
+    state.db.web_community_join_links.update_one(
+        {"_id": first["_id"]}, {"$set": {"code": "abcdefgh1234"}}
+    )
+    assert c.get(BASE).json()["links"][0]["url"] == (
+        "https://community.21id.uz/abcdefgh1234"
+    )
     path = BASE + "/" + str(first["_id"])
     updated = c.patch(path, json={"rules": rules})
     assert updated.status_code == 200
@@ -126,3 +138,42 @@ def test_rule_validation_and_cross_community_patch(portal):
         state.db.web_community_join_links.find_one({"_id": foreign})["enabled"] is True
     )
     assert state.db.web_community_join_link_jobs.count_documents({}) == 0
+
+
+def test_link_limits_filters_and_captcha_settings_are_owner_only(portal):
+    c, state, me, other = portal
+    seed(state, me)
+    body = dict(
+        label="Limited",
+        expires_in_days=2,
+        max_uses=5,
+        rules=dict(nicknames=["@Jdoe"], education=["core"]),
+    )
+    assert c.post(BASE, json=body).status_code == 202
+    job = state.db.web_community_join_link_jobs.find_one()
+    assert job["rules"]["nicknames"] == ["jdoe"]
+    assert job["rules"]["education"] == ["core"]
+    assert job["max_uses"] == 5
+    assert job["expires_at"] > job["created_at"]
+    assert c.post(BASE, json=dict(body, max_uses=0)).status_code == 422
+    state.db.chat.update_one({}, {"$set": {"owner_id": other}})
+    assert c.post(BASE, json=body).status_code == 403
+    assert c.get(BASE).status_code == 403
+
+
+def test_private_link_page_never_carries_the_telegram_invite(portal):
+    c, state, me, _ = portal
+    row = seed(state, me)
+    state.db.web_community_join_links.update_one(
+        {"_id": row["_id"]}, {"$set": {"code": "abcdefgh1234"}}
+    )
+    page = c.get(
+        "/api/public/community-link/abcdefgh1234", headers={"Accept-Language": "ru"}
+    )
+    assert page.status_code == 200
+    assert f"https://t.me/{state.settings.bot_username}?start=j_abcdefgh1234" in (
+        page.text
+    )
+    assert "synthetic-private" not in page.text
+    assert "default-src 'none'" in page.headers["content-security-policy"]
+    assert c.get("/api/public/community-link/<script>").status_code in (404, 422)

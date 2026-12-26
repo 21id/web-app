@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     s3_region: str
     s3_bucket: str
     auth_internal: str = "http://auth-api:8000"
+    community_link_origin: str = "https://community.21id.uz"
     docs_origin: str = "https://docs.21id.uz"
     docs_client_id: str = "21id-docs"
     redis_url: str = "redis://redis:6379/0"
