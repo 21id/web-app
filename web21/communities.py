@@ -43,6 +43,13 @@ def role(state, actor, row, *, assigned=False):
     return ""
 
 
+def may_restrict(state, actor, row):
+    """Delete-only Telegram administrators must not steer bans or the join check."""
+    return role(state, actor, row) in ("admin", "owner") or any(
+        actor in row.get(k, []) for k in ("manager_ids", "telegram_restrict_ids")
+    )
+
+
 def get(request, key, owner=False, *, scope=None):
     state, actor = operator(request, required=scope == "global")
     row = state.db.chat.find_one({"community_id": key})
@@ -275,6 +282,14 @@ def configure(key: str, payload: Policy, request: Request):
         values.pop("public_url", None)
     if role(state, actor, row) == "manager":
         values = {"moderation": values["moderation"]}
+    if not may_restrict(state, actor, row):
+        stored = Rules.model_validate(row.get("moderation", {})).model_dump()
+        if any(
+            values["moderation"][k] != stored[k]
+            for k in stored
+            if k.startswith(("captcha", "warn_"))
+        ):
+            raise HTTPException(403, "Restrict members permission required")
     if not global_role(state, actor):
         values.pop("listed", None)
         values.pop("category", None)

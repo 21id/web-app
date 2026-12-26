@@ -177,3 +177,18 @@ def test_private_link_page_never_carries_the_telegram_invite(portal):
     assert "synthetic-private" not in page.text
     assert "default-src 'none'" in page.headers["content-security-policy"]
     assert c.get("/api/public/community-link/<script>").status_code in (404, 422)
+
+
+def test_delete_only_telegram_admin_cannot_change_captcha_or_warnings(portal):
+    c, state, me, other = portal
+    seed(state, other)
+    state.db.chat.update_one({}, {"$set": {"telegram_manager_ids": [me]}})
+    path = "/api/admin/communities/synthetic-join/settings"
+    harmless = dict(title="x", moderation={"anti_spam": True})
+    assert c.post(path, json=harmless).status_code == 200
+    for change in ({"warn_limit": 1}, {"warn_action": "ban"}, {"captcha": True}):
+        body = dict(title="x", moderation=change)
+        assert c.post(path, json=body).status_code == 403
+    state.db.chat.update_one({}, {"$set": {"telegram_restrict_ids": [me]}})
+    body = dict(title="x", moderation={"warn_limit": 1})
+    assert c.post(path, json=body).status_code == 200
