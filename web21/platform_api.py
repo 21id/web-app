@@ -12,6 +12,7 @@ import httpx
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import api_schemas as shape
 from . import (
     app_actions,
     app_keys,
@@ -90,7 +91,16 @@ def token_holder(state, raw):
     return app, {**claims, "sub": subject}, True
 
 
-@router.post("/actions/introspect")
+@router.post(
+    "/actions/introspect",
+    responses={
+        **shape.ok(shape.Introspection),
+        **shape.errors(
+            {401: [("invalid_key", "A valid app API key is required")]},
+            {422: ["token: Field required"]},
+        ),
+    },
+)
 def introspect_actions(payload: Token, request: Request):
     """A provider learns only about its own actions on a token, never anything else."""
     state = request.app.state
@@ -133,7 +143,23 @@ def introspect_actions(payload: Token, request: Request):
 # Student data for approved apps
 
 
-@router.get("/directory")
+@router.get(
+    "/directory",
+    responses={
+        **shape.ok(shape.ApiStudentPage),
+        **shape.errors(
+            {
+                **shape.BEARER,
+                422: [
+                    ("invalid_query", "Check the search filters"),
+                    ("invalid_cursor", "Refresh the list."),
+                ],
+                429: [("rate_limited", "Please wait a moment.")],
+            },
+            {422: ["limit: Input should be a valid integer"]},
+        ),
+    },
+)
 def search_directory(
     request: Request,
     caller: Annotated[tuple, Depends(require("directory:read"))],
@@ -168,14 +194,20 @@ def search_directory(
     )
 
 
-@router.get("/me/contacts")
+@router.get(
+    "/me/contacts",
+    responses={**shape.ok(shape.ApiContacts), **shape.errors(shape.BEARER)},
+)
 def my_contacts(
     request: Request, caller: Annotated[tuple, Depends(require("contacts:read"))]
 ):
     return students.contacts(request.app.state.db, caller[0])
 
 
-@router.get("/me/communities")
+@router.get(
+    "/me/communities",
+    responses={**shape.ok(shape.Communities), **shape.errors(shape.BEARER)},
+)
 def my_communities(
     request: Request, caller: Annotated[tuple, Depends(require("communities:read"))]
 ):
@@ -192,7 +224,10 @@ def my_communities(
     }
 
 
-@router.get("/me/card")
+@router.get(
+    "/me/card",
+    responses={**shape.ok(shape.MyCard), **shape.errors(shape.BEARER)},
+)
 def my_card(request: Request, caller: Annotated[tuple, Depends(require("card:read"))]):
     card = display_card(
         request.app.state.db.web_cards.find_one({"_id": caller[0]["_id"]})
@@ -204,7 +239,10 @@ def my_card(request: Request, caller: Annotated[tuple, Depends(require("card:rea
     }
 
 
-@router.get("/me/school")
+@router.get(
+    "/me/school",
+    responses={**shape.ok(shape.SchoolData), **shape.errors(shape.BEARER)},
+)
 def my_school(
     request: Request, caller: Annotated[tuple, Depends(require("school:read"))]
 ):
@@ -253,12 +291,22 @@ def sandbox(scope=None):
     return check
 
 
-@router.get("/sandbox/students")
+@router.get(
+    "/sandbox/students",
+    responses={**shape.ok(shape.SandboxStudents), **shape.errors(shape.SANDBOX)},
+)
 def sandbox_students(app: Annotated[dict, Depends(sandbox())]):
     return {"items": TEST_STUDENTS}
 
 
-@router.get("/sandbox/directory")
+@router.get(
+    "/sandbox/directory",
+    responses={
+        **shape.ok(shape.ApiStudentPage),
+        **shape.errors(shape.SANDBOX_SCOPED),
+        422: {"model": shape.DetailError, "description": "Invalid request"},
+    },
+)
 def sandbox_directory(
     app: Annotated[dict, Depends(sandbox("directory:read"))], q: str = ""
 ):
@@ -269,7 +317,10 @@ def sandbox_directory(
     }
 
 
-@router.get("/sandbox/me/contacts")
+@router.get(
+    "/sandbox/me/contacts",
+    responses={**shape.ok(shape.ApiContacts), **shape.errors(shape.SANDBOX_SCOPED)},
+)
 def sandbox_contacts(app: Annotated[dict, Depends(sandbox("contacts:read"))]):
     return {
         "telegram": "test_student",
@@ -279,12 +330,18 @@ def sandbox_contacts(app: Annotated[dict, Depends(sandbox("contacts:read"))]):
     }
 
 
-@router.get("/sandbox/me/communities")
+@router.get(
+    "/sandbox/me/communities",
+    responses={**shape.ok(shape.Communities), **shape.errors(shape.SANDBOX_SCOPED)},
+)
 def sandbox_communities(app: Annotated[dict, Depends(sandbox("communities:read"))]):
     return {"items": [{"id": "sandbox", "title": "Sandbox community"}]}
 
 
-@router.get("/sandbox/me/card")
+@router.get(
+    "/sandbox/me/card",
+    responses={**shape.ok(shape.MyCard), **shape.errors(shape.SANDBOX_SCOPED)},
+)
 def sandbox_card(app: Annotated[dict, Depends(sandbox("card:read"))]):
     return {
         "card": {
@@ -295,7 +352,10 @@ def sandbox_card(app: Annotated[dict, Depends(sandbox("card:read"))]):
     }
 
 
-@router.get("/sandbox/me/school")
+@router.get(
+    "/sandbox/me/school",
+    responses={**shape.ok(shape.SchoolData), **shape.errors(shape.SANDBOX_SCOPED)},
+)
 def sandbox_school(app: Annotated[dict, Depends(sandbox("school:read"))]):
     return {
         "campus": "Sandbox Campus",
@@ -305,7 +365,18 @@ def sandbox_school(app: Annotated[dict, Depends(sandbox("school:read"))]):
     }
 
 
-@router.post("/sandbox/messages", status_code=202)
+@router.post(
+    "/sandbox/messages",
+    status_code=202,
+    responses={
+        **shape.ok(shape.SandboxAccepted, 202),
+        **shape.errors(
+            shape.SANDBOX_SCOPED
+            | {404: [("template_not_found", "Template not found")]},
+            {422: ["Values must exactly match the template schema"]},
+        ),
+    },
+)
 def sandbox_message(
     payload: app_notifications.Send,
     request: Request,
@@ -330,34 +401,245 @@ def sandbox_message(
 
 # App management for the docs console and the CLI: the portal's own handlers.
 
-for method, path, handler, status in (
-    ("GET", "", developers.list_apps, 200),
-    ("POST", "", developers.create, 200),
-    ("GET", "/{key}/mini", mini_apps.get_settings, 200),
-    ("GET", "/{key}/domains", mini_domains.list_domains, 200),
-    ("POST", "/{key}/domains", mini_domains.add, 200),
-    ("POST", "/{key}/domains/{domain}/verify", mini_domains.verify, 200),
-    ("DELETE", "/{key}/domains/{domain}", mini_domains.remove, 204),
-    ("PUT", "/{key}", developers.edit, 200),
-    ("POST", "/{key}/secret", developers.rotate_secret, 200),
-    ("GET", "/{key}/consent-preview", developers.consent_preview, 200),
-    ("POST", "/{key}/testers", developers.invite, 200),
-    ("POST", "/{key}/test-token", developers.token, 200),
-    ("GET", "/{key}/actions", app_actions.list_actions, 200),
-    ("POST", "/{key}/actions", app_actions.declare, 201),
-    ("PATCH", "/{key}/actions/{scope}", app_actions.change, 200),
-    ("GET", "/{key}/keys", app_keys.list_keys, 200),
-    ("POST", "/{key}/keys", app_keys.create_key, 201),
-    ("DELETE", "/{key}/keys/{key_id}", app_keys.revoke_key, 204),
-    ("GET", "/{app_id}/notification-templates", app_notifications.list_templates, 200),
-    ("POST", "/{app_id}/notification-templates", app_notifications.submit, 200),
-    ("GET", "/{key}/message-limits", delegated_messages.limits, 200),
+ACTIVE = ("app_inactive", "This app is not active")
+HOSTED = ("not_hosted", "Only hosted apps have custom domains")
+NO_DOMAIN = ("domain_not_found", "Domain not found")
+TEMPLATE_PLAIN = {404: ["Approved owned application not found"]}
+
+for method, path, handler, status, responses in (
+    (
+        "GET",
+        "",
+        developers.list_apps,
+        200,
+        shape.ok_list(shape.App) | shape.errors(shape.CONSOLE),
+    ),
+    (
+        "POST",
+        "",
+        developers.create,
+        200,
+        shape.ok(shape.App)
+        | shape.console(
+            plain={422: ["Unknown permission"], 429: ["Too many pending requests"]},
+            app=False,
+        ),
+    ),
+    (
+        "GET",
+        "/{key}/mini",
+        mini_apps.get_settings,
+        200,
+        shape.ok(shape.MiniSettings) | shape.console(),
+    ),
+    (
+        "GET",
+        "/{key}/domains",
+        mini_domains.list_domains,
+        200,
+        shape.ok(shape.Domains) | shape.console({409: [HOSTED]}),
+    ),
+    (
+        "POST",
+        "/{key}/domains",
+        mini_domains.add,
+        200,
+        shape.ok(shape.DomainView)
+        | shape.console(
+            {
+                409: [HOSTED, ("domain_limit", "Remove a domain first")],
+                422: [("domain_not_allowed", "This domain cannot be connected")],
+            }
+        ),
+    ),
+    (
+        "POST",
+        "/{key}/domains/{domain}/verify",
+        mini_domains.verify,
+        200,
+        shape.ok(shape.DomainView)
+        | shape.console(
+            {
+                404: [NO_DOMAIN],
+                409: [HOSTED, ("domain_taken", "Another app uses this domain")],
+            },
+            {429: ["Please wait before trying again."]},
+        ),
+    ),
+    (
+        "DELETE",
+        "/{key}/domains/{domain}",
+        mini_domains.remove,
+        204,
+        shape.console({404: [NO_DOMAIN]}),
+    ),
+    (
+        "PUT",
+        "/{key}",
+        developers.edit,
+        200,
+        shape.NOTHING
+        | shape.console(
+            plain={
+                409: ["Only pending requests can be edited"],
+                422: ["Unknown permission"],
+            }
+        ),
+    ),
+    (
+        "POST",
+        "/{key}/secret",
+        developers.rotate_secret,
+        200,
+        shape.ok(shape.ClientSecret)
+        | shape.console(
+            {
+                409: [
+                    ("public_client", "Public apps have no secret"),
+                    ("client_unavailable", "This client is not active yet"),
+                ],
+                428: [shape.RECENT],
+            }
+        ),
+    ),
+    (
+        "GET",
+        "/{key}/consent-preview",
+        developers.consent_preview,
+        200,
+        shape.ok(shape.ConsentPreview) | shape.console(),
+    ),
+    (
+        "POST",
+        "/{key}/testers",
+        developers.invite,
+        200,
+        shape.NOTHING
+        | shape.console(
+            plain={
+                404: [
+                    shape.APP_NOT_FOUND,
+                    "Choose a different registered student with Telegram",
+                ],
+                409: ["Testing is disabled", "Invitation already sent"],
+                429: ["Please wait before trying again."],
+            }
+        ),
+    ),
+    (
+        "POST",
+        "/{key}/test-token",
+        developers.token,
+        200,
+        shape.ok(shape.TestToken) | shape.console(plain={409: ["Testing is disabled"]}),
+    ),
+    (
+        "GET",
+        "/{key}/actions",
+        app_actions.list_actions,
+        200,
+        shape.ok(shape.Actions) | shape.console(),
+    ),
+    (
+        "POST",
+        "/{key}/actions",
+        app_actions.declare,
+        201,
+        shape.ok(shape.ActionView, 201)
+        | shape.console(
+            {
+                409: [
+                    ACTIVE,
+                    ("slug_locked", "The app slug cannot change"),
+                    ("slug_taken", "This slug is taken"),
+                    ("action_exists", "This action already exists"),
+                ],
+                422: [("slug_required", "Choose an app slug")],
+                429: [("too_many_actions", "Too many actions")],
+            },
+            {409: ["Application changed. Reload before editing."]},
+        ),
+    ),
+    (
+        "PATCH",
+        "/{key}/actions/{scope}",
+        app_actions.change,
+        200,
+        shape.ok(shape.ActionView)
+        | shape.console(
+            {
+                404: [("action_not_found", "Action not found")],
+                409: [
+                    ACTIVE,
+                    ("action_withdrawn", "Withdrawn. Declare a new name"),
+                    ("action_approved", "Approved actions cannot change"),
+                ],
+            },
+            {409: ["Action changed. Reload before editing."]},
+        ),
+    ),
+    (
+        "GET",
+        "/{key}/keys",
+        app_keys.list_keys,
+        200,
+        shape.ok(shape.Keys) | shape.console(),
+    ),
+    (
+        "POST",
+        "/{key}/keys",
+        app_keys.create_key,
+        201,
+        shape.ok(shape.NewKeyView, 201)
+        | shape.console(
+            {
+                409: [ACTIVE],
+                428: [shape.RECENT],
+                429: [("too_many_keys", "Revoke an old key first")],
+            }
+        ),
+    ),
+    (
+        "DELETE",
+        "/{key}/keys/{key_id}",
+        app_keys.revoke_key,
+        204,
+        shape.console({404: [("key_not_found", "Key not found")], 428: [shape.RECENT]}),
+    ),
+    (
+        "GET",
+        "/{app_id}/notification-templates",
+        app_notifications.list_templates,
+        200,
+        shape.ok_list(shape.NoticeTemplate)
+        | shape.console(plain=TEMPLATE_PLAIN, app=False),
+    ),
+    (
+        "POST",
+        "/{app_id}/notification-templates",
+        app_notifications.submit,
+        200,
+        shape.ok(shape.NoticeTemplate)
+        | shape.console(
+            {429: [("too_many_templates", "Wait for the review first")]},
+            TEMPLATE_PLAIN,
+            app=False,
+        ),
+    ),
+    (
+        "GET",
+        "/{key}/message-limits",
+        delegated_messages.limits,
+        200,
+        shape.ok(shape.MessageLimits) | shape.console(),
+    ),
 ):
     router.add_api_route(
         "/apps" + path,
         handler,
         methods=[method],
         status_code=status,
+        responses=responses,
         dependencies=[Depends(docs_client)],
         name="v1_" + handler.__name__,
     )

@@ -24,6 +24,44 @@ class MemoryRedis:
         self.values[key] = (value, self.clock + ex)
         return True
 
+    def incr(self, key, by=1):
+        value, expires = self.values.get(key, (0, float("inf")))
+        value = (value if expires > self.clock else 0) + by
+        self.values[key] = (value, expires)
+        return value
+
+    def decr(self, key):
+        return self.incr(key, -1)
+
+    def expire(self, key, seconds):
+        self.values[key] = (self.values[key][0], self.clock + seconds)
+        return True
+
+    def pipeline(self):
+        return Pipeline(self)
+
+
+class Pipeline:
+    def __init__(self, redis):
+        self.redis, self.calls = redis, []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def incr(self, key):
+        self.calls.append(lambda: self.redis.incr(key))
+        return self
+
+    def expire(self, key, seconds):
+        self.calls.append(lambda: self.redis.expire(key, seconds))
+        return self
+
+    def execute(self):
+        return [call() for call in self.calls]
+
 
 @pytest.fixture
 def redis(client, monkeypatch):

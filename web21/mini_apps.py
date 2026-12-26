@@ -12,6 +12,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 from pymongo.errors import DuplicateKeyError
 
+from . import api_schemas as shape
 from . import developers, mini_launch
 from .administration import revision
 from .apps import https_url
@@ -480,7 +481,7 @@ def catalogue(request: Request):
     return {"items": items}
 
 
-@router.get("/public/mini-apps")
+@router.get("/public/mini-apps", responses=shape.ok(shape.PublicMiniApps))
 def public_catalogue(request: Request):
     state = request.app.state
     db = state.db

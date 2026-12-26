@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, Request
 from pymongo.errors import DuplicateKeyError
 
+from . import api_schemas as shape
 from . import app_notifications, security_events
 from .developers import Problem, own
 from .directory import searchable
@@ -89,7 +90,34 @@ def blocked(db, recipient_id, sender_id, app_id, session):
     )
 
 
-@router.post("/v1/messages", status_code=202)
+@router.post(
+    "/v1/messages",
+    status_code=202,
+    responses={
+        **shape.ok(shape.Accepted, 202),
+        **shape.errors(
+            {
+                401: [shape.INVALID_TOKEN],
+                403: [
+                    *shape.BEARER[403][:1],
+                    ("insufficient_scope", "Permission messages:send is required"),
+                    ("sender_paused", "Your messages are paused for review"),
+                ],
+                404: [("template_not_found", "Approved template not found")],
+                409: [
+                    ("idempotency_conflict", "Idempotency key already used"),
+                    ("retry", "Retry with the same idempotency key"),
+                ],
+                429: [
+                    ("limit_per_sender", "Daily message limit reached"),
+                    ("limit_per_app", "Daily message limit reached"),
+                    ("limit_per_recipient", "Daily message limit reached"),
+                ],
+            },
+            {422: ["Values must exactly match the template schema"]},
+        ),
+    },
+)
 def send(
     payload: app_notifications.Send,
     request: Request,

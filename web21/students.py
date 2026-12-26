@@ -8,6 +8,7 @@ from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from pymongo.errors import DuplicateKeyError
+from redis.exceptions import RedisError
 
 from . import security_events
 from .delegated_messages import paused
@@ -197,6 +198,34 @@ def profile(nickname: str, request: Request):
     }
 
 
+def record_within_limit(state, row):
+    """Store an action unless the daily limit is used up.
+
+    The slot is reserved before counting, under the key the bot uses, so web and
+    bot requests at the same moment cannot share the last one.
+    """
+    db = state.db
+    uid = row["from_user_id"]
+    quota = f"rl:peer-quota:{uid}"
+    try:
+        with state.redis.pipeline() as pipe:
+            reserved, _ = pipe.incr(quota).expire(quota, 60).execute()
+    except RedisError:
+        raise problem(503, "unavailable", "Try again in a moment.") from None
+    try:
+        recent = {"from_user_id": uid, "created_at": {"$gt": now() - DAY}}
+        repeat = {**recent, "to_user_id": row["to_user_id"], "kind": row["kind"]}
+        if db.peer_actions.count_documents(
+            recent
+        ) + reserved > DAILY_ACTIONS or db.peer_actions.find_one(repeat, {"_id": 1}):
+            raise problem(
+                429, "limit_reached", "Daily limit reached. Try again tomorrow."
+            )
+        db.peer_actions.insert_one(row)
+    finally:
+        state.redis.decr(quota)
+
+
 @router.post(
     "/students/{nickname}/actions", status_code=202, response_model=ActionResult
 )
@@ -229,13 +258,6 @@ def act(nickname: str, payload: Action, request: Request):
     ):
         raise problem(422, "not_member", "You're not in this community.")
     throttle(state, f"peer-action:{uid}", 2)
-    recent = {"from_user_id": uid, "created_at": {"$gt": now() - DAY}}
-    if db.peer_actions.count_documents(recent) >= DAILY_ACTIONS or (
-        db.peer_actions.find_one(
-            {**recent, "to_user_id": other, "kind": payload.kind}, {"_id": 1}
-        )
-    ):
-        raise problem(429, "limit_reached", "Daily limit reached. Try again tomorrow.")
     row = {
         "_id": str(uuid4()),
         "kind": payload.kind,
@@ -247,7 +269,7 @@ def act(nickname: str, payload: Action, request: Request):
         "finished_at": None,
         "error_code": None,
     }
-    db.peer_actions.insert_one(row)
+    record_within_limit(state, row)
     security_events.write(
         db,
         action="message.send",

@@ -11,7 +11,7 @@ from time import monotonic
 
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 
 from .school import fetch
@@ -27,40 +27,64 @@ router = APIRouter()
 
 
 class City(BaseModel):
-    en: str
-    ru: str
-    uz: str
-    uz_new: str
-    tg: str
+    en: str = Field(description="English")
+    ru: str = Field(description="Russian")
+    uz: str = Field(description="Uzbek, old alphabet")
+    uz_new: str = Field(description="Uzbek, new alphabet")
+    tg: str = Field(description="Tajik")
 
 
 class Counts(BaseModel):
     # School 21 participants; `students` are the ones who use 21ID.
-    participants: int | None
-    students: int | None
-    new_30d: int | None
-    apps: int
-    communities: int
-    tribes: int
+    participants: int | None = Field(
+        description="School 21 participants; `null` if unknown or too few"
+    )
+    students: int | None = Field(
+        description="Verified 21ID users; `null` if fewer than 10"
+    )
+    new_30d: int | None = Field(description="New users in 30 days; `null` if few")
+    apps: int = Field(description="Listed mini-apps by local owners")
+    communities: int = Field(description="Listed communities")
+    tribes: int = Field(description="Tribes")
 
 
 class Campus(Counts):
-    slug: str
-    code: str | None
-    city: City
-    country: str | None
+    slug: str = Field(description="Stable campus name")
+    code: str | None = Field(description="Short code, `null` if unknown")
+    city: City = Field(description="City name per language")
+    country: str | None = Field(description="Country name")
 
 
 class Campuses(BaseModel):
-    items: list[Campus]
-    totals: Counts
-    updated_at: str
+    items: list[Campus] = Field(description="One row per campus")
+    totals: Counts = Field(description="All campuses together")
+    updated_at: str = Field(description="When the numbers were collected")
 
 
+_COUNTS = {
+    "participants": 120,
+    "students": 42,
+    "new_30d": None,
+    "apps": 1,
+    "communities": 3,
+    "tribes": 2,
+}
 # The reviewed list of campuses students attend, vendored from
 # brand/campuses/campuses.json. School 21 also lists test, canary, QA, online,
 # military and «Старт» entries; being absent here is what keeps them out.
 STATIC = json.loads(Path(__file__).with_name("campuses.json").read_text("utf-8"))
+
+
+EXAMPLE = {
+    "items": [
+        {
+            **_COUNTS,
+            **{key: STATIC[0][key] for key in ("slug", "code", "city", "country")},
+        }
+    ],
+    "totals": _COUNTS,
+    "updated_at": "2026-01-15T10:00:00+00:00",
+}
 
 
 def _names():
@@ -296,7 +320,11 @@ def headers(request: Request, response):
     response.headers["Vary"] = "Origin"
 
 
-@router.get(PATH, response_model=Campuses)
+@router.get(
+    PATH,
+    response_model=Campuses,
+    responses={200: {"content": {"application/json": {"example": EXAMPLE}}}},
+)
 def campuses(request: Request):
     state = request.app.state
     cached = getattr(state, "campuses_cache", None)
