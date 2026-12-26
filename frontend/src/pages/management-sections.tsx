@@ -10,8 +10,8 @@ type GroupNames = Partial<Record<Locale, string>>
 const nameLabels: Record<Locale, string> = { en: 'Name (English)', ru: 'Name (Russian)', uz: 'Name (Uzbek)', uz_new: 'Name (Uzbek, new alphabet)', tg: 'Name (Tajik)' }
 type Grouping = { id: string; name: string; names?: GroupNames; kind: string; community_ids: string[] }
 type CommunityGroups = { groups: Omit<Grouping, 'community_ids'>[]; selected: string[] }
-type LinkRules = { campuses: string[]; tribes: string[]; waves: string[]; student_ids: string[] }
-type Link = { id: string; label: string; invite_link: string; enabled: boolean; rules: LinkRules }
+type LinkRules = { campuses: string[]; tribes: string[]; waves: string[]; student_ids: string[]; nicknames: string[]; education: string[] }
+type Link = { id: string; label: string; url: string | null; enabled: boolean; rules: LinkRules; expires_at: string | null; max_uses: number | null; uses: number }
 type Job = { id: string; label: string; status: string; created_at: string; rules: LinkRules }
 type Tribe = { campus: string; tribe: string; color: string; svg: string; logo?: string }
 const split = (value: FormDataEntryValue | null) => [...new Set(String(value || '').split(/[,\n]/).map((v) => v.trim()).filter(Boolean))]
@@ -109,21 +109,71 @@ export function CommunityGroupAssignments({ account, community, scope }: { accou
     </form>}
   </section>
 }
-const ruleFields = [ ['campuses', 'Campus names'], ['tribes', 'School API tribe IDs (not tribe names)'], ['waves', 'Wave names'], ['student_ids', 'Student record IDs'] ] as const
+const ruleFields = [['campuses', 'Campus names'], ['waves', 'Wave names'], ['nicknames', 'Nicknames'], ['tribes', 'School API tribe IDs (not tribe names)'], ['student_ids', 'Student record IDs']] as const
+const tracks = [['core', 'Core program'], ['intensive', 'Intensive']] as const
+const jobStates: Record<string, string> = { pending: 'Waiting for the bot', processing: 'Being created', done: 'Created', failed: 'Failed' }
+function readRules(form: FormData) {
+  return { ...Object.fromEntries(ruleFields.map(([key]) => [key, split(form.get(key))])), education: form.getAll('education') }
+}
 function RuleFields({ rules }: { rules?: LinkRules }) {
   const t = useT()
-  return <>{ruleFields.map(([key, label]) => <label key={key}>{t(label)}<textarea name={key} defaultValue={rules?.[key].join('\n') || ''} placeholder={t('One value per line')} /></label>)}</>
+  return <>
+    {ruleFields.map(([key, label]) => <label key={key}>{t(label)}<textarea name={key} rows={2} defaultValue={rules?.[key]?.join('\n') || ''} placeholder={t('One value per line')} /></label>)}
+    <fieldset className="manage-community-options"><legend>{t('Education type')}</legend>
+      {tracks.map(([value, label]) => <Checkbox key={value} name="education" value={value} defaultChecked={rules?.education?.includes(value)}>{t(label)}</Checkbox>)}
+    </fieldset>
+  </>
+}
+function linkState(link: Link) {
+  if (!link.enabled) return 'Revoked'
+  if (link.expires_at && new Date(link.expires_at) <= new Date()) return 'Expired'
+  if (link.max_uses && link.uses >= link.max_uses) return 'Used up'
+  return 'Active'
 }
 export function CommunityJoinLinks({ account, community }: { account: string; community: string }) {
   const t = useT()
   const path = '/admin/communities/' + encodeURIComponent(community) + '/join-links'
   const state = useSection<{ links: Link[]; jobs: Job[] }>(path, account)
-  return <Panel title={t('Telegram join links')}><p className="muted">{t('Owner-only rules for each link. Empty rule lists impose no restriction for that field. Tribe IDs come from School 21, not editable artwork names.')}</p>{state.notice}<Button onClick={state.refresh} disabled={state.busy}>{t('Refresh link status')}</Button>{state.data && <>
-    {state.data.links.length === 0 && <p className="muted">{t('No join links created yet.')}</p>}
-    {state.data.links.map((link) => <form key={JSON.stringify(link)} className="form manage-block" onSubmit={(event) => { const form = values(event); void state.save(path + '/' + encodeURIComponent(link.id), 'PATCH', { rules: Object.fromEntries(ruleFields.map(([key]) => [key, split(form.get(key))])) }) }}><h3>{link.label}</h3><p className="chip">{link.enabled ? t('Enabled') : t('Disabled')}</p><p className="manage-invite">{link.invite_link}</p><RuleFields rules={link.rules} /><div className="manage-actions"><Button type="submit" disabled={state.busy}>{t('Save link rules')}</Button>{link.enabled && <Button disabled={state.busy} onClick={() => { if (window.confirm(t('Disable this join link?'))) void state.save(path + '/' + encodeURIComponent(link.id), 'PATCH', { enabled: false }) }}>{t('Disable link')}</Button>}</div></form>)}
-    <form className="form manage-block" onSubmit={(event) => { const form = values(event); void state.save(path, 'POST', { label: form.get('label'), rules: Object.fromEntries(ruleFields.map(([key]) => [key, split(form.get(key))])) }) }}><h3>{t('Create Telegram link')}</h3><label>{t('Label')}<input name="label" required maxLength={32} /></label><RuleFields /><p className="muted">{t('Creation is queued for the Telegram bot. Refresh to check completion.')}</p><Button type="submit" disabled={state.busy}>{t('Request join link')}</Button></form>
-    <h3>{t('Creation requests')}</h3>{state.data.jobs.length ? state.data.jobs.map((job) => <div className="manage-block" key={job.id}><strong>{job.label}</strong><span>{job.status}</span><small>{new Date(job.created_at).toLocaleString()}</small></div>) : <p className="muted">{t('No creation requests.')}</p>}
-  </>}</Panel>
+  const [copied, setCopied] = useState('')
+  const waiting = state.data?.jobs.filter((job) => job.status !== 'done') ?? []
+  return <Panel title={t('Private join links')}>
+    <p className="muted">{t('Share the 21ID address. The bot checks the student and only then shows the Telegram button. Once you create a link, the group admits people only through links made here.')}</p>
+    {state.notice}
+    <Button onClick={state.refresh} disabled={state.busy}>{t('Refresh link status')}</Button>
+    {state.data && <>
+      {state.data.links.length === 0 && <p className="muted">{t('No join links created yet.')}</p>}
+      {state.data.links.map((link) => <div key={JSON.stringify(link)} className="manage-block">
+        <h3>{link.label} <span className="chip">{t(linkState(link))}</span></h3>
+        {link.url && <p className="manage-invite">{link.url}</p>}
+        <p className="muted">
+          {link.max_uses ? t('Used {uses} of {limit}', { uses: link.uses, limit: link.max_uses }) : t('No use limit')}
+          {' · '}
+          {link.expires_at ? t('Expires {date}', { date: new Date(link.expires_at).toLocaleString() }) : t('No expiry')}
+        </p>
+        <div className="manage-actions">
+          {link.url && link.enabled && <Button onClick={() => void navigator.clipboard.writeText(link.url!).then(() => setCopied(link.id))}>{copied === link.id ? t('Copied') : t('Copy')}</Button>}
+          {link.enabled && <Button variant="danger" disabled={state.busy} onClick={() => { if (window.confirm(t('Revoke this link?'))) void state.save(path + '/' + encodeURIComponent(link.id), 'PATCH', { enabled: false }) }}>{t('Revoke link')}</Button>}
+        </div>
+        {link.enabled && <details><summary>{t('Who may join')}</summary>
+          <form className="form" onSubmit={(event) => { const form = values(event); void state.save(path + '/' + encodeURIComponent(link.id), 'PATCH', { rules: readRules(form) }) }}>
+            <RuleFields rules={link.rules} />
+            <Button type="submit" disabled={state.busy}>{t('Save link rules')}</Button>
+          </form>
+        </details>}
+      </div>)}
+      <form className="form manage-block" onSubmit={(event) => { const form = values(event); void state.save(path, 'POST', { label: form.get('label'), expires_in_days: Number(form.get('days')) || null, max_uses: Number(form.get('uses')) || null, rules: readRules(form) }) }}>
+        <h3>{t('Create a private link')}</h3>
+        <label>{t('Label')}<input name="label" required maxLength={32} /></label>
+        <label>{t('Valid for days (empty: no expiry)')}<input name="days" type="number" min={1} max={365} /></label>
+        <label>{t('Use limit (empty: no limit)')}<input name="uses" type="number" min={1} max={100000} /></label>
+        <p className="muted">{t('Leave a filter empty to allow everyone. A student must match every filled filter.')}</p>
+        <RuleFields />
+        <p className="muted">{t('Creation is queued for the Telegram bot. Refresh to check completion.')}</p>
+        <Button type="submit" variant="primary" disabled={state.busy}>{t('Create link')}</Button>
+      </form>
+      {waiting.length > 0 && <><h3>{t('Creation requests')}</h3>{waiting.map((job) => <div className="manage-block" key={job.id}><strong>{job.label}</strong><span>{t(jobStates[job.status] || job.status)}</span><small>{new Date(job.created_at).toLocaleString()}</small></div>)}</>}
+    </>}
+  </Panel>
 }
 export function TribeEditor({ row, campuses, busy, save }: { row?: Tribe; campuses: string[]; busy: boolean; save: (path: string, method: Method, body?: unknown) => Promise<void> }) {
   const t = useT()

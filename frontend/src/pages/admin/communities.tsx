@@ -22,7 +22,7 @@ type Policy = {
   category?: string
   public_url?: string
   id_topic_id?: number
-  moderation: Record<string, boolean>
+  moderation: Record<string, boolean> & { captcha_timeout?: number; warn_limit?: number; warn_action?: string }
 }
 type Details = {
   role: string
@@ -38,6 +38,7 @@ type Suggestion = { id: string; user_id: string; nickname: string; title: string
 const base = '/admin/communities'
 const flags = ['is_public', 'is_configured', 'core_allowed', 'intensive_allowed'] as const
 const rules = ['anti_spam', 'anti_bots', 'delete_service_messages']
+const warnActions = [['mute', 'Mute for one day'], ['kick', 'Remove from chat'], ['ban', 'Ban']] as const
 
 function Choices({ values, value, change }: { values: string[]; value: string; change: (v: string) => void }) {
   const t = useT()
@@ -83,7 +84,12 @@ function GroupDetail({ account, id, admin }: { account: string; id: string; admi
               ...Object.fromEntries(flags.map(k => [k, f.has(k)])),
             } : {}),
             ...(admin ? { listed: f.has('listed'), category: f.get('category'), public_url: f.get('public_url') } : {}),
-            moderation: Object.fromEntries(rules.map(k => [k, f.has(k)])),
+            moderation: {
+              ...Object.fromEntries([...rules, 'captcha'].map(k => [k, f.has(k)])),
+              captcha_timeout: Number(f.get('captcha_timeout')) || 120,
+              warn_limit: Number(f.get('warn_limit')) || 3,
+              warn_action: f.get('warn_action'),
+            },
           })}>
             {owner && <>
               <label>{t('Title')}<input required name="title" defaultValue={settings.title} /></label>
@@ -99,6 +105,12 @@ function GroupDetail({ account, id, admin }: { account: string; id: string; admi
               <p className="muted">{t('Only public Telegram usernames are supported. Never publish private invitation links.')}</p>
             </>}
             {rules.map(k => <Checkbox key={k} name={k} defaultChecked={settings.moderation[k]}>{t(words(k))}</Checkbox>)}
+            <h3>{t('Join check')}</h3>
+            <Checkbox name="captcha" defaultChecked={settings.moderation.captcha}>{t('Ask new members to press the right button')}</Checkbox>
+            <label>{t('Seconds to answer')}<input name="captcha_timeout" type="number" min={30} max={600} defaultValue={settings.moderation.captcha_timeout ?? 120} /></label>
+            <h3>{t('Warnings')}</h3>
+            <label>{t('Warning limit')}<input name="warn_limit" type="number" min={1} max={20} defaultValue={settings.moderation.warn_limit ?? 3} /></label>
+            <label>{t('At the limit')}<select name="warn_action" defaultValue={settings.moderation.warn_action ?? 'mute'}>{warnActions.map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}</select></label>
             <Button disabled={state.busy} type="submit" variant="primary">{t('Save settings')}</Button>
           </Form>
           <CommunityGroupAssignments key={account + '/' + id + '/' + admin} account={account} community={id} scope={admin ? 'global' : 'assigned'} />
