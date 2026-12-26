@@ -107,6 +107,8 @@ services:
       URLS_LOGIN: https://${E2E_APP_HOST:-app.21id.test}/auth/login
       URLS_CONSENT: https://${E2E_APP_HOST:-app.21id.test}/auth/consent
       URLS_LOGOUT: https://${E2E_APP_HOST:-app.21id.test}/auth/logout
+      URLS_POST_LOGOUT_REDIRECT: https://${E2E_APP_HOST:-app.21id.test}/auth/logout/success
+      URLS_ERROR: https://${E2E_APP_HOST:-app.21id.test}/auth/error
       URLS_DEVICE_VERIFICATION: https://${E2E_APP_HOST:-app.21id.test}/auth/device
       URLS_DEVICE_SUCCESS: https://${E2E_APP_HOST:-app.21id.test}/auth/device/success
     volumes:
