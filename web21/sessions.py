@@ -305,9 +305,23 @@ def _announce(db, request, response, user, method):
 def login(payload: Login, request: Request, response: Response):
     db = request.app.state.db
     settings = request.app.state.settings
-    telegram, proof = verify(
-        payload, bytes.fromhex(settings.mini_key), bytes.fromhex(settings.widget_key)
-    )
+    try:
+        telegram, proof = verify(
+            payload,
+            bytes.fromhex(settings.mini_key),
+            bytes.fromhex(settings.widget_key),
+        )
+    except HTTPException:
+        # The claimed account is unproven, so no student is named.
+        security_events.write(
+            db,
+            action="auth.signin",
+            outcome="failed",
+            request=request,
+            method="telegram",
+            meta={"reason_code": "invalid_telegram_login"},
+        )
+        raise
     user = db.user.find_one({"telegram_id": telegram, "is_verified": True})
     if not user:
         security_events.write(

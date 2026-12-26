@@ -32,6 +32,8 @@ HIDDEN = ("expValue", "level", "expToNextLevel")
 _login_lock = threading.Lock()
 # After a failed sign-in, waiting callers give up at once instead of queueing to retry.
 LOGIN_PAUSE = 10
+# Some reads answer 200 with no body; that means "no data", unlike a refused token.
+_EMPTY = object()
 
 
 def _grant(settings, form):
@@ -100,7 +102,7 @@ def _fetch(url, params, token):
             content.extend(chunk)
             if len(content) > 2_000_000:
                 raise HTTPException(502, "School 21 response is too large")
-    return json.loads(content)
+    return json.loads(content) if content.strip() else _EMPTY
 
 
 def call(request, path, params=None, *, actor=None):
@@ -111,7 +113,10 @@ def call(request, path, params=None, *, actor=None):
 
 
 def fetch(state, path, params=None, *, throttle=None):
-    """One School 21 read with the service account; callers own authorization."""
+    """One School 21 read with the service account; callers own authorization.
+
+    Returns None when School 21 has no data for the request.
+    """
     settings = state.settings
     if not (settings.s21api_login and settings.s21api_password):
         raise HTTPException(503, "School 21 API is not configured")
@@ -130,7 +135,7 @@ def fetch(state, path, params=None, *, throttle=None):
         if data is None:
             data = _fetch(url, params, session_token(state, expired=token))
         if data is not None:
-            return data
+            return None if data is _EMPTY else data
     except httpx.HTTPError, ValueError, KeyError:
         pass
     raise HTTPException(502, "School 21 API unavailable")

@@ -154,3 +154,18 @@ def test_privileged_reads_require_admin_and_opt_in(client, monkeypatch):
         "to": "2026-12-15T10:00:00+05:00",
         "type": "TEST",
     }
+
+
+def test_empty_body_is_no_data_not_an_outage(client, monkeypatch):
+    transport = httpx.Client(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200))
+    )
+    monkeypatch.setattr("web21.school.httpx.stream", transport.stream)
+    configure(monkeypatch)
+    app.state.redis = Mock()
+    app.state.redis.set.return_value = True
+    assert client.post("/api/login", json=signed()).is_success
+    response = client.get("/api/school/me/coalition")
+    assert (response.status_code, response.json()) == (200, None)
+    tribes = client.get("/api/school/tribes").json()
+    assert tribes["membership"] is None

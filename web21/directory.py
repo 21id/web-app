@@ -49,7 +49,12 @@ class Facets(BaseModel):
 
 
 def searchable():
-    return {"is_verified": True, "search_enabled_at": {"$lte": now()}}
+    # An administrator may hide a student; unhiding never switches search on.
+    return {
+        "is_verified": True,
+        "search_enabled_at": {"$lte": now()},
+        "search_hidden": {"$ne": True},
+    }
 
 
 def parallel_kind(value):

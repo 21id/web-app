@@ -807,3 +807,12 @@ def test_send_needs_a_listed_app(world):
         },
     )
     assert response.json()["code"] == "sandbox"
+
+
+def test_school_call_without_data_returns_null(world, monkeypatch):
+    monkeypatch.setattr(school, "fetch", lambda *args, **kwargs: None)
+    key = world.app("school:read")
+    world.consent(key, "school:read")
+    session = world.session(key)
+    response = world.call(key, "school21", "xpHistory", session, {"limit": 5})
+    assert (response.status_code, response.json()) == (200, None)

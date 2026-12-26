@@ -15,13 +15,17 @@ from pymongo import MongoClient
 from redis import Redis
 
 from . import (
+    admin_activity,
     admin_audit,
+    admin_broadcasts,
+    admin_manage,
     admin_reviews,
     admin_students,
     administration,
     app_actions,
     app_keys,
     app_notifications,
+    campuses_public,
     card_registry,
     communities,
     community_groups,
@@ -40,6 +44,7 @@ from . import (
     mini_hosting,
     mini_launch,
     mini_runtime,
+    notices,
     onboarding,
     onboarding_steps,
     peers,
@@ -98,6 +103,8 @@ async def lifespan(app: FastAPI):
             security_events,
             face,
             mini_apps,
+            admin_broadcasts,
+            admin_activity,
         ):
             if hasattr(module, "indexes"):
                 await module.indexes(state.db)
@@ -136,10 +143,14 @@ async def lifespan(app: FastAPI):
             else None
         )
         reverification = asyncio.create_task(mini_domains.reverify_loop(state, stopped))
+        participants = asyncio.create_task(
+            campuses_public.participants_loop(state, stopped)
+        )
         try:
             yield
         finally:
             stopped.set()
+            await participants
             await reverification
             if reconciliation is not None:
                 await reconciliation
@@ -151,6 +162,7 @@ app = FastAPI(
     lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url="/api/openapi.json"
 )
 app.include_router(qr_router)
+app.include_router(campuses_public.router)
 for module in (
     developers,
     app_notifications,
@@ -189,6 +201,10 @@ for module in (
     mini_runtime,
     mini_admin,
     mini_hosting,
+    admin_broadcasts,
+    admin_activity,
+    admin_manage,
+    notices,
 ):
     app.include_router(module.router)
 app.post("/api/login")(login)
@@ -221,6 +237,8 @@ async def guard(request: Request, call_next):
         response.headers["Access-Control-Allow-Origin"] = (
             request.app.state.settings.mini_public_origin
         )
+    if path == campuses_public.PATH:
+        campuses_public.headers(request, response)
     return response
 
 

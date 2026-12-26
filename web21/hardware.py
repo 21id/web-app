@@ -9,6 +9,7 @@ from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import Field
 
+from . import security_events
 from .administration import Input
 from .client_ip import client_ip
 from .onboarding import digest, limited
@@ -186,13 +187,24 @@ def verify(
     params = payload.model_dump(exclude={"label"})
     if kind == "register":
         params.update(subject=str(current(request)[2]["_id"]), label=payload.label)
-    result = call(
-        request.app.state,
-        "passkey/" + kind + "/verify",
-        origin=request,
-        binding=binding(request),
-        **params,
-    )
+    try:
+        result = call(
+            request.app.state,
+            "passkey/" + kind + "/verify",
+            origin=request,
+            binding=binding(request),
+            **params,
+        )
+    except HTTPException:
+        if kind == "login":
+            security_events.write(
+                request.app.state.db,
+                action="auth.signin",
+                outcome="failed",
+                request=request,
+                method="passkey",
+            )
+        raise
     if kind == "register":
         response.delete_cookie(COOKIE, secure=True, httponly=True)
         return {"status": "registered"}
