@@ -5,7 +5,10 @@ import { apiPath, followSync, readQuery, studentFilterKeys, writeQuery } from '.
 import type { CursorPage, Snapshot, StudentDetails, StudentFacets, StudentRow, SyncJob } from '../../api-admin'
 import { Avatar, Button, Empty, Panel } from '../../components/ui'
 import { useT } from '../../i18n'
-import { Failure, Form, Loaded, Log, Pager, useAction, useResource, useSearchState, when, words } from './shared'
+import { StudentActivity, StudentSignIns } from './sign-ins'
+import { EditProfile, StudentControls } from './student-edit'
+import { Access, Notes, Reports, Security, StudentCards, StudentCommunities, StudentMessages } from './student-tabs'
+import { Failure, Form, Loaded, Pager, useAction, useResource, useSearchState, when, words } from './shared'
 
 type Filters = Record<typeof studentFilterKeys[number], string>
 
@@ -42,16 +45,16 @@ export function Students({ account }: { account: string }) {
     </Panel>
     <Loaded resource={list}>{page => <>
       <p className="muted" role="status">{t('{count} students', { count: page.total })}</p>
-      {page.items.length > 0 && <div className="table-wrap"><table className="data-table">
+      {page.items.length > 0 && <div className="table-wrap"><table className="data-table cards">
         <thead><tr><th>{t('Student')}</th><th>{t('Campus')}</th><th>{t('Wave')}</th><th>{t('Programme')}</th></tr></thead>
         <tbody>{page.items.map(row => <tr key={row.id}>
-          <td><a className="row-link" href={`/admin/students/${encodeURIComponent(row.id)}${back ? '?' + new URLSearchParams({ back }) : ''}`}>
+          <td data-label={t('Student')}><a className="row-link" href={`/admin/students/${encodeURIComponent(row.id)}${back ? '?' + new URLSearchParams({ back }) : ''}`}>
             <Avatar nickname={row.nickname} />
             <span><span>{row.nickname} {row.verified && <BadgeCheck size={15} aria-label={t('Verified')} />}</span><small>{[row.name, row.surname].filter(Boolean).join(' ')}</small></span>
           </a></td>
-          <td>{row.campus || '—'}</td>
-          <td>{row.wave || '—'}</td>
-          <td>{row.parallel ? t(row.parallel === 'core' ? 'Core programme' : 'Intensive') : '—'}</td>
+          <td data-label={t('Campus')}>{row.campus || '—'}</td>
+          <td data-label={t('Wave')}>{row.wave || '—'}</td>
+          <td data-label={t('Programme')}>{row.parallel ? t(row.parallel === 'core' ? 'Core programme' : 'Intensive') : '—'}</td>
         </tr>)}</tbody>
       </table></div>}
       {!page.items.length && <Panel><Empty icon={Users} title={t('No matching students.')} /></Panel>}
@@ -149,35 +152,69 @@ export function StudentActions({ account, student, done }: { account: string; st
   </Panel>
 }
 
+export const studentTabs = [
+  ['overview', 'Overview'], ['sign-ins', 'Sign-ins'], ['activity', 'Activity'], ['security', 'Security'], ['access', 'Apps and access'],
+  ['communities', 'Communities'], ['messages', 'Messages'], ['cards', 'Cards'], ['notes', 'Notes'],
+] as const
+type StudentTab = typeof studentTabs[number][0]
+
 export function StudentPage({ account, id }: { account: string; id: string }) {
   const t = useT()
   const resource = useResource<StudentDetails>(`/admin/students/${encodeURIComponent(id)}`, account)
-  const back = new URLSearchParams(globalThis.location?.search ?? '').get('back')
+  const [search, setSearch] = useSearchState()
+  const params = new URLSearchParams(search)
+  const back = params.get('back')
+  const tab: StudentTab = studentTabs.find(([value]) => value === params.get('tab'))?.[0] ?? 'overview'
+  const keep: Record<string, string> = { tab, ...(back ? { back } : {}) }
+  const open = (value: StudentTab) => setSearch(writeQuery({ tab: value, ...(back ? { back } : {}) }))
+  const nav = useRef<HTMLElement>(null)
+  useEffect(() => { nav.current?.querySelector('[aria-current]')?.scrollIntoView?.({ block: 'nearest', inline: 'center' }) }, [tab, resource.data])
   return <>
     <a className="text-button" href={'/admin/students' + (back ? '?' + back : '')}>← {t('Students')}</a>
     <Loaded resource={resource}>{student => <>
-      <Panel title={student.nickname} action={<span className="chip">{student.verified ? t('Verified') : t('Not verified')}</span>}>
-        {student.photo && <Avatar url={student.photo} nickname={student.nickname} />}
-        <dl className="management-pairs">
-          {([
-            ['Name', [student.name, student.surname].filter(Boolean).join(' ')],
-            ['Campus', student.campus],
-            ['Wave', student.wave],
-            ['Programme', student.parallel && t(student.parallel === 'core' ? 'Core programme' : 'Intensive')],
-            ['Telegram', [student.telegram_username && '@' + student.telegram_username, student.telegram_id].filter(Boolean).join(' · ')],
-            ['Phone', student.phone_number],
-            ['Email', student.personal_email],
-            ['Communities', student.memberships.join(' · ')],
-          ] as const).map(([label, value]) => <div key={label}><dt>{t(label)}</dt><dd>{value || '—'}</dd></div>)}
-        </dl>
-      </Panel>
-      <PlatformSync key={student.id} account={account} student={student} done={resource.reload} />
-      <StudentActions account={account} student={student} done={resource.reload} />
-      <Panel title={t('Login attempts and activity')}>
-        {student.migration && <p><strong>{t('Migration pending')}</strong></p>}
-        {student.pending.map(row => <p key={row.expires_at}>{t('{method} pending until {time}', { method: row.method, time: when(row.expires_at) })}</p>)}
-        <Log rows={[...student.attempts, ...student.events]} />
-      </Panel>
+      <header className="student-head">
+        {student.photo ? <Avatar url={student.photo} nickname={student.nickname} /> : <Avatar nickname={student.nickname} />}
+        <div><h2>{student.nickname}</h2><p>{[[student.name, student.surname].filter(Boolean).join(' '), student.campus, student.wave].filter(Boolean).join(' · ')}</p></div>
+        <span className={student.verified ? 'chip verified' : 'chip'}>{student.verified ? t('Verified') : t('Not verified')}</span>
+      </header>
+      <nav ref={nav} className="section-nav" aria-label={t('Student')}>
+        {studentTabs.map(([value, label]) => <a key={value} href={'?' + writeQuery({ tab: value, ...(back ? { back } : {}) })} aria-current={tab === value ? 'page' : undefined} onClick={event => {
+          if (event.metaKey || event.ctrlKey) return
+          event.preventDefault()
+          open(value)
+        }}>{t(label)}</a>)}
+      </nav>
+      {tab === 'overview' && <div className="student-overview">
+        <Panel title={t('Identity')}>
+          <dl className="management-pairs">
+            {([
+              ['Name', [student.name, student.surname].filter(Boolean).join(' ')],
+              ['Campus', student.campus],
+              ['Wave', student.wave],
+              ['Programme', student.parallel && t(student.parallel === 'core' ? 'Core programme' : 'Intensive')],
+              ['Telegram', [student.telegram_username && '@' + student.telegram_username, student.telegram_id].filter(Boolean).join(' · ')],
+              ['Phone', student.phone_number],
+              ['Email', student.personal_email],
+              ['Communities', student.memberships.join(' · ')],
+            ] as const).map(([label, value]) => <div key={label}><dt>{t(label)}</dt><dd>{value || '—'}</dd></div>)}
+          </dl>
+          {student.migration && <p><strong>{t('Migration pending')}</strong></p>}
+          {student.pending.map(row => <p key={row.expires_at}>{t('{method} pending until {time}', { method: row.method, time: when(row.expires_at) })}</p>)}
+        </Panel>
+        <PlatformSync key={student.id} account={account} student={student} done={resource.reload} />
+        <EditProfile account={account} student={student} done={resource.reload} />
+        <StudentControls account={account} student={student} done={resource.reload} />
+        <StudentActions account={account} student={student} done={resource.reload} />
+        <Reports account={account} id={student.id} />
+      </div>}
+      {tab === 'sign-ins' && <StudentSignIns account={account} id={student.id} keep={keep} />}
+      {tab === 'activity' && <StudentActivity account={account} id={student.id} keep={keep} />}
+      {tab === 'security' && <Security account={account} id={student.id} />}
+      {tab === 'access' && <Access account={account} id={student.id} />}
+      {tab === 'communities' && <StudentCommunities account={account} id={student.id} />}
+      {tab === 'messages' && <StudentMessages account={account} id={student.id} />}
+      {tab === 'cards' && <StudentCards account={account} id={student.id} nickname={student.nickname} />}
+      {tab === 'notes' && <Notes account={account} id={student.id} />}
     </>}</Loaded>
   </>
 }

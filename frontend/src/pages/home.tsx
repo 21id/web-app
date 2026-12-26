@@ -4,6 +4,7 @@ import { AppWindow, ArrowRight, ChevronRight, CircleCheck, Code2, Camera, Credit
 import type { LucideIcon } from 'lucide-react'
 import type { Student } from '../api'
 import { CountUp } from '../components/count'
+import { Notices } from '../components/notices'
 import { Skeleton } from '../components/skeleton'
 import { Avatar, Heading, Panel } from '../components/ui'
 import logo from '../brand/logo/21id-white.svg'
@@ -54,6 +55,7 @@ export function Home({ student, faceAvailable }: { student: Student; faceAvailab
 
   return <>
     <Heading title={t('Hi, {name}', { name })} subtitle={[student.campus, student.wave, student.tribe_name].filter(Boolean).join(' · ')} />
+    <Notices account={student.id} />
     <div className="home">
       <a href="/card" className="home-card pass" onPointerMove={tilt} onPointerLeave={level}>
         <span className="pass-top"><img src={logo} alt="21ID" /><span>{student.campus}</span></span>

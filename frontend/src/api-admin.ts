@@ -120,3 +120,89 @@ export async function followSync(id: string, account: string, signal: AbortSigna
   }
   return job
 }
+
+export const messageLangs = ['en', 'ru', 'uz', 'uz_new', 'tg'] as const
+export type MessageLang = typeof messageLangs[number]
+export type Texts = Partial<Record<MessageLang, string>>
+export type Parallel = 'core' | 'intensive'
+export type Audience = { campuses: string[]; waves: string[]; parallels: Parallel[] }
+export type MessageButton = { labels: Texts; url: string }
+export type BroadcastStatus = 'draft' | 'sending' | 'sent' | 'canceled' | 'archived'
+export type Broadcast = {
+  id: string
+  title: string
+  texts: Texts
+  button: MessageButton | null
+  audience: Audience
+  is_default: boolean
+  position: number | null
+  status: BroadcastStatus
+  created_by: string
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  revision: number
+  counts: { total: number; delivered: number; failed: number; blocked: number }
+}
+export type AudienceCount = { count: number; blocked: number }
+
+/** Same fallback as the server: uz_new for uz, ru for tg, then English, then any. */
+export function pickText(values: Texts, lang: MessageLang) {
+  const chain: (MessageLang | undefined)[] = [lang, lang === 'uz' ? 'uz_new' : lang === 'tg' ? 'ru' : undefined, 'en']
+  for (const key of chain) if (key && values[key]) return values[key]!
+  return Object.values(values).find(Boolean) ?? ''
+}
+
+export function toggle<T>(list: readonly T[], value: T) {
+  return list.includes(value) ? list.filter(item => item !== value) : [...list, value]
+}
+
+/** A wave that no chosen campus has would silently reach nobody, so it is dropped with its campus. */
+export function chooseCampus(audience: Audience, campus: string, waves: StudentFacets['waves']): Audience {
+  const campuses = toggle(audience.campuses, campus)
+  const offered = new Set(waves.filter(row => !campuses.length || campuses.includes(row.campus)).map(row => row.value))
+  return { ...audience, campuses, waves: audience.waves.filter(wave => offered.has(wave)) }
+}
+
+export type SignInEvent = {
+  id: string
+  at: string
+  action: string
+  outcome: 'ok' | 'failed' | 'denied' | 'expired'
+  service: string | null
+  method: string | null
+  reason: string | null
+  app: string | null
+  ip: string | null
+  device: string | null
+  user_agent: string | null
+  place: string | null
+  actor: { id: string; nickname: string; admin: boolean } | null
+  meta: Record<string, unknown>
+  student?: { id: string; nickname: string; campus: string } | null
+}
+export const signInFilterKeys = ['outcome', 'method', 'campus', 'from', 'to'] as const
+export const activityFilterKeys = ['action', 'outcome', 'side', 'from', 'to'] as const
+
+/** A chosen day is the reader's own day; a full timestamp from a link is passed through. */
+export function withDays<K extends string>(filters: Record<K, string>): Record<string, string> {
+  const result: Record<string, string> = { ...filters }
+  if (result.from && !result.from.includes('T')) result.from = new Date(`${result.from}T00:00:00`).toISOString()
+  if (result.to && !result.to.includes('T')) result.to = new Date(`${result.to}T23:59:59.999`).toISOString()
+  return result
+}
+
+export type Overview = {
+  students: { total: number; by_campus: { campus: string; total: number; waves: { wave: string; count: number }[] }[] }
+  registrations: { day: string; count: number }[]
+  sign_ins: { day: string; ok: number; failed: number }[]
+  bot_blocked: number
+  queues: { notifications: number; peer_actions: number; sync_jobs: number; broadcast_deliveries: number }
+  school21: { configured: boolean; signed_in: boolean; login_failing: boolean; privileged_reads: boolean }
+  hosting: { configured: boolean; hosted_apps: number }
+}
+
+/** The last `count` UTC days, oldest first, the way the overview buckets them. */
+export function lastDays(count: number, today = new Date()) {
+  return Array.from({ length: count }, (_, index) => new Date(today.getTime() - (count - 1 - index) * 86_400_000).toISOString().slice(0, 10))
+}

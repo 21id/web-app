@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { House, Monitor, Moon, Sun, Globe, ShieldCheck, AppWindow, LayoutGrid, Code2, ChevronRight, CreditCard, Ellipsis, KeyRound, Laptop, Link2, ScanLine, Search, UserRound, Users } from 'lucide-react'
+import { LayoutDashboard, Megaphone, House, Monitor, Moon, Sun, Globe, ShieldCheck, AppWindow, LayoutGrid, Code2, ChevronRight, CreditCard, Ellipsis, KeyRound, Laptop, Link2, ScanLine, Search, UserRound, Users } from 'lucide-react'
 import type { Student } from '../api'
 import { useT } from '../i18n'
 import { applyTheme, savedTheme, themes } from '../theme'
 import type { Theme } from '../theme'
+import { SearchButton } from './admin-search'
 import { Avatar, Brand, Dialog } from './ui'
 
 interface NavLink { href: string; text: string; icon: typeof UserRound; short?: string }
@@ -48,12 +49,16 @@ export function SectionTabs({ path }: { path: string }) {
 }
 
 const adminLinks: NavLink[] = [
+  { href: '/admin', text: 'Overview', icon: LayoutDashboard },
   { href: '/admin/students', text: 'Students', icon: Users },
+  { href: '/admin/messages', text: 'Messages', icon: Megaphone },
   { href: '/admin/cards', text: 'Cards', icon: CreditCard },
   { href: '/admin/apps', text: 'Applications', icon: AppWindow },
   { href: '/admin/communities', text: 'Communities', icon: Users },
   { href: '/admin/settings', text: 'Settings', icon: ShieldCheck },
 ]
+
+const adminSection = (path: string) => path === '/admin' ? '/admin' : path === '/admin/sign-ins' ? '/admin/students' : adminLinks.find(item => item.href !== '/admin' && path.startsWith(item.href))?.href
 
 const adminLink = { href: '/admin', text: 'Administration', icon: ShieldCheck }
 
@@ -92,7 +97,8 @@ export function AccountNavigation({ path, student }: { path: string; student: St
         {admin ? <>
           <a href="/"><House size={19} aria-hidden />{t('Back to 21ID')}</a>
           <p className="nav-group-title">{t('Administration')}</p>
-          {adminLinks.map(item => <a key={item.href} href={item.href} aria-current={path.startsWith(item.href) || (path === '/admin' && item.href === '/admin/students') ? 'page' : undefined}><item.icon size={19} aria-hidden />{t(item.text)}</a>)}
+          <SearchButton />
+          {adminLinks.map(item => <a key={item.href} href={item.href} aria-current={adminSection(path) === item.href ? 'page' : undefined}><item.icon size={19} aria-hidden />{t(item.text)}</a>)}
         </> : mainLinks.map(link)}
         {!admin && groups.map(group => <div className="nav-group" role="group" aria-label={t(group.title)} key={group.title}>
           <p className="nav-group-title" aria-hidden>{t(group.title)}</p>

@@ -4,6 +4,7 @@ import { api, RequestError } from './api'
 import type { Save, Student, WebConfig } from './api'
 import { SignIn, SignInHandoff } from './auth'
 import { AccountNavigation, SectionTabs } from './components/navigation'
+import { AdminSearch } from './components/admin-search'
 import { Brand, ErrorMessage } from './components/ui'
 import { ErrorBoundary } from './components/error-boundary'
 import { CardPage } from './pages/card'
@@ -169,6 +170,7 @@ function AccountApp() {
   return <div className="shell">
     <a className="skip-link" href="#main">{t('Skip to content')}</a>
     <AccountNavigation path={route} student={student} />
+    {student.global_admin && <AdminSearch key={student.id} account={student.id} />}
     <main id="main" className="main-content">
       <ErrorMessage>{t(error)}</ErrorMessage>
       <SectionTabs path={route} />

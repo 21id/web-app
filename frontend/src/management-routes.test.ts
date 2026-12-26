@@ -19,6 +19,9 @@ describe('management routing', () => {
     expect(route('/admin/students/abc')).toEqual({ area: 'admin', page: 'student', id: 'abc' })
     expect(route('/admin/cards/setup')).toEqual({ area: 'admin', page: 'card-setup' })
     expect(route('/admin/settings/audit')).toEqual({ area: 'admin', page: 'audit' })
+    expect(route('/admin/messages')).toEqual({ area: 'admin', page: 'messages' })
+    expect(route('/admin/messages/new')).toEqual({ area: 'admin', page: 'message', id: 'new' })
+    expect(route('/admin/sign-ins')).toEqual({ area: 'admin', page: 'sign-ins' })
     expect(route('/admin/nothing')?.page).toBe('missing')
   })
 
@@ -26,7 +29,7 @@ describe('management routing', () => {
     expect(route('/admin/settings/students?q=ab', true)).toEqual({ area: 'admin', page: 'students', redirect: '/admin/students?q=ab' })
     expect(route('/admin/cards/settings', true)).toEqual({ area: 'admin', page: 'card-setup', redirect: '/admin/cards/setup' })
     expect(route('/admin/cards/legacy', true)).toEqual({ area: 'admin', page: 'cards', redirect: '/admin/cards' })
-    expect(route('/admin', true)).toEqual({ area: 'admin', page: 'students', redirect: '/admin/students' })
+    expect(route('/admin', true)).toEqual({ area: 'admin', page: 'overview' })
     expect(route('/admin?section=audit', true)).toEqual({ area: 'admin', page: 'audit', redirect: '/admin/settings/audit' })
     expect(route('/admin?section=apps', true)).toEqual({ area: 'admin', page: 'apps', redirect: '/admin/apps' })
   })
