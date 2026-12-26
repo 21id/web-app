@@ -25,8 +25,6 @@ For a separately authorized merchant environment, configure:
 - `ISSUANCE_FISCAL_NAME`, `ISSUANCE_FISCAL_MXIK`, `ISSUANCE_FISCAL_PACKAGE_CODE`: merchant-approved fiscal item metadata. Missing metadata disables checkout. Do not invent fiscal classifications.
 - `AUTH_INTERNAL` and the separate server-only `ISSUANCE_PORTAL_TOKEN` for the private key bridge; configure the corresponding issuance token and Vault connection on auth-api. These values never belong in frontend configuration.
 
-`ISSUANCE_FISCAL_VAT_PERCENT` is declared in settings but is not currently included in the constructed receipt item; do not assume setting it changes fiscal behavior.
-
 Use disposable local Mongo with transaction support and synthetic users, orders, portraits and payment responses. Keep bot/outbox delivery workers disconnected from real Telegram credentials. Existing synthetic coverage lives in `tests/test_issuance.py`, `tests/test_issuance_keys.py`, `tests/test_physical_applications.py` and `tests/test_app_notifications.py`; frontend interaction coverage is under `frontend/src/pages/`. Running a live checkout is not a local smoke test.
 
 ## Artwork and announcement preview
@@ -57,7 +55,7 @@ Contact invitations default off: the student explicitly changes `app_invites_opt
 
 ## Narrow access and key handling
 
-Use separate bot, portal and auth-service identities. Grant Mongo privileges to explicit collections, not database-wide roles or a `web_*` wildcard. Additive startup indexes are not a data migration. See the existing [Mongo permissions table](../README.md#mongo-permissions) for the complete portal baseline; issuance adds `find`, `insert`, `update`, `createIndex` on `web_issuance_series`, `web_card_orders`, `web_delivery_outbox`, `web_app_notice_templates`, and `find`, `insert`, `update` on `web_app_notice_requests`, `web_app_notice_quotas`. Preserve existing `physical_cards`, counter and audit permissions required by allocation. These grants do not grant direct Vault access or Telegram sending.
+Use separate bot, portal and auth-service identities. Grant Mongo privileges to explicit collections, not database-wide roles or a `web_*` wildcard. Additive startup indexes are not a data migration. See the existing [Mongo permissions table](operations.md#mongo-permissions) for the complete portal baseline; issuance adds `find`, `insert`, `update`, `createIndex` on `web_issuance_series`, `web_card_orders`, `web_delivery_outbox`, `web_app_notice_templates`, and `find`, `insert`, `update` on `web_app_notice_requests`, `web_app_notice_quotas`. Preserve existing `physical_cards`, counter and audit permissions required by allocation. These grants do not grant direct Vault access or Telegram sending.
 
 Keep Hydra admin and auth-api private. Browser mutations retain `X-21ID: 1` and existing account/operator controls; the bearer-send exception is exactly the notification-send endpoint. Request minimal OAuth scopes and disconnect an individual client when no longer needed. Consent revocation cannot recall data already shared with that client.
 

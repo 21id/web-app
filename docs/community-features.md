@@ -1,14 +1,5 @@
 # Community features
 
-## Release boundary
-
-Review and test with synthetic fixtures only; do not access production data,
-create real Telegram links, send join requests or call the live School 21 API
-during tests. No live Telegram or School 21 tests are part of this release.
-Production operational deployment is separately authorized after tests; that
-authorization does not extend to live feature tests. Existing deployment
-instructions alone are not authorization to run them.
-
 ## Permissions and privacy
 
 - Community permissions are checked on each request. `scope=assigned` limits

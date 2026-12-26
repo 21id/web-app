@@ -49,7 +49,7 @@ Deploy bot, auth-api and web-app (steps 3-5) back to back. Until web-app is up, 
 | 3. bot | Deploy the new image. | `GET /healthz` is 200; `getWebhookInfo` shows no error. |
 | 4. auth-api | Deploy. | `GET /health/ready` is 200; sign in with a test account and approve in Telegram. |
 | 5. web-app | Deploy `web-api` and `web-ui`, then register the docs client (below). | `GET /api/config` is 200; open the portal and the directory. |
-| 6. docs | `docker compose -f docs/compose.yaml up -d --build` in auth-api. | The docs page loads; its test sign-in works. |
+| 6. docs | `docker compose up -d --build` in the docs repository. | The docs page loads; its test sign-in works. |
 | 7. status | See [../status/README.md](../status/README.md). | All monitors are up. |
 
 Migrations only add fields and indexes, so the old services keep working against them. The bot
@@ -71,7 +71,8 @@ separate manual step, only after web-app is healthy: an admin sends the bot
 `/search_notice start` (`status`, `stop`). Each student becomes searchable 7 days after their own
 message.
 
-The database user of web-api needs the new collection rights listed in the web-app README.
+The database user of web-api needs the new collection rights listed in
+[docs/operations.md](../../docs/operations.md#mongo-permissions).
 
 ## New environment names
 
@@ -81,14 +82,14 @@ boolean or number. Secrets are set in Dokploy only.
 | Service | Name | Note |
 | --- | --- | --- |
 | auth-api | `TRUSTED_PROXIES` | Proxy CIDRs, see below. Required: auth-api does not start in staging or production without it. |
-| Hydra | `SERVE_PUBLIC_CORS_ALLOWED_ORIGINS` | `https://docs.21id.uz` (replaces the old list). Keep the other `SERVE_PUBLIC_CORS_*` values from the auth-api README. |
+| Hydra | `SERVE_PUBLIC_CORS_ALLOWED_ORIGINS` | `https://docs.21id.uz` (replaces the old list). Keep the other `SERVE_PUBLIC_CORS_*` values from auth-api's `docs/deployment.md`. |
 | web-app | `TELEGRAM_BOT_ID` | The bot's public number (the part of the token before the colon), for the Telegram sign-in button. Not a secret. |
 | auth-api | `GEOIP_DATABASE_PATH` | Optional `.mmdb` file, mounted read-only. |
 | auth-api | `FACE_SIGNIN_ENABLED` | `false`; must match web `FACE_ENABLED`. |
 | auth-api | `DOCS_CLIENT_ID` | `21id-docs`; same value as web-app. |
 | auth-api | `LIMIT_TARGET_STARTS`, `KNOWN_SOURCE_SECONDS` | Sign-in limits; defaults `10`, `2592000`. |
 | web-app | `TRUSTED_PROXIES` | Default: loopback and private networks. Narrow it. |
-| web-app | `DOCS_ORIGIN`, `DOCS_CLIENT_ID` | `https://docs.21id.uz`, `21id-docs`. Match `docsUrl` and `clientId` in auth-api's `docs/site/config.json` when changing the docs origin or client. |
+| web-app | `DOCS_ORIGIN`, `DOCS_CLIENT_ID` | `https://docs.21id.uz`, `21id-docs`. Match `docsUrl` and `clientId` in the docs repository's `public/config.json` when changing the docs origin or client. |
 | web-app | `GLOBAL_ADMIN_IDS` | Comma-separated Mongo ObjectIds of portal operators. Set this for operators who review apps, actions, message templates and reports. |
 | web-app | `FACE_EMAIL_CODE` | `false`; `true` needs SMTP. |
 | web-app | `FACE_MODELS_DIR` | Host directory mounted at `/models`; default `./models`. |
@@ -119,7 +120,7 @@ the smart-device calls from is not known. Restrict it to that address once it is
 ## Face models
 
 Face ID stays off unless you decide to turn it on. To enable it, follow
-`docs/camera-sign-in.md` and the web-app README: provision the OpenCV YuNet and SFace ONNX files
+`docs/camera-sign-in.md`: provision the OpenCV YuNet and SFace ONNX files
 in `FACE_MODELS_DIR` (nothing is downloaded automatically), verify their origin and license, set
 `FACE_DETECTOR`, `FACE_RECOGNIZER`, `FACE_DETECTOR_SHA256`, `FACE_RECOGNIZER_SHA256`,
 `FACE_ENCRYPTION_KEY` and a
