@@ -1,20 +1,16 @@
 """Anonymous per-campus totals for 21id.uz and stats.21app.uz. Counts only."""
 
-import asyncio
 import json
-import logging
-import time
+import os
 from collections import Counter
 from datetime import timedelta
 from pathlib import Path
 from time import monotonic
 
 from bson import ObjectId
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
-from pymongo.errors import DuplicateKeyError
 
-from .school import fetch
 from .sessions import now
 
 PATH = "/api/public/campuses"
@@ -35,10 +31,6 @@ class City(BaseModel):
 
 
 class Counts(BaseModel):
-    # School 21 participants; `students` are the ones who use 21ID.
-    participants: int | None = Field(
-        description="School 21 participants; `null` if unknown or too few"
-    )
     students: int | None = Field(
         description="Verified 21ID users; `null` if fewer than 10"
     )
@@ -52,17 +44,15 @@ class Campus(Counts):
     slug: str = Field(description="Stable campus name")
     code: str | None = Field(description="Short code, `null` if unknown")
     city: City = Field(description="City name per language")
-    country: str | None = Field(description="Country name")
 
 
 class Campuses(BaseModel):
     items: list[Campus] = Field(description="One row per campus")
-    totals: Counts = Field(description="All campuses together")
+    totals: Counts = Field(description="The listed campuses together")
     updated_at: str = Field(description="When the numbers were collected")
 
 
 _COUNTS = {
-    "participants": 120,
     "students": 42,
     "new_30d": None,
     "apps": 1,
@@ -74,12 +64,16 @@ _COUNTS = {
 # military and «Старт» entries; being absent here is what keeps them out.
 STATIC = json.loads(Path(__file__).with_name("campuses.json").read_text("utf-8"))
 
+# Campuses the public API shows; others are switched on by slug, without a release.
+SHOWN = frozenset(
+    os.environ.get("PUBLIC_CAMPUSES", "tashkent,samarkand").replace(" ", "").split(",")
+)
 
 EXAMPLE = {
     "items": [
         {
             **_COUNTS,
-            **{key: STATIC[0][key] for key in ("slug", "code", "city", "country")},
+            **{key: STATIC[0][key] for key in ("slug", "code", "city")},
         }
     ],
     "totals": _COUNTS,
@@ -103,11 +97,6 @@ def _names():
 
 
 NAMES = _names()
-PAGE = 1000
-DAY = timedelta(days=1)
-RETRY = timedelta(hours=1)
-# Seconds between School 21 requests, well inside the service account's limits.
-PACE = 1
 
 
 def _resolver(db):
@@ -126,20 +115,19 @@ def _resolver(db):
     return resolve
 
 
-def _people(db, resolve, match):
-    """Verified students per listed campus, and everywhere."""
-    counted, everywhere = Counter(), 0
+def _people(db, resolve, shown, match):
+    """Verified students per shown campus, and on all of them."""
+    counted = Counter()
     for row in db.user.aggregate(
         [
             {"$match": match},
             {"$group": {"_id": "$campus.short_name", "count": {"$sum": 1}}},
         ]
     ):
-        everywhere += row["count"]
         index = resolve(row["_id"])
-        if index is not None:
+        if index in shown:
             counted[index] += row["count"]
-    return counted, everywhere
+    return counted, counted.total()
 
 
 def _disclosed(counted, everywhere):
@@ -153,14 +141,16 @@ def _disclosed(counted, everywhere):
 
 def collect(db) -> Campuses:
     resolve = _resolver(db)
+    shown = [index for index, row in enumerate(STATIC) if row["slug"] in SHOWN]
     moment = now()
     since = moment - timedelta(days=30)
     verified = {"is_verified": True}
-    students, total_students = _disclosed(*_people(db, resolve, verified))
+    students, total_students = _disclosed(*_people(db, resolve, shown, verified))
     new, total_new = _disclosed(
         *_people(
             db,
             resolve,
+            shown,
             {
                 **verified,
                 # Registration time is the fallback for rows never re-verified.
@@ -209,105 +199,35 @@ def collect(db) -> Campuses:
     }
     apps = Counter(owner_campus.get(owner) for owner in app_owners)
     communities = Counter(owner_campus.get(owner) for owner in community_owners)
-    participants = Counter()
-    for row in db.web_campus_participants.find({"count": {"$type": "int"}}):
-        index = NAMES.get(row["_id"])
-        if index is not None:
-            participants[index] = row["count"]
-    tribes, total_tribes = Counter(), 0
+    tribes = Counter()
     for row in db.web_tribes.aggregate(
         [{"$group": {"_id": "$campus", "count": {"$sum": 1}}}]
     ):
-        total_tribes += row["count"]
-        index = resolve(row["_id"])
-        if index is not None:
-            tribes[index] += row["count"]
+        tribes[resolve(row["_id"])] += row["count"]
 
     return Campuses(
         items=[
             Campus(
-                slug=row["slug"],
-                code=row["code"],
-                city=row["city"],
-                country=row["country"],
-                participants=participants.get(index),
+                slug=STATIC[index]["slug"],
+                code=STATIC[index]["code"],
+                city=STATIC[index]["city"],
                 students=students.get(index),
                 new_30d=new.get(index),
                 apps=apps[index],
                 communities=communities[index],
                 tribes=tribes[index],
             )
-            for index, row in enumerate(STATIC)
+            for index in shown
         ],
         totals=Counts(
-            participants=sum(participants.values()) if participants else None,
             students=total_students,
             new_30d=total_new,
-            apps=len(app_owners),
-            communities=len(community_owners),
-            tribes=total_tribes,
+            apps=sum(apps[index] for index in shown),
+            communities=sum(communities[index] for index in shown),
+            tribes=sum(tribes[index] for index in shown),
         ),
         updated_at=moment.isoformat(timespec="seconds"),
     )
-
-
-def sync_participants(state, pause=time.sleep):
-    """Store how many participants each listed campus has. Logins are not kept."""
-    counted = Counter()
-    for index, row in enumerate(STATIC):
-        offset = 0
-        while True:
-            pause(PACE)
-            page = fetch(
-                state,
-                f"/v1/campuses/{row['school21_id']}/participants",
-                {"limit": PAGE, "offset": offset},
-            )
-            logins = (page or {}).get("participants", [])
-            counted[index] += len(logins)
-            if len(logins) < PAGE:
-                break
-            offset += PAGE
-    # Written only after every campus answered, so a failed run keeps the old numbers.
-    for index, count in counted.items():
-        state.db.web_campus_participants.replace_one(
-            {"_id": STATIC[index]["slug"]},
-            {"count": count, "at": now()},
-            upsert=True,
-        )
-
-
-def refresh_participants(state):
-    """Run the daily sync if it is due; one process claims it."""
-    jobs = state.db.web_campus_participants
-    moment = now()
-    try:
-        jobs.update_one(
-            {"_id": "_job", "due": {"$lte": moment}},
-            {"$set": {"due": moment + DAY}},
-            upsert=True,
-        )
-    except DuplicateKeyError:
-        return  # Not due yet.
-    try:
-        sync_participants(state)
-    except HTTPException, KeyError, TypeError, AttributeError:
-        logging.getLogger(__name__).exception("Campus participant sync failed")
-        jobs.update_one({"_id": "_job"}, {"$set": {"due": moment + RETRY}})
-
-
-async def participants_loop(state, stopped):
-    while not stopped.is_set():
-        config = state.settings
-        if config.s21api_login and config.s21api_password:
-            try:
-                await asyncio.to_thread(refresh_participants, state)
-            except Exception:
-                logging.getLogger(__name__).exception("Campus participant sync failed")
-        try:
-            await asyncio.wait_for(stopped.wait(), timeout=RETRY.total_seconds() / 4)
-        except TimeoutError:
-            pass
 
 
 def headers(request: Request, response):
