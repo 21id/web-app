@@ -413,7 +413,7 @@ def change(key: str, payload: StudentChange, request: Request):
     if action in ("telegram", "invalidate"):
         # Before the identity changes: a failure here or in revocation leaves the
         # account as it was, so the administrator can simply retry.
-        sessions.end_all(state, user)
+        sessions.end_all(state, user, apps=True)
         revoke_factors(state, user, request, actor)
     if action == "telegram":
         prior = user.get("telegram_id")

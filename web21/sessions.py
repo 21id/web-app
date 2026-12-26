@@ -177,21 +177,26 @@ def require_recent(request: Request):
     return user
 
 
-def revoke_cli(state, user_id):
-    """Revoke the CLI's consent and with it its tokens, which can deploy code."""
-    response = state.hydra.delete(
-        CONSENTS,
-        params={
-            "subject": str(user_id),
-            "client": getattr(state.settings, "cli_client_id", "21id-cli"),
-        },
-    )
+def revoke_consents(state, user_id, client=None):
+    """Revoke one client's consent, or every one, and with it its tokens."""
+    scope = {"client": client} if client else {"all": "true"}
+    response = state.hydra.delete(CONSENTS, params={"subject": str(user_id), **scope})
     if not response.is_success and response.status_code != 404:
         response.raise_for_status()
 
 
-def end_all(state, user):
-    """Remove the account from every device, pending sign-in and OAuth login session."""
+def revoke_cli(state, user_id):
+    """The CLI's tokens can deploy code, so they end with the sessions."""
+    client = getattr(state.settings, "cli_client_id", "21id-cli")
+    revoke_consents(state, user_id, client)
+
+
+def end_all(state, user, *, apps=False):
+    """Remove the account from every device, pending sign-in and OAuth login session.
+
+    `apps` also disconnects every app: for an account that is no longer verified or
+    changes hands. Hydra renews tokens without asking who the student is now.
+    """
     db = state.db
     uid = user["_id"]
     # OAuth first: if it fails nothing is removed and the person can try again.
@@ -201,7 +206,10 @@ def end_all(state, user):
         )
         if not response.is_success and response.status_code != 404:
             response.raise_for_status()
-        revoke_cli(state, uid)
+        if apps:
+            revoke_consents(state, uid)
+        else:
+            revoke_cli(state, uid)
     except httpx.HTTPError:
         logging.getLogger(__name__).warning("OAuth login sessions were not ended")
         raise HTTPException(

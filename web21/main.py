@@ -265,13 +265,15 @@ async def invalid(request, exc):
 
 @app.get("/api/config")
 def config():
+    hardware_enabled = bool(getattr(app.state.settings, "hardware_portal_token", ""))
     return {
         "bot_username": app.state.settings.bot_username,
         "telegram_bot_id": getattr(app.state.settings, "telegram_bot_id", None),
         "face_available": face.available(app.state.settings),
         "face_practice": getattr(app.state, "synthetic_demo", False)
         and not face.available(app.state.settings),
-        "hardware": bool(getattr(app.state.settings, "hardware_portal_token", "")),
+        "hardware": hardware_enabled,
+        "hardware_cards": hardware_enabled and hardware.cards_available(app.state),
     }
 
 

@@ -379,7 +379,7 @@ def test_email_identity_and_link(demo):
     me = demo.get("/api/me").json()
     assert me["nickname"] == "fresh" and not me["telegram_linked"]
     link = demo.post("/api/telegram-link").json()
-    assert link["url"].startswith("https://t.me/id_21bot?start=link_")
+    assert link["url"].startswith("https://t.me/example?start=link_")
     secret = link["url"].split("link_")[1]
     assert app.state.db.web_links.find_one({"_id": digest(secret)})[
         "subject"
@@ -540,6 +540,7 @@ def test_new_email_waits_for_school(client, monkeypatch):
     start = client.post("/api/email/start", json={"nickname": "newbie"}).json()
     assert list(start) == ["id"]
     assert send.call_args.args[1] == "newbie"
+    assert send.call_args.args[3] is None
     body = {**start, "code": send.call_args.args[2]}
     assert client.post("/api/email/verify", json=body).json() == {"status": "pending"}
     assert client.get("/api/me").status_code == 401
@@ -764,3 +765,42 @@ def test_an_intensive_student_card_carries_no_wave_number():
         user = {"_id": uid, "campus": campus, "wave_name": "Alpha"}
         cards[uid] = issue(db, {**user, "parallel": parallel}, None)["student_id"]
     assert cards == {1: "01 000 001", 2: "01 002 001"}
+
+
+def test_sign_in_email_uses_the_account_language(client, monkeypatch):
+    from web21 import onboarding
+
+    sent = []
+    monkeypatch.setattr(onboarding, "deliver", lambda *a: sent.append(a[1:]))
+    db = app.state.db
+    db.user.insert_one({"nickname": "ruslan", "language": "ru"})
+    for nickname in ("ruslan", "stranger"):
+        language = onboarding.language_of(db, nickname)
+        onboarding.send_email(app.state.settings, nickname, "123456", language)
+    assert [subject for _, subject, _ in sent] == [
+        "Код входа 21ID",
+        "21ID sign-in code",
+    ]
+    assert all("123456" in body for _, _, body in sent)
+    assert set(onboarding.CODE_EMAIL) == {"en", "ru", "uz", "uz_new", "tg"}
+
+
+def test_app_name_cannot_imitate_other_text():
+    from pydantic import ValidationError
+
+    from web21.apps import Application
+
+    data = {
+        "name": "CoinPay",
+        "description": "Demo",
+        "url": "https://example.org",
+        "domain": "example.org",
+        "redirect_uri": "https://example.org/callback",
+        "privacy_url": "https://example.org/privacy",
+        "tos_url": "https://example.org/terms",
+        "scopes": ["openid"],
+    }
+    assert Application(**{**data, "name": "Кампус · Atlas 🎓"}).name
+    for name in ("CoinPay\nDevice: iPhone", "Coin\u202ePay"):
+        with pytest.raises(ValidationError):
+            Application(**{**data, "name": name})

@@ -122,13 +122,40 @@ def match(request, key, state="new"):
     }
 
 
-def send_email(settings, nickname, code):
-    deliver(
-        settings,
-        nickname,
+# (subject, body) of the sign-in code, worded like the bot's.
+CODE_EMAIL = {
+    "en": (
         "21ID sign-in code",
-        f"Your 21ID sign-in code is {code}. It expires in five minutes. Never share it with anyone. If you did not request it, ignore this email.",
-    )
+        "Your 21ID sign-in code: {code}\n\nIt expires in five minutes. Never share this code. If you didn't try to sign in, ignore this email.",
+    ),
+    "ru": (
+        "Код входа 21ID",
+        "Ваш код входа 21ID: {code}\n\nОн действует пять минут. Никому не сообщайте этот код. Если вы не пытались войти, проигнорируйте письмо.",
+    ),
+    "uz": (
+        "21ID kirish kodi",
+        "21ID kirish kodingiz: {code}\n\nU besh daqiqa amal qiladi. Bu kodni hech kimga bermang. Agar kirishga urinmagan bo‘lsangiz, xatga e’tibor bermang.",
+    ),
+    "uz_new": (
+        "21ID kiriş kodi",
+        "21ID kiriş kodingiz: {code}\n\nU beş daqiqa amal qiladi. Bu kodni heç kimga bermang. Agar kirişga urinmagan bölsangiz, xatga e’tibor bermang.",
+    ),
+    "tg": (
+        "Рамзи воридшавии 21ID",
+        "Рамзи воридшавии 21ID-и шумо: {code}\n\nОн панҷ дақиқа амал мекунад. Ин рамзро ба ҳеҷ кас надиҳед. Агар шумо ворид шудан нахостаед, номаро нодида гиред.",
+    ),
+}
+
+
+def send_email(settings, nickname, code, language=None):
+    subject, body = CODE_EMAIL.get(language or "en", CODE_EMAIL["en"])
+    deliver(settings, nickname, subject, body.format(code=code))
+
+
+def language_of(db, nickname):
+    """The language chosen in 21ID; None for a student who has no account yet."""
+    user = db.user.find_one({"nickname": nickname}, {"language": 1}) or {}
+    return user.get("language")
 
 
 def deliver(settings, nickname, subject, body):
@@ -203,7 +230,7 @@ def start(payload: Nickname, request: Request, response: Response):
     if demo:
         return {"id": row["_id"], "demo_code": code}
     try:
-        send_email(cfg, nick, code)
+        send_email(cfg, nick, code, language_of(state.db, nick))
     except HTTPException:
         record_event(state.db, nick, "email.delivery", "failed")
         raise
@@ -352,7 +379,8 @@ def link(request: Request):
         subject_id=user["_id"],
         request=request,
     )
-    return {"url": "https://t.me/id_21bot?start=link_" + token, "expires_at": expires}
+    url = f"https://t.me/{state.settings.bot_username}?start=link_{token}"
+    return {"url": url, "expires_at": expires}
 
 
 @router.get("/login-info")

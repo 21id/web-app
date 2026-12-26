@@ -13,7 +13,15 @@ from . import security_events
 from .administration import Input
 from .client_ip import client_ip
 from .onboarding import digest, limited
-from .sessions import active_member, attach, current, now, session
+from .sessions import (
+    active_member,
+    attach,
+    current,
+    device_label,
+    now,
+    require_recent,
+    session,
+)
 
 router = APIRouter(prefix="/api/hardware")
 COOKIE = "__Host-21hardware"
@@ -33,10 +41,12 @@ ROUTES = {
     "proof/consume": "/auth/hardware/proof/consume",
     "qr/approve": "/auth/hardware/qr/approve",
     "factors/revoke": "/auth/hardware/factors/revoke",
+    "methods": "/auth/hardware/methods",
 }
+METHODS_TTL = timedelta(minutes=5)
 
 
-def call(state, path, origin: Request | None = None, actor=None, **payload):
+def call(state, path, origin: Request | None = None, actor=None, timeout=12, **payload):
     """`origin` and `actor` are who the auth service should audit instead of this server."""
     cfg = state.settings
     route = ROUTES.get(path)
@@ -58,7 +68,7 @@ def call(state, path, origin: Request | None = None, actor=None, **payload):
             cfg.auth_internal + route,
             json=payload,
             headers=headers,
-            timeout=12,
+            timeout=timeout,
         )
         if result.status_code in (400, 403, 404, 409, 410, 422, 429):
             raise HTTPException(
@@ -68,6 +78,22 @@ def call(state, path, origin: Request | None = None, actor=None, **payload):
         return result.json() if result.content else {}
     except httpx.HTTPError, ValueError:
         raise HTTPException(503, "The authentication service is unavailable") from None
+
+
+def cards_available(state):
+    """Whether a card reader is set up, so the sign-in page offers no dead button.
+
+    auth-api knows; the answer is kept for five minutes. An auth-api that does not
+    answer leaves the button as it was, and the page never waits long for it.
+    """
+    checked, available = getattr(state, "hardware_cards", (None, True))
+    if checked is None or now() - checked > METHODS_TTL:
+        try:
+            available = bool(call(state, "methods", timeout=2)["id_card"])
+        except HTTPException, KeyError, TypeError:
+            pass
+        state.hardware_cards = (now(), available)
+    return available
 
 
 class Ceremony(Input):
@@ -124,7 +150,9 @@ def options(
     secret = secrets.token_urlsafe(32)
     params = {"binding": digest(secret)}
     if kind == "register":
-        params["subject"] = str(current(request)[2]["_id"])
+        # A new passkey outlives this session: like Telegram linking and Face ID,
+        # it takes a fresh proof of who is asking.
+        params["subject"] = str(require_recent(request)["_id"])
     limited(state, "hardware:" + digest(client_ip(request)), 2)
     result = call(
         state,
@@ -298,6 +326,9 @@ def phone_start(request: Request, response: Response):
             "purpose": "portal_passkey",
             "state": "pending",
             "expires_at": now() + timedelta(seconds=120),
+            # Shown on the approving phone, to spot a code relayed from elsewhere.
+            "device": device_label(request.headers.get("user-agent", "")),
+            "ip": client_ip(request),
             "name": "21ID student portal",
             "domain": request.url.hostname or "",
             "scopes": [],

@@ -41,6 +41,10 @@ class Application(BaseModel):
 
     @model_validator(mode="after")
     def validate_request(self):
+        # The name is shown when a student approves a sign-in: no line breaks or
+        # hidden characters that could imitate the text around it.
+        if not self.name.isprintable():
+            raise ValueError("Use plain text in the name")
         if not re.fullmatch(rf"(?:{LABEL}\.)+[a-z]{{2,63}}", self.domain):
             raise ValueError("Use a plain DNS domain")
         if self.subdomain and not re.fullmatch(LABEL, self.subdomain):

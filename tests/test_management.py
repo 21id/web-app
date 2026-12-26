@@ -264,6 +264,38 @@ def test_hardware_browser_binding_and_revoked_session(portal, monkeypatch):
     assert c.get("/api/me").status_code == 401
 
 
+def test_a_new_passkey_needs_a_recent_sign_in(portal, monkeypatch):
+    c, state, me, _ = portal
+    asked = []
+
+    def call(state, path, **params):
+        asked.append(params["subject"])
+        return {"ceremony": "x" * 43, "publicKey": {}}
+
+    monkeypatch.setattr("web21.hardware.call", call)
+    path = "/api/hardware/register/options"
+    assert c.post(path).is_success
+    state.db.web_devices.update_one(
+        {}, {"$set": {"face_reauth.at": now() - timedelta(minutes=6)}}
+    )
+    stale = c.post(path)
+    assert stale.status_code == 428
+    assert stale.json()["code"] == "recent_sign_in_required"
+    assert asked == [str(me)]
+
+
+def test_card_sign_in_is_offered_only_with_a_reader(portal, monkeypatch):
+    c, state, _, _ = portal
+    assert c.get("/api/config").json()["hardware_cards"] is False
+    state.settings.hardware_portal_token = "h" * 32
+    answers = [{"passkey": True, "id_card": False}]
+    monkeypatch.setattr("web21.hardware.call", lambda *a, **k: answers.pop())
+    monkeypatch.setattr(state, "hardware_cards", (None, True), raising=False)
+    for _ in range(2):  # Asked once, then remembered.
+        config = c.get("/api/config").json()
+        assert config["hardware"] is True and config["hardware_cards"] is False
+
+
 def test_app_overview_does_not_disclose_private_management(portal):
     c, state, me, other = portal
     key = str(uuid4())
@@ -354,6 +386,8 @@ def test_phone_passkey_qr_requires_proof_and_original_browser(portal):
     pair = started.json()
     record = state.db.auth_qr.find_one({"scan": digest(pair["scan"])})
     assert record["purpose"] == "portal_passkey"
+    shown = c.post("/api/qr/preview", json={"token": pair["scan"]}).json()
+    assert shown["device"] == "Browser" and shown["ip"] == "testclient"
     assert (
         c.post(
             "/api/qr/decision", json={"token": pair["scan"], "approve": True}

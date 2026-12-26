@@ -65,7 +65,7 @@ Before approving an app check who owns the domain, the callback and the scopes. 
 - **Passkey on a phone.** The portal's own sign-in page shows a two-minute code for a phone that has a passkey. Both devices must use the same HTTPS address.
 - **Face ID** is off by default. Its head movements are **not a validated protection against recordings or masks**. Read [camera sign-in](camera-sign-in.md) before turning it on.
 
-Device sessions last 30 days. Adding an account needs a new proof through Telegram, school email or Face ID; the main account is chosen per device. Connected apps show where access was granted, not whether the app is online. Disconnecting an app cannot recall data it already has.
+Device sessions last 30 days. Adding a passkey, linking Telegram and other changes that could lock the owner out need a sign-in from the last five minutes. When an administrator relinks or invalidates an account, every connected app is disconnected as well. Adding an account needs a new proof through Telegram, school email or Face ID; the main account is chosen per device. Connected apps show where access was granted, not whether the app is online. Disconnecting an app cannot recall data it already has.
 
 ## Proof of a card
 

@@ -21,6 +21,7 @@ from .onboarding import (
     check_budget,
     complete,
     digest,
+    language_of,
     limited,
     mac,
     match,
@@ -298,7 +299,7 @@ def _second_factor(request, response, row):
     if getattr(state, "synthetic_demo", False):
         return {"status": "second_factor", "id": row["_id"], "demo_code": code}
     try:
-        send_email(state.settings, nick, code)
+        send_email(state.settings, nick, code, language_of(db, nick))
     except HTTPException:
         db.web_logins.delete_one({"_id": row["_id"]})
         record_event(db, nick, "face.second_factor", "failed")

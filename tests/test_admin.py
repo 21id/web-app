@@ -330,6 +330,11 @@ def test_relink_ends_remembered_oauth_logins(admin, monkeypatch):
         "DELETE",
         f"https://hydra/admin/oauth2/auth/sessions/login?subject={other}",
     ) in calls
+    # Every app's tokens end too, not only the CLI's: Hydra would keep renewing them.
+    assert (
+        "DELETE",
+        f"https://hydra/admin/oauth2/auth/sessions/consent?subject={other}&all=true",
+    ) in calls
 
 
 def test_report_resolution_lifts_the_pause_once(admin):
