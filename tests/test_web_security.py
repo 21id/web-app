@@ -84,6 +84,20 @@ def test_sign_in_event_and_notice_hold_no_secrets(client):  # noqa: F811
     )
 
 
+def test_the_bot_mini_app_sign_in_sends_no_notice(client):  # noqa: F811
+    db = app.state.db
+    telegram = browser()
+    assert telegram.post("/api/login", json=signed(mini=True)).is_success
+    assert db.web_delivery_outbox.count_documents({}) == 0
+    # Still recorded as a sign-in from a new device, and the device stays known.
+    assert db.security_events.find_one({"action": "auth.signin"})["meta"] == {
+        "new_device": True
+    }
+    later = signed(stamp=int(time.time()) - 10)
+    assert telegram.post("/api/login", json=later).is_success
+    assert db.web_delivery_outbox.count_documents({}) == 0
+
+
 def test_event_meta_drops_private_values(client):  # noqa: F811
     db = app.state.db
     security_events.write(
