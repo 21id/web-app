@@ -1,9 +1,12 @@
 import { useState } from 'react'
-import { Laptop, Plus, ScanLine, Trash2, UserRound } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { Laptop, LogOut, Plus, ScanLine, Trash2, UserRound } from 'lucide-react'
 import type { Save, Student } from '../api'
 import { TelegramLogin } from '../auth'
 import { useT } from '../i18n'
 import { Button, Dialog, Empty, ErrorMessage, Heading, Panel, Row } from '../components/ui'
+import { EndSessionsDialog, SecurityHistory } from './profile-security'
+import './profile.css'
 
 export type SettingsPage = 'accounts' | 'devices'
 
@@ -17,12 +20,13 @@ function lastSeen(value: string, t: ReturnType<typeof useT>) {
   return Number.isNaN(date.valueOf()) ? '' : t('Last active {date}', { date: date.toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' }) })
 }
 
-export function Settings({ page, student, save, signIn, busy, error }: {
-  page: SettingsPage; student: Student; save: Save; busy: boolean; error: string
+export function Settings({ page, student, save, signIn, busy, error, children }: {
+  page: SettingsPage; student: Student; save: Save; busy: boolean; error: string; children?: ReactNode
   signIn: (user: Record<string, unknown>) => Promise<void>
 }) {
   const t = useT()
   const [adding, setAdding] = useState(false)
+  const [ending, setEnding] = useState(false)
   const [confirm, setConfirm] = useState<{ title: string; message: string; action: string; path: string }>()
   const stop = page === 'accounts' ? t('Remove account') : t('Sign out device')
 
@@ -33,6 +37,7 @@ export function Settings({ page, student, save, signIn, busy, error }: {
   return <>
     <Heading title={t(sections[page].title)} subtitle={t(sections[page].subtitle)} action={page === 'accounts' ? <Button icon={Plus} onClick={() => setAdding(true)}>{t('Add account')}</Button>
       : page === 'devices' ? <a className="button primary mobile-only" href="/scan"><ScanLine size={17} aria-hidden />{t('Scan sign-in QR')}</a> : undefined} />
+    <div className="stack">
     <Panel className="list-panel">
       {page === 'accounts' && <ul className="item-list">
         {student.accounts.map(account => <Row key={account.id} icon={UserRound} title={account.nickname}>
@@ -49,6 +54,13 @@ export function Settings({ page, student, save, signIn, busy, error }: {
         </Row>)}
       </ul> : <Empty icon={Laptop} title={t('No active devices')} />)}
     </Panel>
+    {page === 'devices' && <>
+      <div><Button icon={LogOut} variant="danger" disabled={busy} onClick={() => setEnding(true)}>{t('End all sessions')}</Button></div>
+      {children}
+      <SecurityHistory key={student.id} account={student.id} />
+    </>}
+    </div>
+    {ending && <EndSessionsDialog save={save} busy={busy} error={error} close={() => setEnding(false)} />}
     {adding && <Dialog title={t('Add an account')} close={() => setAdding(false)}><p className="muted">{t('Sign in with the Telegram account linked to your other 21ID identity.')}</p>
       <ErrorMessage>{error}</ErrorMessage>{busy ? <p role="status">{t('Signing in…')}</p> : <TelegramLogin signIn={signIn} />}
     </Dialog>}

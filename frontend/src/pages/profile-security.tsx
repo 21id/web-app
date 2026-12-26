@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Ban, History, Laptop, LogOut } from 'lucide-react'
+import { Ban, History } from 'lucide-react'
 import { api } from '../api'
-import type { Save, Student } from '../api'
+import type { Save } from '../api'
 import { Button, Dialog, Empty, ErrorMessage, Panel, Row } from '../components/ui'
 import { useLocale, useT } from '../i18n'
 import { actionLabel, deviceName, methodLabels } from './security-labels'
@@ -67,19 +67,6 @@ export function EndSessionsDialog({ save, busy, error, close }: { save: Save; bu
     <ErrorMessage>{error}</ErrorMessage>
     <div className="dialog-actions"><Button onClick={close}>{t('Cancel')}</Button><Button variant="danger" disabled={busy} onClick={async () => { if (await save('/me/sessions/end', 'POST')) close() }}>{t('End all sessions')}</Button></div>
   </Dialog>
-}
-
-export function Devices({ devices, save, busy, error }: { devices: Student['devices']; save: Save; busy: boolean; error: string }) {
-  const t = useT()
-  const date = useDate()
-  const [confirming, setConfirming] = useState(false)
-  return <Panel title={t('Devices')} className="profile-wide">
-    {devices.length ? <ul className="item-list">{devices.map(device => <Row key={device.id} icon={Laptop} title={device.label} detail={device.current ? t('This device') : t('Last used {date}', { date: date(device.last_seen) })}>
-      {!device.current && <Button disabled={busy} onClick={() => { void save(`/devices/${encodeURIComponent(device.id)}`, 'DELETE') }}>{t('Sign out')}</Button>}
-    </Row>)}</ul> : <p className="muted">{t('No devices to show.')}</p>}
-    <Button icon={LogOut} variant="danger" disabled={busy} onClick={() => setConfirming(true)}>{t('End all sessions')}</Button>
-    {confirming && <EndSessionsDialog save={save} busy={busy} error={error} close={() => setConfirming(false)} />}
-  </Panel>
 }
 
 export function BlockedList({ account }: { account: string }) {

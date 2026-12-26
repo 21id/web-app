@@ -48,18 +48,19 @@ function values(event: FormEvent<HTMLFormElement>) { event.preventDefault(); ret
 export function GroupEditor({ row, communities, busy, save }: { row?: Grouping; communities: { id: string; title: string }[]; busy: boolean; save: (path: string, method: Method, body?: unknown) => Promise<void> }) {
   const t = useT()
   const path = '/admin/community-groups'
-  return <form className="form manage-block" onSubmit={(event) => {
+  const editor = <form className={row ? 'form manage-block' : 'form'} onSubmit={(event) => {
     const form = values(event)
     const names = Object.fromEntries(locales.map((locale) => [locale, String(form.get('name_' + locale) || '').trim()]).filter(([, name]) => name))
     void save(path + (row ? '/' + encodeURIComponent(row.id) : ''), row ? 'PATCH' : 'POST', { name: form.get('name'), names, kind: form.get('kind'), community_ids: form.getAll('community_ids') })
   }}>
-    <h3>{row ? row.name : t('New grouping')}</h3>
+    {row && <h3>{row.name}</h3>}
     <label>{t('Name')}<input name="name" required maxLength={100} defaultValue={row?.name} /></label>
     {locales.map((locale) => <label key={locale}>{t(nameLabels[locale])}<input name={'name_' + locale} maxLength={100} defaultValue={row?.names?.[locale]} /></label>)}
     <label>{t('Type')}<select name="kind" defaultValue={row?.kind || 'project'}>{['project', 'campus', 'tribe', 'other'].map((kind) => <option key={kind} value={kind}>{t(kind)}</option>)}</select></label>
     <fieldset className="manage-community-options"><legend>{t('Communities')}</legend>{communities.length ? communities.map((community) => <Checkbox key={community.id} name="community_ids" value={community.id} defaultChecked={row?.community_ids.includes(community.id)}>{community.title}</Checkbox>) : <p className="muted">{t('No communities available.')}</p>}</fieldset>
     <div className="manage-actions"><Button type="submit" disabled={busy}>{t('Save grouping')}</Button>{row && <Button disabled={busy} onClick={() => { if (window.confirm(t('Delete grouping “{name}”? Communities will not be deleted.', { name: row.name }))) void save(path + '/' + encodeURIComponent(row.id), 'DELETE') }}>{t('Delete grouping')}</Button>}</div>
   </form>
+  return row ? editor : <details className="manage-block"><summary>{t('New grouping')}</summary>{editor}</details>
 }
 /** Saving a grouping replaces its whole membership, so every community must be listed. */
 function useAllCommunities(account: string) {
@@ -126,8 +127,8 @@ export function CommunityJoinLinks({ account, community }: { account: string; co
 }
 export function TribeEditor({ row, campuses, busy, save }: { row?: Tribe; campuses: string[]; busy: boolean; save: (path: string, method: Method, body?: unknown) => Promise<void> }) {
   const t = useT()
-  return <form className="form manage-block" onSubmit={(event) => { const form = values(event); void save('/admin/tribes', 'PATCH', { campus: form.get('campus'), tribe: form.get('tribe'), color: form.get('color'), svg: form.get('svg') }) }}>
-    <h3>{row ? row.tribe + ' · ' + row.campus : t('Configure tribe artwork')}</h3>
+  const editor = <form className={row ? 'form manage-block' : 'form'} onSubmit={(event) => { const form = values(event); void save('/admin/tribes', 'PATCH', { campus: form.get('campus'), tribe: form.get('tribe'), color: form.get('color'), svg: form.get('svg') }) }}>
+    {row && <h3>{row.tribe + ' · ' + row.campus}</h3>}
     {row?.svg && <img className="manage-tribe-art" src={'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(row.svg)} alt={t('{tribe} artwork', { tribe: row.tribe })} />}
     <label>{t('Campus')}<select name="campus" required defaultValue={row?.campus || ''}><option value="" disabled>{t('Select campus')}</option>{campuses.map((campus) => <option key={campus} value={campus}>{campus}</option>)}</select></label>
     <label>{t('Tribe name')}<input name="tribe" required maxLength={80} defaultValue={row?.tribe} /></label>
@@ -135,6 +136,7 @@ export function TribeEditor({ row, campuses, busy, save }: { row?: Tribe; campus
     <label>{t('SVG artwork')}<textarea name="svg" maxLength={32768} defaultValue={row?.svg || ''} rows={5} spellCheck={false} /></label>
     <p className="muted">{t('SVG is validated on save and displayed as an image. Leave empty to clear custom artwork.')}</p><Button type="submit" disabled={busy}>{t('Save artwork')}</Button>
   </form>
+  return row ? editor : <details className="manage-block"><summary>{t('Configure tribe artwork')}</summary>{editor}</details>
 }
 export function CampusTribes({ account }: { account: string }) {
   const t = useT()

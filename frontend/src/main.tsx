@@ -139,13 +139,13 @@ function AccountApp() {
   const nickname = studentNickname(route)
   const management = managementRoute(route, params, student.global_admin)
   const active = route.startsWith('/apps/') ? '/apps' : route
-  const settingsPage = route === '/accounts' || route === '/devices' ? route as `/${SettingsPage}` : ''
+  // The bot links to /security, which is the history section of the devices page.
+  const settingsPage: SettingsPage | '' = route === '/accounts' ? 'accounts' : route === '/devices' || route === '/security' ? 'devices' : ''
   return <div className="shell">
     <a className="skip-link" href="#main">{t('Skip to content')}</a>
     <AccountNavigation path={route} student={student} />
     <main id="main" className="main-content">
       <ErrorMessage>{t(error)}</ErrorMessage>
-      {route === '/devices' && config?.hardware && <HardwareDevices key={student.id} account={student.id}/>}
       <Suspense fallback={<p role="status">{t('Loading…')}</p>}>
         {management ? <Management key={student.id} student={student} route={management}/>
           : onboarding ? <Onboarding key={student.id} student={student} save={save} reload={reload} busy={busy} error={t(error)} done={finishOnboarding} />
@@ -155,7 +155,9 @@ function AccountApp() {
           : route === '/card' || route === '/physical' ? <CardPage student={student} reload={reload} />
           : route === '/scan' ? <ScanPage hardware={config?.hardware} key={student.id} account={student.id} />
           : route === '/access' ? <ConnectedApps key={student.id} account={student.id} />
-          : settingsPage ? <Settings key={`${settingsPage}-${student.id}`} page={settingsPage.slice(1) as SettingsPage} student={student} save={save} signIn={widgetLogin} busy={busy} error={t(error)} />
+          : settingsPage ? <Settings key={`${settingsPage}-${student.id}`} page={settingsPage} student={student} save={save} signIn={widgetLogin} busy={busy} error={t(error)}>
+            {config?.hardware && <HardwareDevices key={student.id} account={student.id}/>}
+          </Settings>
           : active === '/apps' ? <Applications apps={student.apps} account={student.id} path={route} save={save} busy={busy} error={t(error)} />
           : <Profile key={student.id} student={student} save={save} reload={reload} hardware={config?.hardware} facePractice={config?.face_practice} faceAvailable={config?.face_available} busy={busy} error={t(error)} />}
       </Suspense>

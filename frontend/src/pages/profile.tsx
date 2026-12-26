@@ -9,7 +9,7 @@ import { FaceCapture, FaceIntro, FacePractice, RoomFaceSetting } from '../compon
 import { PhotoPicker } from '../components/photo-picker'
 import { Avatar, Button, Dialog, ErrorMessage, Heading, Jump, Panel } from '../components/ui'
 import { AppInvitationPreference } from './app-notification-settings'
-import { BlockedList, Devices, SecurityHistory } from './profile-security'
+import { BlockedList } from './profile-security'
 import './profile.css'
 import { isLocale, localeNames, locales, useLocale, useT } from '../i18n'
 
@@ -102,7 +102,7 @@ export function Profile({ student, save, reload, faceAvailable, facePractice, bu
           <div><dt>{t('Tribe')}</dt><dd>{tribeName || '—'}</dd></div>
           <div><dt>{t('ISIC number')}</dt><dd>{student.isic || '—'}</dd></div>
         </dl>
-        <label className="field" style={{ display: 'grid', gap: 6, marginTop: 20, fontSize: '.9rem', fontWeight: 730 }}>{t('Language')}<select name="language" style={{ width: '100%', minWidth: 0, padding: '10px 12px', color: 'var(--text)', background: '#141515', border: '1px solid var(--line)', borderRadius: 9, font: 'inherit', fontWeight: 500 }} value={student.language && isLocale(student.language) ? student.language : locale} onChange={changeLanguage} disabled={busy}>{locales.map(code => <option key={code} value={code} lang={code}>{localeNames[code]}</option>)}</select></label>
+        <div className="form" style={{ marginTop: 20 }}><label>{t('Language')}<select name="language" value={student.language && isLocale(student.language) ? student.language : locale} onChange={changeLanguage} disabled={busy}>{locales.map(code => <option key={code} value={code} lang={code}>{localeNames[code]}</option>)}</select></label></div>
       </Panel>
       <Panel title={t("Communities")}>
         {student.communities.length ? <ul className="community-list">{student.communities.map((community, index) => <li key={`${community}-${index}`}><Users size={17} aria-hidden />{community}</li>)}</ul> : <p className="muted">{t('No communities to display.')}</p>}
@@ -118,8 +118,6 @@ export function Profile({ student, save, reload, faceAvailable, facePractice, bu
         {student.face_enrolled && <RoomFaceSetting />}
         {student.telegram_linked === false && <div className="list-row"><span className="tile-icon"><Send size={19} aria-hidden /></span><div className="row-copy"><strong>Telegram</strong><span>{t('Link your Telegram account to sign in with the bot.')}</span></div><TelegramLink account={student.id} /></div>}
       </Panel>
-      <Devices devices={student.devices} save={save} busy={busy} error={error} />
-      <SecurityHistory key={`history-${student.id}`} account={student.id} />
       <BlockedList key={`blocks-${student.id}`} account={student.id} />
       <AppInvitationPreference key={`invites-${student.id}`} account={student.id} />
     </div>
