@@ -180,9 +180,7 @@ def own_data(
     ],
     limit: Annotated[int | None, Query(ge=0, le=100)] = None,
     offset: int = Query(0, ge=0, le=100000),
-    status: Literal[
-        "ASSIGNED", "REGISTERED", "IN_PROGRESS", "IN_REVIEWS", "ACCEPTED", "FAILED"
-    ]
+    status: Literal["ASSIGNED", "REGISTERED", "IN_PROGRESS", "ACCEPTED", "FAILED"]
     | None = None,
     day: Annotated[date | None, Query(alias="date")] = None,
 ):
