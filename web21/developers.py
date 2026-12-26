@@ -24,8 +24,8 @@ DOCS_FRESH = timedelta(minutes=30)
 class Problem(HTTPException):
     """An error the UI and API clients translate by its code."""
 
-    def __init__(self, status: int, code: str, message: str):
-        super().__init__(status, {"code": code, "message": message})
+    def __init__(self, status: int, code: str, message: str, headers=None, **extra):
+        super().__init__(status, {"code": code, "message": message, **extra}, headers)
 
 
 def actor(request):
@@ -75,8 +75,9 @@ def check_scopes(state, scopes, *, sandbox=False):
     rows = catalog(state)
     if any(row.get("locked") and key not in scopes for key, row in rows.items()):
         raise HTTPException(422, "Missing required permission")
-    # apps:manage belongs to the first-party docs client, which is not registered here.
-    unknown = set(scopes) - (set(rows) - {"apps:manage"})
+    # apps:manage belongs to the first-party clients, which are not registered here;
+    # school:students:read is only granted by an administrator to a mini-app.
+    unknown = set(scopes) - (set(rows) - {"apps:manage", "school:students:read"})
     if unknown and sandbox:
         # A declared action works with test clients before it is reviewed.
         unknown -= {
@@ -154,6 +155,8 @@ def present(db, row):
         if key in row
     }
     item["id"] = row["_id"]
+    if mini := row.get("mini"):
+        item["mini"] = {k: mini.get(k) for k in ("source", "url", "slug", "status")}
     item["icon_url"] = "/api/icons/" + row["_id"] if row.get("icon") else ""
     item["testers"] = [
         {

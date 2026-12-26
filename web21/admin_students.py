@@ -21,6 +21,7 @@ from .administration import (
     student_search,
 )
 from .directory import parallel_kind, parallel_query
+from .mini_state import end_mini
 from .sessions import now
 
 router = APIRouter(prefix="/api/admin")
@@ -369,6 +370,7 @@ def change(key: str, payload: StudentChange, request: Request):
         db.web_logins.delete_many({"nickname": user["nickname"]})
         db.web_handoffs.delete_many({"subject": uid})
         db.web_links.delete_many({"subject": uid})
+        end_mini(db, user_id=uid)
         db.web_onboarding.delete_many(
             {"nickname": user["nickname"], "status": "pending"}
         )

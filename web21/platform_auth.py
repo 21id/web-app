@@ -93,14 +93,15 @@ def require(scope):
 
 
 def docs_client(request: Request):
-    """`apps:manage` works only for the first-party docs client."""
+    """`apps:manage` works only for the first-party docs and CLI clients."""
     state = request.app.state
+    cli = getattr(state.settings, "cli_client_id", "21id-cli")
     claims = introspect(state, bearer_token(request))
     user = student(state.db, claims.get("sub")) if claims else None
     if not user:
         raise Problem(401, "invalid_token", "A valid access token is required")
-    if claims["client_id"] != state.settings.docs_client_id:
-        raise Problem(403, "client_not_allowed", "Only the 21ID docs may manage apps")
+    if claims["client_id"] not in (state.settings.docs_client_id, cli):
+        raise Problem(403, "client_not_allowed", "This client may not manage apps")
     if "apps:manage" not in scopes_of(claims):
         raise Problem(403, "insufficient_scope", "Permission apps:manage is required")
     request.state.actor = user["_id"]

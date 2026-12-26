@@ -3,6 +3,7 @@
 import json
 import re
 import threading
+import time
 from datetime import date
 from typing import Annotated, Literal
 from uuid import UUID
@@ -29,6 +30,8 @@ SELF = {
 # Not used by 21ID, so never passed through or stored.
 HIDDEN = ("expValue", "level", "expToNextLevel")
 _login_lock = threading.Lock()
+# After a failed sign-in, waiting callers give up at once instead of queueing to retry.
+LOGIN_PAUSE = 10
 
 
 def _grant(settings, form):
@@ -51,6 +54,8 @@ def session_token(state, expired=None):
         session = getattr(state, "school_session", None)
         if session and session[0] != expired:
             return session[0]
+        if time.monotonic() < getattr(state, "school_login_after", 0):
+            raise httpx.ConnectError("School 21 sign-in recently failed")
         settings = state.settings
         if session:
             try:
@@ -61,14 +66,18 @@ def session_token(state, expired=None):
                 return state.school_session[0]
             except httpx.HTTPError, ValueError, KeyError:
                 pass  # The refresh token expired too.
-        state.school_session = _grant(
-            settings,
-            {
-                "grant_type": "password",
-                "username": settings.s21api_login,
-                "password": settings.s21api_password,
-            },
-        )
+        try:
+            state.school_session = _grant(
+                settings,
+                {
+                    "grant_type": "password",
+                    "username": settings.s21api_login,
+                    "password": settings.s21api_password,
+                },
+            )
+        except httpx.HTTPError, ValueError, KeyError:
+            state.school_login_after = time.monotonic() + LOGIN_PAUSE
+            raise
         return state.school_session[0]
 
 
@@ -98,6 +107,11 @@ def call(request, path, params=None, *, actor=None):
     state = request.app.state
     if actor is None:
         actor = current(request)[2]["_id"]
+    return fetch(state, path, params, throttle="school:" + str(actor))
+
+
+def fetch(state, path, params=None, *, throttle=None):
+    """One School 21 read with the service account; callers own authorization."""
     settings = state.settings
     if not (settings.s21api_login and settings.s21api_password):
         raise HTTPException(503, "School 21 API is not configured")
@@ -108,7 +122,8 @@ def call(request, path, params=None, *, actor=None):
         raise HTTPException(400, "Invalid School 21 path")
     base = httpx.URL(settings.s21api_base_url.rstrip("/"))
     url = base.copy_with(path=base.path + "/" + "/".join(segments))
-    limited(state, "school:" + str(actor), 1)
+    if throttle:
+        limited(state, throttle, 1)
     try:
         token = session_token(state)
         data = _fetch(url, params, token)

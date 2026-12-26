@@ -16,7 +16,8 @@ from redis.exceptions import RedisError
 
 from . import face_engine, security_events
 from .client_ip import client_ip, ip_group
-from .sessions import attach, current, now, require_recent, session
+from .mini_state import end_mini
+from .sessions import attach, current, now, require_recent, revoke_cli, session
 
 router = APIRouter(prefix="/api")
 FLOW_COOKIE = "__Host-21flow"
@@ -334,6 +335,11 @@ def link(request: Request):
     limited(state, "link:" + str(user["_id"]), 10)
     token = secrets.token_urlsafe(32)
     expires = now() + timedelta(minutes=3)
+    try:
+        revoke_cli(state, user["_id"])
+    except httpx.HTTPError:
+        raise HTTPException(502, "Cannot end CLI access. Try again.") from None
+    end_mini(state.db, user_id=user["_id"])
     state.db.web_links.delete_many({"subject": user["_id"]})
     state.db.web_links.insert_one(
         {"_id": digest(token), "subject": user["_id"], "expires_at": expires}

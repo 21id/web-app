@@ -10,6 +10,8 @@ from fastapi import HTTPException, Request, Response
 from pymongo.errors import DuplicateKeyError
 
 from . import security_events
+from .apps import CONSENTS
+from .mini_state import end_mini
 from .security import Login, verify
 
 COOKIE = "__Host-21id"
@@ -175,6 +177,19 @@ def require_recent(request: Request):
     return user
 
 
+def revoke_cli(state, user_id):
+    """Revoke the CLI's consent and with it its tokens, which can deploy code."""
+    response = state.hydra.delete(
+        CONSENTS,
+        params={
+            "subject": str(user_id),
+            "client": getattr(state.settings, "cli_client_id", "21id-cli"),
+        },
+    )
+    if not response.is_success and response.status_code != 404:
+        response.raise_for_status()
+
+
 def end_all(state, user):
     """Remove the account from every device, pending sign-in and OAuth login session."""
     db = state.db
@@ -186,6 +201,7 @@ def end_all(state, user):
         )
         if not response.is_success and response.status_code != 404:
             response.raise_for_status()
+        revoke_cli(state, uid)
     except httpx.HTTPError:
         logging.getLogger(__name__).warning("OAuth login sessions were not ended")
         raise HTTPException(
@@ -200,6 +216,7 @@ def end_all(state, user):
     db.web_devices.delete_many({"members": {}})
     db.web_handoffs.delete_many({"subject": uid})
     db.web_links.delete_many({"subject": uid})
+    end_mini(db, user_id=uid)
     if user.get("nickname"):
         db.web_logins.delete_many({"nickname": user["nickname"]})
     db.auth_qr.update_many(

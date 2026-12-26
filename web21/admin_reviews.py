@@ -70,7 +70,8 @@ def counts(request: Request):
         community_suggestions=db.community_suggestions.count_documents(
             {"status": "pending"}
         ),
-        reports=len(db.peer_reports.distinct("sender_id", {"resolved_at": None})),
+        reports=len(db.peer_reports.distinct("sender_id", {"resolved_at": None}))
+        + len(db.mini_reports.distinct("app_id", {"open": True})),
     )
 
 
@@ -204,7 +205,37 @@ def reports(request: Request, after: str = "", limit: int = Query(40, ge=1, le=1
     return dict(
         items=[present(key) for key in page[:limit]],
         next=next_offset(start, limit, page),
+        mini_apps=mini_app_reports(db),
     )
+
+
+def mini_app_reports(db):
+    """Open reports of mini-apps, grouped by app."""
+    grouped: dict = {}
+    for row in db.mini_reports.find({"open": True}).sort("created_at", -1).limit(500):
+        grouped.setdefault(row["app_id"], []).append(row)
+    names = nicknames(db, {r["user_id"] for rows in grouped.values() for r in rows})
+    apps = {
+        a["_id"]: a.get("name", "")
+        for a in db.web_apps.find({"_id": {"$in": list(grouped)}}, {"name": 1})
+    }
+    return [
+        {
+            "app_id": app_id,
+            "name": apps.get(app_id, ""),
+            "count": len(rows),
+            "entries": [
+                {
+                    "id": r["_id"],
+                    "reporter": names.get(r["user_id"], ""),
+                    "reason": r["reason"],
+                    "created_at": r["created_at"],
+                }
+                for r in rows[:20]
+            ],
+        }
+        for app_id, rows in grouped.items()
+    ]
 
 
 @router.post("/reports/{sender_id}/resolve")

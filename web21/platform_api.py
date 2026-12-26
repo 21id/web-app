@@ -19,6 +19,8 @@ from . import (
     delegated_messages,
     developers,
     directory,
+    mini_apps,
+    mini_domains,
     students,
 )
 from .apps import client_path
@@ -326,11 +328,16 @@ def sandbox_message(
     return {"id": str(payload.idempotency_key), "status": "accepted", "text": text}
 
 
-# App management for the docs console: the portal's own handlers.
+# App management for the docs console and the CLI: the portal's own handlers.
 
 for method, path, handler, status in (
     ("GET", "", developers.list_apps, 200),
     ("POST", "", developers.create, 200),
+    ("GET", "/{key}/mini", mini_apps.get_settings, 200),
+    ("GET", "/{key}/domains", mini_domains.list_domains, 200),
+    ("POST", "/{key}/domains", mini_domains.add, 200),
+    ("POST", "/{key}/domains/{domain}/verify", mini_domains.verify, 200),
+    ("DELETE", "/{key}/domains/{domain}", mini_domains.remove, 204),
     ("PUT", "/{key}", developers.edit, 200),
     ("POST", "/{key}/secret", developers.rotate_secret, 200),
     ("GET", "/{key}/consent-preview", developers.consent_preview, 200),

@@ -34,6 +34,12 @@ from . import (
     issuance,
     issuance_keys,
     join_links,
+    mini_admin,
+    mini_apps,
+    mini_domains,
+    mini_hosting,
+    mini_launch,
+    mini_runtime,
     onboarding,
     onboarding_steps,
     peers,
@@ -91,6 +97,7 @@ async def lifespan(app: FastAPI):
             delegated_messages,
             security_events,
             face,
+            mini_apps,
         ):
             if hasattr(module, "indexes"):
                 await module.indexes(state.db)
@@ -128,10 +135,12 @@ async def lifespan(app: FastAPI):
             if config.multicard_live_enabled
             else None
         )
+        reverification = asyncio.create_task(mini_domains.reverify_loop(state, stopped))
         try:
             yield
         finally:
             stopped.set()
+            await reverification
             if reconciliation is not None:
                 await reconciliation
             state.s3.close()
@@ -174,6 +183,12 @@ for module in (
     platform_api,
     delegated_messages,
     security_events,
+    mini_apps,
+    mini_domains,
+    mini_launch,
+    mini_runtime,
+    mini_admin,
+    mini_hosting,
 ):
     app.include_router(module.router)
 app.post("/api/login")(login)
@@ -190,14 +205,22 @@ async def guard(request: Request, call_next):
             "/api/room-identity/frame",
             "/api/room-identity/issue",
         )
-        # Bearer-only API: no portal cookie, so no CSRF header either.
-        and not request.url.path.startswith("/api/v1/")
+        # Bearer-only APIs: no portal cookie, so no CSRF header either.
+        and not request.url.path.startswith(("/api/v1/", "/api/internal/"))
         and request.method != "GET"
         and request.headers.get("X-21ID") != "1"
     ):
         return JSONResponse({"detail": "Missing request header"}, status_code=403)
     response = await call_next(request)
-    response.headers["Cache-Control"] = "no-store"
+    path = request.url.path
+    public = path in ("/api/public/mini-apps", mini_launch.JWKS_PATH)
+    response.headers["Cache-Control"] = (
+        "public, max-age=60" if public and response.status_code == 200 else "no-store"
+    )
+    if path == "/api/public/mini-apps":
+        response.headers["Access-Control-Allow-Origin"] = (
+            request.app.state.settings.mini_public_origin
+        )
     return response
 
 
@@ -417,4 +440,5 @@ def revoke_grant(key: str, request: Request):
     app.state.db.web_disconnected.replace_one(
         {"_id": str(uid) + ":" + key}, {"at": now()}, upsert=True
     )
+    mini_apps.disconnect(app.state.db, uid, key)
     audit(request, uid, "oauth.consent.revoke", app=key)

@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pymongo.errors import DuplicateKeyError
 
 from . import apps, cards, developers, security_events, sessions
+from .mini_state import end_mini
 from .sessions import current, now
 
 router = APIRouter(prefix="/api/admin")
@@ -658,6 +659,8 @@ def review(
         raise revision_changed()
     if action in ("reject", "suspend", "accept-change"):
         state.db.web_test_tokens.delete_one({"_id": str(key)})
+    if action in ("reject", "suspend"):
+        end_mini(state.db, app_id=str(key))
     after = state.db.web_apps.find_one({"_id": str(key)}) or {}
     fields = ("status", "security_reviewed", *apps.Application.model_fields)
     diff = changes(row, {f: after[f] for f in fields if f in after})
