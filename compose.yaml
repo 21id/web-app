@@ -16,7 +16,8 @@ services:
     mem_limit: 1g
     cpus: 2
     pids_limit: 256
-    networks: [identity]
+    # runtime: only the mini-app host shares it, for /api/internal/mini/.
+    networks: [identity, runtime]
     restart: unless-stopped
   web-ui:
     build:
@@ -30,3 +31,7 @@ networks:
   identity:
     external: true
     name: 21id
+  # docker network create 21id-internal
+  runtime:
+    external: true
+    name: 21id-internal

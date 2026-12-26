@@ -58,3 +58,15 @@ class Settings(BaseSettings):
     s21api_login: str = ""
     s21api_password: str = ""
     school_privileged_reads: bool = False
+    # Mini-apps. Empty token or key keeps the runtime API or launches closed.
+    mini_runtime_token: str = ""
+    mini_launch_private_key: str = ""
+    mini_launch_previous_public_keys: str = ""
+    mini_issuer: str = "https://app.21id.uz"
+    mini_hosting_domain: str = "21app.uz"
+    mini_apps_host_ips: str = ""
+    mini_host_url: str = ""
+    # For the host's owner API; 32+ characters, different from the runtime token.
+    host_internal_token: str = ""
+    cli_client_id: str = "21id-cli"
+    mini_public_origin: str = "https://21id.uz"

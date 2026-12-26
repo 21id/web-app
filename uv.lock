@@ -851,6 +851,7 @@ source = { virtual = "." }
 dependencies = [
     { name = "boto3" },
     { name = "cryptography" },
+    { name = "dnspython" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "opencv-python-headless" },
@@ -874,6 +875,7 @@ dev = [
 requires-dist = [
     { name = "boto3" },
     { name = "cryptography", specifier = ">=51.0.1" },
+    { name = "dnspython", specifier = ">=2.8.0" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "opencv-python-headless", specifier = ">=5.1.0.95" },
