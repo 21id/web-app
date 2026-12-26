@@ -84,7 +84,6 @@ def test_student_filters_combine_and_page(admin):
             "$set": {
                 "wave_name": "25_01_SAM",
                 "parallel": "Core program",
-                "school_status": "ACTIVE",
             }
         },
     )
@@ -95,11 +94,10 @@ def test_student_filters_combine_and_page(admin):
             campus={"short_name": "SAM"},
             wave_name="25_01_SAM",
             parallel="I_SAM_1_010125",
-            school_status="ACTIVE",
         )
     ).inserted_id
     path = "/api/admin/students"
-    both = c.get(path, params={"campus": "SAM", "school_status": "ACTIVE"}).json()
+    both = c.get(path, params={"campus": "SAM", "wave": "25_01_SAM"}).json()
     assert both["total"] == 2
     one = c.get(
         path,

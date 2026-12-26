@@ -50,7 +50,6 @@ def summary(user, profile):
         campus=(user.get("campus") or {}).get("short_name", ""),
         wave=user.get("wave_name") or "",
         parallel=parallel_kind(user.get("parallel")),
-        school_status=user.get("school_status"),
         school_synced_at=user.get("school_synced_at"),
     )
 
@@ -62,7 +61,6 @@ def students(
     campus: str = Query("", max_length=80),
     wave: str = Query("", max_length=80),
     parallel: Literal["intensive", "core"] | None = None,
-    school_status: str = Query("", max_length=80),
     after: str = "",
     limit: int = Query(40, ge=1, le=100),
 ):
@@ -75,9 +73,6 @@ def students(
         query["wave_name"] = wave
     if parallel:
         query["parallel"] = parallel_query(parallel)
-    if school_status:
-        # "unknown" selects students who were never synced.
-        query["school_status"] = None if school_status == "unknown" else school_status
     total = db.user.count_documents(query)
     page = {**query, "_id": {"$gt": oid(after)}} if after else query
     rows = list(db.user.find(page).sort("_id", 1).limit(limit + 1))
@@ -117,10 +112,6 @@ def facets(request: Request):
         for r in count(campus="$campus.short_name")
         if r["_id"].get("campus")
     ]
-    statuses = [
-        dict(value=r["_id"].get("status") or "unknown", count=r["count"])
-        for r in count(status="$school_status")
-    ]
     return dict(
         campuses=sorted(campuses, key=lambda r: r["value"]),
         waves=sorted(waves, key=lambda r: (r["campus"] or "", r["value"])),
@@ -131,7 +122,6 @@ def facets(request: Request):
             )
             for kind in ("intensive", "core")
         ],
-        school_statuses=statuses,
     )
 
 

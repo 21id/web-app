@@ -5343,17 +5343,6 @@
             }
           },
           {
-            "name": "school_status",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "maxLength": 80,
-              "default": "",
-              "title": "School Status"
-            }
-          },
-          {
             "name": "after",
             "in": "query",
             "required": false,

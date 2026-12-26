@@ -46,7 +46,6 @@ def person(key, nickname, telegram_id, **extra):
         },
         "wave_name": "24_01_TAS",
         "parallel": "Core program",
-        "school_status": "ACTIVE",
         "communities": [],
         "language": "en",
         "search_enabled_at": datetime.now(UTC) - timedelta(days=1),
@@ -575,7 +574,7 @@ def test_admin_status_sync(admin, db):
 
     assert eventually(finished, timeout=60)["status"] == "done"
     user = db.user.find_one({"_id": BOB["_id"]})
-    assert (user["wave_name"], user["school_status"]) == ("25_09_TAS", "FROZEN")
+    assert user["wave_name"] == "25_09_TAS"
 
 
 def test_search_visibility(db):

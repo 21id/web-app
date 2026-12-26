@@ -212,7 +212,6 @@ def my_school(
         "wave": user.get("wave_name") or None,
         "parallel": directory.parallel_kind(user.get("parallel")),
         "tribe": directory.tribes_of(request.app.state.db, [user]).get(user["_id"]),
-        "school_status": user.get("school_status"),
     }
 
 
@@ -301,7 +300,6 @@ def sandbox_school(app: Annotated[dict, Depends(sandbox("school:read"))]):
         "wave": "SANDBOX",
         "parallel": "core",
         "tribe": "Sandbox Tribe",
-        "school_status": "ACTIVE",
     }
 
 
