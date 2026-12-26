@@ -100,6 +100,7 @@ def certs(directory: str, hosts: list[str]) -> None:
 def context() -> ssl.SSLContext:
     directory = Path(os.environ["E2E_CERTS"])
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(directory / "server.pem", directory / "server.key")
     return tls
 
