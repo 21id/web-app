@@ -9,8 +9,8 @@
 .scope-title { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; overflow-wrap: anywhere; }
 .scope-reason { padding-inline-start: 31px; }
 .scope-item.unavailable { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; }
-.chip.sensitive { color: #ffd397; border-color: #6e5225; background: #362a16; }
-.chip.danger-chip { color: var(--danger); border-color: #753c47; background: #49232c; }
+.chip.sensitive { color: var(--warn); border-color: var(--warn-line); background: var(--warn-bg); }
+.chip.danger-chip { color: var(--danger); border-color: var(--danger-line); background: var(--danger-bg); }
 .consent-preview { position: sticky; top: 16px; display: grid; gap: 12px; padding: 20px; border: 1px solid var(--accent-line); border-radius: 17px; background: var(--background); overflow-wrap: anywhere; }
 .consent-preview h3 { margin: 0; }
 .consent-preview ul, .permission-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }

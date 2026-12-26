@@ -147,7 +147,7 @@ a.manage-link {
 .print-preview {
   padding: 18px;
   border-radius: 16px;
-  background: linear-gradient(110deg, #132e44, #203239);
+  background: linear-gradient(110deg, var(--identity), var(--surface));
   overflow-wrap: anywhere;
   gap: 18px;
 }
