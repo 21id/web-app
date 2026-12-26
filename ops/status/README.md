@@ -45,6 +45,14 @@ Status Pages -> New status page, slug `default`. Add the monitors above to one g
 page's domain name to `STATUS_HOST` so the root address shows it. Do not show monitor URLs or
 internal service names on the public page.
 
+## Branding
+
+In **Edit Status Page**:
+
+1. Click the logo and upload [`icon.png`](icon.png), the 21ID logo padded to a square so Kuma does not squeeze it.
+2. Paste [`custom.css`](custom.css) into **Custom CSS**.
+3. Set **Theme** to Auto, save, and look at the page in light and dark.
+
 ## Posting an incident
 
 Open the status page while signed in, choose **Edit Status Page** -> **Create Incident**. Give a
