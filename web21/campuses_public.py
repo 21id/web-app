@@ -235,7 +235,9 @@ def headers(request: Request, response):
     if response.status_code == 200:
         response.headers["Cache-Control"] = f"public, max-age={TTL}"
     origin = request.headers.get("Origin")
-    if origin in ORIGINS:
+    # MINI_PUBLIC_ORIGIN is where this deployment serves the public site.
+    site = getattr(request.app.state.settings, "mini_public_origin", None)
+    if origin and origin in (*ORIGINS, site):
         response.headers["Access-Control-Allow-Origin"] = origin
     response.headers["Vary"] = "Origin"
 

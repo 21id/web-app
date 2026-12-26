@@ -64,3 +64,13 @@ def test_small_groups_are_hidden_and_counts_are_cached(client):
     again = client.get("/api/public/campuses", headers={"Origin": "https://evil.test"})
     assert again.json() == body
     assert "Access-Control-Allow-Origin" not in again.headers
+
+
+def test_the_configured_public_site_may_read_the_numbers(client):
+    app.state.campuses_cache = None
+    app.state.settings.mini_public_origin = "http://localhost:8103"
+    app.state.settings.docs_origin = "https://docs.21id.uz"
+    response = client.get(
+        "/api/public/campuses", headers={"Origin": "http://localhost:8103"}
+    )
+    assert response.headers["Access-Control-Allow-Origin"] == "http://localhost:8103"
