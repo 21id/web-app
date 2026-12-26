@@ -269,14 +269,14 @@ def _announce(db, request, response, user, method):
     token = request.cookies.get(DEVICE_COOKIE, "")
     if len(token) != 43:
         token = secrets.token_urlsafe(32)
-    response.set_cookie(
-        DEVICE_COOKIE,
-        token,
-        max_age=DEVICE_AGE,
-        secure=True,
-        httponly=True,
-        samesite="lax",
-    )
+        response.set_cookie(
+            DEVICE_COOKIE,
+            token,
+            max_age=DEVICE_AGE,
+            secure=True,
+            httponly=True,
+            samesite="lax",
+        )
     known = db.web_known_browsers.update_one(
         {"_id": hashlib.sha256(f"{token}:{user['_id']}".encode()).hexdigest()},
         {"$set": {"expires_at": now() + timedelta(seconds=DEVICE_AGE)}},
