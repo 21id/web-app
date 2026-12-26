@@ -28,7 +28,7 @@ export function isLocale(value: unknown): value is Locale {
 }
 
 /** Browser-derived fallback, used when no valid account language applies (e.g. logged out). Nothing account-specific is stored in the browser. */
-export function browserLocale(): Locale {
+function browserLocale(): Locale {
   const browser = (navigator.language || 'en').slice(0, 2).toLowerCase()
   return isLocale(browser) ? browser : 'en'
 }

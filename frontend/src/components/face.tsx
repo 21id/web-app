@@ -72,7 +72,7 @@ const failures: Record<string, { message: string; tips?: (keyof typeof tips)[] }
   account_unavailable: { message: 'This account can’t sign in with Face ID.' },
 }
 
-export type FaceProblem = {
+type FaceProblem = {
   /** English source text, translated at render time. */
   message: string
   values?: Record<string, number>
@@ -103,7 +103,7 @@ export function faceProblem(error: unknown): FaceProblem {
   }
 }
 
-export function FaceHelp({ problem }: { problem: FaceProblem }) {
+function FaceHelp({ problem }: { problem: FaceProblem }) {
   const t = useT()
   return <div className="notice face-help" role="alert">
     <strong>{t(problem.message, problem.values)}</strong>
@@ -111,7 +111,7 @@ export function FaceHelp({ problem }: { problem: FaceProblem }) {
   </div>
 }
 
-export type CameraProblem = 'unsupported' | 'denied' | 'missing' | 'busy'
+type CameraProblem = 'unsupported' | 'denied' | 'missing' | 'busy'
 
 export function cameraProblem(error: unknown): CameraProblem {
   const name = error instanceof Error ? error.name : ''
@@ -127,7 +127,7 @@ const cameraHelp: Record<CameraProblem, { message: string; tips: string[] }> = {
   busy: { message: 'Your camera couldn’t start.', tips: ['Close other apps that use the camera, then try again.'] },
 }
 
-export function CameraHelp({ problem, retry }: { problem: CameraProblem; retry: () => void }) {
+function CameraHelp({ problem, retry }: { problem: CameraProblem; retry: () => void }) {
   const t = useT()
   const { message, tips } = cameraHelp[problem]
   return <div className="notice face-help" role="alert">

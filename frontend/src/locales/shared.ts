@@ -1,5 +1,4 @@
 const ru: Record<string, string> = {
-  'Close': 'Закрыть',
   'Saved': 'Сохранено',
   'Loading…': 'Загрузка…',
   'Save grouping': 'Сохранить группу',
@@ -40,7 +39,6 @@ const ru: Record<string, string> = {
   'Configure tribe artwork': 'Настроить изображение трайба',
   'Name': 'Название',
   'Type': 'Тип',
-  'Communities': 'Сообщества',
   'Campus': 'Кампус',
   'Tribe name': 'Название трайба',
   'Color': 'Цвет',
@@ -64,7 +62,6 @@ const ru: Record<string, string> = {
 }
 
 const uz: Record<string, string> = {
-  'Close': 'Yopish',
   'Saved': 'Saqlandi',
   'Loading…': 'Yuklanmoqda…',
   'Save grouping': 'Guruhni saqlash',
@@ -105,7 +102,6 @@ const uz: Record<string, string> = {
   'Configure tribe artwork': 'Tribe tasvirini sozlash',
   'Name': 'Nomi',
   'Type': 'Turi',
-  'Communities': 'Hamjamiyatlar',
   'Campus': 'Kampus',
   'Tribe name': 'Tribe nomi',
   'Color': 'Rang',
@@ -129,7 +125,6 @@ const uz: Record<string, string> = {
 }
 
 const uz_new: Record<string, string> = {
-  'Close': 'Yopiş',
   'Saved': 'Saqlandi',
   'Loading…': 'Yuklanmoqda…',
   'Save grouping': 'Guruhni saqlaş',
@@ -170,7 +165,6 @@ const uz_new: Record<string, string> = {
   'Configure tribe artwork': 'Tribe tasvirini sozlaş',
   'Name': 'Nomi',
   'Type': 'Turi',
-  'Communities': 'Hamjamiyatlar',
   'Campus': 'Kampus',
   'Tribe name': 'Tribe nomi',
   'Color': 'Rang',
@@ -194,7 +188,6 @@ const uz_new: Record<string, string> = {
 }
 
 const tg: Record<string, string> = {
-  'Close': 'Пӯшидан',
   'Saved': 'Захира шуд',
   'Loading…': 'Бор мешавад…',
   'Save grouping': 'Захира кардани гурӯҳ',
@@ -235,7 +228,6 @@ const tg: Record<string, string> = {
   'Configure tribe artwork': 'Танзими тасвири трайб',
   'Name': 'Ном',
   'Type': 'Навъ',
-  'Communities': 'Ҷамоатҳо',
   'Campus': 'Кампус',
   'Tribe name': 'Номи трайб',
   'Color': 'Ранг',

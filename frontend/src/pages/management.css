@@ -1,7 +1,6 @@
 .manage-tabs,
 .manage-actions,
 .manage-line,
-.manage-link,
 .print-preview {
   display: flex;
   align-items: center;
@@ -55,35 +54,9 @@
   background: var(--accent);
   border-color: var(--accent);
 }
-.manage-link {
-  background: transparent;
-  border: 0;
-  color: inherit;
-  width: 100%;
-  text-align: left;
-  min-height: 44px;
-  padding: 0;
-}
-a.manage-link {
-  padding: 18px;
-  border-radius: 18px;
-  background: var(--surface);
-}
-.manage-link strong {
-  flex: 1;
-  min-width: 90px;
-  overflow-wrap: anywhere;
-}
-.manage-link > svg,
 .manage-line > svg {
   color: var(--accent-text);
 }
-.manage-link .avatar {
-  width: 46px;
-  height: 46px;
-  font-size: 1rem;
-}
-.manage-link small,
 .manage-log small {
   display: block;
   color: var(--muted);
@@ -195,9 +168,6 @@ a.manage-link {
 .manage-tabs,
 .manage-actions {
   min-width: 0;
-}
-.manage-link small {
-  overflow-wrap: anywhere;
 }
 
 .management-page {

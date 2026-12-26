@@ -35,7 +35,6 @@
 .skeleton-tiles b:last-child { width: 75%; height: 8px; }
 .skeleton-panels { gap: 14px; }
 .skeleton-panels .skeleton-item { min-height: 148px; align-content: center; }
-.skeleton-shell { grid-column: 1 / -1; }
 @media (max-width: 520px) { .skeleton-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 @media (prefers-reduced-motion: reduce) {

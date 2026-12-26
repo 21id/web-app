@@ -9,7 +9,7 @@ import { AudiencePicker, TelegramPreview, useAudienceSummary } from './message-p
 import { MessageStatus } from './messages'
 import { Failure, Loaded, useAction, useResource } from './shared'
 
-export const textLimit = 3500
+const textLimit = 3500
 const tabNames: Record<MessageLang, string> = { en: 'EN', ru: 'RU', uz: 'UZ', uz_new: 'UZ new', tg: 'TG' }
 const length = (text: string) => [...text].length
 
@@ -22,7 +22,7 @@ const buttonOf = (draft: Draft): MessageButton | null => draft.url.trim() ? { ur
 const bodyOf = (draft: Draft) => ({ title: draft.title.trim(), texts: filled(draft.texts), button: buttonOf(draft), audience: draft.audience })
 
 /** What has to be fixed before the server will accept the draft. */
-export function problemsOf(draft: Draft) {
+function problemsOf(draft: Draft) {
   const problems: string[] = []
   if (!draft.title.trim()) problems.push('Give the message a title.')
   const texts = Object.values(filled(draft.texts))
@@ -34,7 +34,7 @@ export function problemsOf(draft: Draft) {
 }
 
 /** Only what differs is sent: a sent message must not receive its unchanged content again. */
-export function changesOf(row: Broadcast, draft: Draft) {
+function changesOf(row: Broadcast, draft: Draft) {
   const before = bodyOf(draftOf(row))
   const after = bodyOf(draft)
   return Object.fromEntries(Object.entries(after).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key as keyof typeof before])))

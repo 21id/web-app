@@ -14,8 +14,6 @@ export interface ScopeInfo {
   provider: { app_id: string; name: string } | null
 }
 
-export type AppStatus = 'pending' | 'approving' | 'editing' | 'approved' | 'rejected' | 'suspended'
-
 /** Developer-facing app row: the shared Application plus the registration fields of the platform API. */
 export type DeveloperApp = Application & {
   privacy_url?: string
@@ -61,7 +59,7 @@ export interface ApiKey {
 
 export type Environment = 'test' | 'production'
 
-export interface MessageLimits {
+interface MessageLimits {
   limits: { per_sender: number; per_app: number; per_recipient: number }
   used_today: number
 }

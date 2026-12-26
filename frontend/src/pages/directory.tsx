@@ -12,7 +12,7 @@ export interface StudentRow { nickname: string; photo_url: string | null; campus
 type Facet = { value: string; count: number }
 interface Facets { campuses: Facet[]; waves: Facet[]; tribes: Facet[] }
 
-export const filterKeys = ['q', 'campus', 'wave', 'tribe', 'parallel'] as const
+const filterKeys = ['q', 'campus', 'wave', 'tribe', 'parallel'] as const
 export type Filters = Record<typeof filterKeys[number], string>
 export const parallelNames: Record<string, string> = { intensive: 'Intensive', core: 'Core program' }
 

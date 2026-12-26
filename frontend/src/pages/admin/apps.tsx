@@ -10,7 +10,7 @@ import { Form, Loaded, Log, Pager, ReasonDialog, Tabs, useAction, useRefreshCoun
 import { Managers } from './managers'
 
 type Value = string | boolean | string[] | Record<string, string> | null
-export type ManagedApp = Application & {
+type ManagedApp = Application & {
   owner: boolean
   managers: string[]
   activity: EventRow[]

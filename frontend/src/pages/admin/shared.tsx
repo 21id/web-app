@@ -11,7 +11,7 @@ import { Skeleton } from '../../components/skeleton'
 import '../../table.css'
 
 export const words = (value: string) => value.replace(/[-_]/g, ' ')
-export const sentence = (value: string) => value.charAt(0).toUpperCase() + value.slice(1)
+const sentence = (value: string) => value.charAt(0).toUpperCase() + value.slice(1)
 export const when = (value?: string | null) => value ? new Date(value).toLocaleString() : ''
 
 /** Lets a page refresh the navigation badges after it decides something. */
@@ -150,7 +150,7 @@ export function ReasonDialog({ title, note, confirm, required = true, submit, cl
   </Dialog>
 }
 
-export function Badge({ count }: { count?: number }) {
+function Badge({ count }: { count?: number }) {
   const t = useT()
   return count ? <span className="manage-badge" aria-label={t('{count} pending', { count })}>{count > 99 ? '99+' : count}</span> : null
 }

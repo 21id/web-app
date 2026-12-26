@@ -7,7 +7,7 @@ export type ApplicationInput = Required<Pick<DeveloperApp,
 export const steps = ['basics', 'addresses', 'permissions', 'review'] as const
 export type Step = typeof steps[number]
 
-export const maxScopes = 32
+const maxScopes = 32
 export const maxReason = 300
 
 const dnsLabel = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
@@ -29,11 +29,11 @@ export function needsReason(scope: string) {
   return scope !== 'openid' && scope !== 'profile' && scope !== 'offline_access'
 }
 
-export function validateBasics(input: ApplicationInput) {
+function validateBasics(input: ApplicationInput) {
   return input.name && input.description ? '' : 'Enter a name and description.'
 }
 
-export function validateAddresses(input: ApplicationInput) {
+function validateAddresses(input: ApplicationInput) {
   if (!domainPattern.test(input.domain)) return 'Use a plain DNS domain such as example.org.'
   if (!httpsUrl(input.url)) return 'Enter a valid HTTPS website URL.'
   if (!httpsUrl(input.redirect_uri) || !input.redirect_uri.startsWith(`https://${input.domain}/`)) {

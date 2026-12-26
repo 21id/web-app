@@ -6,7 +6,7 @@ import { Button, Dialog, Empty, ErrorMessage, Panel, Row } from '../components/u
 import { useLocale, useT } from '../i18n'
 import { actionLabel, deviceName, methodLabels } from './security-labels'
 
-export interface SecurityEvent { id: string; at: string; action: string; outcome: 'ok' | 'denied' | 'failed'; method: string | null; ip: string | null; user_agent: string | null }
+interface SecurityEvent { id: string; at: string; action: string; outcome: 'ok' | 'denied' | 'failed'; method: string | null; ip: string | null; user_agent: string | null }
 interface Block { id: string; kind: 'user' | 'app'; name: string; created_at: string }
 
 function useDate() {
@@ -15,7 +15,7 @@ function useDate() {
   return (value: string) => format.format(new Date(value))
 }
 
-export function EventList({ events }: { events: SecurityEvent[] }) {
+function EventList({ events }: { events: SecurityEvent[] }) {
   const t = useT()
   const date = useDate()
   if (!events.length) return <Empty icon={History} title={t('No activity yet.')} />

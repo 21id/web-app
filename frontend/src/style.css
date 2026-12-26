@@ -128,7 +128,7 @@ small { color: var(--muted); }
 .identity-portrait .photo-button:hover { background: var(--accent-line); }
 .identity-panel .handle { color: var(--identity-text); }
 .identity-tags { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 4px; }
-.identity-tags span, .icon-text { display: inline-flex; align-items: center; gap: 6px; color: var(--identity-text); font-size: .84rem; }
+.identity-tags span { display: inline-flex; align-items: center; gap: 6px; color: var(--identity-text); font-size: .84rem; }
 .profile-card-summary { display: flex; flex-direction: column; align-items: start; gap: 12px; }
 .profile-card-summary p { color: var(--muted); }
 .profile-card-summary .button { margin-top: auto; }
@@ -175,14 +175,8 @@ small { color: var(--muted); }
 .check-row:has(input:disabled) { cursor: default; }
 .check-row input:disabled + .check-control { opacity: .7; }
 .check-row small { display: block; font-size: .72rem; font-weight: 500; overflow-wrap: anywhere; }
-.scope-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .notice { background: var(--danger-bg); color: var(--danger); border: 1px solid var(--danger-line); border-radius: 10px; padding: 10px 13px; line-height: 1.5; margin-bottom: 14px; overflow-wrap: anywhere; }
 
-.app-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 245px), 1fr)); gap: 14px; }
-.app-tile { display: grid; align-content: start; gap: 11px; }
-.app-tile p { color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
-.app-tile > .button { justify-self: start; }
-.app-tile-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .back-link { color: var(--muted); display: inline-flex; gap: 7px; align-items: center; min-height: 44px; margin-bottom: 6px; }
 .back-link:hover { color: var(--text); }
 .stack { display: grid; gap: 14px; }
@@ -263,7 +257,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--field); 
   .profile-grid { grid-template-columns: 1fr; }
   .profile-card-summary .button { margin-top: 4px; }
   .identity-panel { min-height: 0; }
-  .field-grid, .scope-list { grid-template-columns: 1fr; }
+  .field-grid { grid-template-columns: 1fr; }
   .form input:not([type=checkbox]), .form textarea, .form select { font-size: 1rem; }
   .list-row { flex-wrap: wrap; }
   .row-actions { justify-content: start; }

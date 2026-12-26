@@ -152,7 +152,7 @@ export function StudentActions({ account, student, done }: { account: string; st
   </Panel>
 }
 
-export const studentTabs = [
+const studentTabs = [
   ['overview', 'Overview'], ['sign-ins', 'Sign-ins'], ['activity', 'Activity'], ['security', 'Security'], ['access', 'Apps and access'],
   ['communities', 'Communities'], ['messages', 'Messages'], ['cards', 'Cards'], ['notes', 'Notes'],
 ] as const

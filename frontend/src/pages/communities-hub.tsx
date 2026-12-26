@@ -15,8 +15,8 @@ export interface Community { id: string; title: string; description?: string; ca
 export interface Group { category: string; names?: Names; kind?: string | null; chats: { campuses?: string[] | null }[] }
 interface Chat { id: string; title: string }
 
-export const communityKeys = ['q', 'category', 'campus'] as const
-export type CommunityFilters = Record<typeof communityKeys[number], string>
+const communityKeys = ['q', 'category', 'campus'] as const
+type CommunityFilters = Record<typeof communityKeys[number], string>
 
 export function readCommunityFilters(search: string): CommunityFilters {
   const params = new URLSearchParams(search)

@@ -30,7 +30,7 @@ export const studentPath = (id: string, rest: string) => `/admin/students/${enco
 export const withReason = (path: string, reason: string) => `${path}?${new URLSearchParams({ reason })}`
 export const send = (account: string, path: string, method: Method, body?: unknown) => api(path, method, body, account)
 
-export function profileChanges(student: StudentDetails, form: FormData) {
+function profileChanges(student: StudentDetails, form: FormData) {
   const before = { name: student.name ?? '', surname: student.surname ?? '', phone_number: student.phone_number ?? '' }
   const changes: Record<string, string> = {}
   for (const [key, value] of Object.entries(before)) {

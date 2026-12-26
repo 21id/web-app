@@ -15,7 +15,7 @@ const invalidLink = 'This sign-in link is invalid. Get a new QR code from the ot
 export type QrRequest = QrPreview & { device?: string | null; ip?: string | null; city?: string | null; country?: string | null }
 export type ScopeInfo = { id: string; titles: Record<string, string>; sensitive?: boolean; provider?: { name: string } | null }
 /** Why a code can no longer be used. */
-export type QrClosed = 'expired' | 'used'
+type QrClosed = 'expired' | 'used'
 
 export function qrClosed(error: unknown): QrClosed | undefined {
   const code = error instanceof RequestError ? error.code : undefined

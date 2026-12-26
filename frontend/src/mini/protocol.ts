@@ -16,7 +16,7 @@ export function frameOrigin(url: string, self: { origin: string; hostname: strin
   return target.origin
 }
 
-export type MiniMessage = { type: 'ready' } | { type: 'close' } | { type: 'refresh' } | { type: 'open-link'; url: string }
+type MiniMessage = { type: 'ready' } | { type: 'close' } | { type: 'refresh' } | { type: 'open-link'; url: string }
 
 /** Accepts a message only from the app's own window on its own origin. */
 export function readMessage(event: { source: unknown; origin: string; data: unknown }, frame: unknown, origin: string): MiniMessage | null {

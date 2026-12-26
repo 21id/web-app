@@ -33,7 +33,7 @@ function sample(image: HTMLImageElement): string | undefined {
   return total ? `rgb(${[red, green, blue].map(channel => Math.round(channel / total)).join(' ')})` : undefined
 }
 
-export interface Glyph { slug: string; name: string; icon_url?: string | null }
+interface Glyph { slug: string; name: string; icon_url?: string | null }
 
 /** `--app` for a card or tile: from the icon once it loads, otherwise from the app's short name. */
 export function useAppColour({ slug, icon_url }: Glyph) {

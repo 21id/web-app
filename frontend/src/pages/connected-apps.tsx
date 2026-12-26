@@ -9,7 +9,7 @@ import { useLocale, useT } from '../i18n'
 import { formatDate, LoadState, useResource } from './developer-ui'
 import { MiniConsents } from '../mini/consents'
 
-export interface ConnectedApp extends ConnectedGrant {
+interface ConnectedApp extends ConnectedGrant {
   /** Holds live permissions; otherwise the student only signed in with it. */
   access: boolean
 }

@@ -8,7 +8,7 @@ import { Form, Loaded, Pager, useResource, useSearchState, when } from './shared
 const methods: Record<string, string> = {
   email: 'School email', telegram: 'Telegram', tg_push: 'Telegram confirmation', passkey: 'Passkey', id_card: 'ID card', face: 'Face ID', qr: 'QR code', terminal: 'Terminal',
 }
-export const outcomes: Record<SignInEvent['outcome'], string> = { ok: 'Succeeded', failed: 'Failed', denied: 'Denied', expired: 'Timed out' }
+const outcomes: Record<SignInEvent['outcome'], string> = { ok: 'Succeeded', failed: 'Failed', denied: 'Denied', expired: 'Timed out' }
 
 export function useMethodLabel() {
   const t = useT()
@@ -21,7 +21,7 @@ export function Outcome({ outcome }: { outcome: SignInEvent['outcome'] }) {
 }
 
 /** The filter bar of a log: its values live in the address, keeping the other parameters. */
-export function LogFilters({ keys, values, campuses, apply }: { keys: readonly string[]; values: Record<string, string>; campuses?: string[]; apply: (values: Record<string, string>) => void }) {
+function LogFilters({ keys, values, campuses, apply }: { keys: readonly string[]; values: Record<string, string>; campuses?: string[]; apply: (values: Record<string, string>) => void }) {
   const t = useT()
   const day = (value: string) => value.slice(0, 10)
   const select = (name: string, label: string, options: [string, string][]) => <label>{label}
@@ -47,7 +47,7 @@ export function LogFilters({ keys, values, campuses, apply }: { keys: readonly s
   </Form>
 }
 
-export function SignInTable({ rows, student }: { rows: SignInEvent[]; student?: boolean }) {
+function SignInTable({ rows, student }: { rows: SignInEvent[]; student?: boolean }) {
   const t = useT()
   const method = useMethodLabel()
   if (!rows.length) return <Panel><Empty icon={History} title={t('No matching events.')} /></Panel>
@@ -66,7 +66,7 @@ export function SignInTable({ rows, student }: { rows: SignInEvent[]; student?: 
 }
 
 /** A cursor-paged log whose filters and position are part of the address. */
-export function useLog<T>(base: string, keys: readonly string[], account: string, keep: Record<string, string> = {}) {
+function useLog<T>(base: string, keys: readonly string[], account: string, keep: Record<string, string> = {}) {
   const [search, setSearch] = useSearchState()
   const { filters, after } = readQuery(search, keys)
   const resource = useResource<CursorPage<T>>(apiPath(base, withDays(filters), after), account)

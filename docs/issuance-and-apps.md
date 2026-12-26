@@ -31,7 +31,7 @@ Use disposable local Mongo with transaction support and synthetic users, orders,
 
 The announcement image is the fixed public asset `frontend/public/issuance-preview.png`, served at `/issuance-preview.png`. The operator confirmation preview uses the same path. Replace it with a deliberately synthetic banner, preserving the path; never put a real student's portrait, name, number or UID in this public asset.
 
-Card artwork is editable SVG source: `frontend/public/card-front.svg` and `card-back.svg` are public assets; the live card renderer imports `frontend/src/assets/isic-front.svg` and `isic-back.svg`. Preserve renderer field hooks when customizing live templates. Merchant marks are local `frontend/src/assets/rahmat.svg` and `multicard.svg`, not remote hotlinks. Keep SVGs self-contained, without scripts or external tracking/resources. A changed public SVG does not automatically update a separately imported live-card template.
+Card artwork is editable SVG source: `frontend/public/card-front.svg` and `card-back.svg` are public assets; the live card renderer imports `frontend/src/assets/isic-front.svg` and `isic-back.svg`. Preserve renderer field hooks when customizing live templates. Keep SVGs self-contained, without scripts or external tracking/resources. A changed public SVG does not automatically update a separately imported live-card template.
 
 ## Applications, templates and identifiers
 

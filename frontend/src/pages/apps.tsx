@@ -22,7 +22,7 @@ function Status({ status }: { status?: string }) {
   return <span className={`chip ${status === 'approved' ? 'verified' : status === 'rejected' || status === 'suspended' ? 'danger-chip' : ''}`}>{status ? (statusNames[status] ? t(statusNames[status]) : status) : t('Registered')}</span>
 }
 
-export function StatusNotice({ app }: { app: DeveloperApp }) {
+function StatusNotice({ app }: { app: DeveloperApp }) {
   const t = useT()
   if (app.status !== 'rejected' && app.status !== 'suspended') return null
   const reason = app.review_reason || t('No reason given.')

@@ -9,7 +9,7 @@ import { Loaded, useResource } from './shared'
 
 const students = (campus: string, wave?: string) => '/admin/students?' + new URLSearchParams(wave ? { campus, wave } : { campus })
 /** The overview counts UTC days, so the link asks for exactly that day. */
-export const dayLink = (day: string, outcome?: string) => '/admin/sign-ins?' + new URLSearchParams({ ...(outcome ? { outcome } : {}), from: `${day}T00:00:00Z`, to: `${day}T23:59:59.999Z` })
+const dayLink = (day: string, outcome?: string) => '/admin/sign-ins?' + new URLSearchParams({ ...(outcome ? { outcome } : {}), from: `${day}T00:00:00Z`, to: `${day}T23:59:59.999Z` })
 const shortDay = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' })
 
 function Figure({ href, label, value, alert }: { href?: string; label: string; value: number; alert?: boolean }) {
@@ -32,7 +32,7 @@ function Chart({ label, rows }: { label: string; rows: { day: string; total: num
   </div>
 }
 
-export function OverviewContent({ data, counts, today }: { data: Overview; counts: Counts; today?: Date }) {
+function OverviewContent({ data, counts, today }: { data: Overview; counts: Counts; today?: Date }) {
   const t = useT()
   const days = lastDays(30, today)
   const signIns = new Map(data.sign_ins.map(row => [row.day, row]))

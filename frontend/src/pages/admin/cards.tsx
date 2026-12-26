@@ -8,7 +8,7 @@ import { useT } from '../../i18n'
 import { paymentLabel, statusLabel } from '../issuance'
 import { focusIfLost, Form, Loaded, Log, Pager, ReasonDialog, useAction, useRefreshCounts, useResource, useSearchState, words } from './shared'
 
-export type CardRow = {
+type CardRow = {
   id: string
   application_id: string | null
   user_id?: string | null
@@ -75,7 +75,7 @@ function CardDetails({ account, card, done }: { account: string; card: CardRow; 
   </div>}</Loaded>
 }
 
-export function CardItem({ account, card, done }: { account: string; card: CardRow; done: () => void }) {
+function CardItem({ account, card, done }: { account: string; card: CardRow; done: () => void }) {
   const t = useT()
   const [open, setOpen] = useState(false)
   return <Panel>

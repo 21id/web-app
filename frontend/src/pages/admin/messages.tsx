@@ -18,7 +18,7 @@ export function MessageStatus({ row }: { row: Broadcast }) {
 }
 
 /** Default messages in the order a new student receives them. */
-export function DefaultOrder({ rows, account, done }: { rows: Broadcast[]; account: string; done: () => void }) {
+function DefaultOrder({ rows, account, done }: { rows: Broadcast[]; account: string; done: () => void }) {
   const t = useT()
   const action = useAction()
   const ordered = rows.filter(row => row.is_default).sort((a, b) => (a.position ?? 0) - (b.position ?? 0))

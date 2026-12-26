@@ -10,7 +10,7 @@ export interface MiniDraft {
   source: 'external' | 'hosted'; url?: string; slug: string; scopes: string[]; scope_reasons: Record<string, string>
   revision?: string | number
 }
-export interface MiniConfig extends MiniDraft {
+interface MiniConfig extends MiniDraft {
   /** An edit of an approved app: students keep the live version until it is reviewed. */
   change?: MiniDraft | null
   status: 'draft' | 'pending' | 'approved' | 'rejected'; review_reason?: string | null

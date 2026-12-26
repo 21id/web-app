@@ -59,7 +59,7 @@ export type StudentDetails = StudentRow & {
   /** What this account allows; administrator identities are managed in deployment settings. */
   actions: string[]
 }
-export type Count = { value: string; count: number }
+type Count = { value: string; count: number }
 export type StudentFacets = { campuses: Count[]; waves: (Count & { campus: string })[]; parallels: Count[] }
 
 export const studentFilterKeys = ['q', 'campus', 'wave', 'parallel'] as const

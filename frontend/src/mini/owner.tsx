@@ -86,7 +86,7 @@ function DnsRecord({ type, name, value }: { type: string; name: string; value: s
     <td data-label={t('Value')}><code>{value}</code><CopyButton value={value} label={t('Copy value')} /></td></tr>
 }
 
-export function Domains({ id, account }: { id: string; account: string }) {
+function Domains({ id, account }: { id: string; account: string }) {
   const t = useT()
   const base = `/apps/${encodeURIComponent(id)}/domains`
   const resource = useLoaded<{ items: MiniDomain[] }>(base, account)

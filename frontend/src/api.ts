@@ -18,7 +18,7 @@ export interface Application {
   testers?: { nickname: string; status: string }[]
 }
 
-export interface Grant {
+interface Grant {
   client_id: string
   name: string
   scopes: string[]

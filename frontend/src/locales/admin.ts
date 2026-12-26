@@ -101,7 +101,6 @@ const rows: [string, string, string, string][] = [
   ['App requests to review: {count}', 'Заявок приложений: {count}.', 'Ilova soʻrovlari: {count}.', 'Дархостҳои барномаҳо: {count}.'],
   ['Community suggestions: {count}', 'Предложений сообществ: {count}.', 'Hamjamiyat takliflari: {count}.', 'Пешниҳодҳои ҷамоаҳо: {count}.'],
   ['Notification texts to review: {count}', 'Текстов уведомлений на проверке: {count}.', 'Tekshiriladigan bildirishnoma matnlari: {count}.', 'Матнҳои огоҳинома барои санҷиш: {count}.'],
-  ['Open reports: {count}', 'Открытых жалоб: {count}.', 'Ochiq shikoyatlar: {count}.', 'Шикоятҳои кушода: {count}.'],
   ['Not configured', 'Не настроено', 'Sozlanmagan', 'Танзим нашудааст'],
   ['Sign-in failing', 'Вход не проходит', 'Kirish amalga oshmayapti', 'Воридшавӣ намегузарад'],
   ['Signed in', 'Вход выполнен', 'Kirilgan', 'Ворид шуда'],
