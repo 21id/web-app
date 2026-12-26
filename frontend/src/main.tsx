@@ -6,6 +6,7 @@ import type { Save, Student, WebConfig } from './api'
 import { SignIn, SignInHandoff } from './auth'
 import { AccountNavigation } from './components/navigation'
 import { Brand, ErrorMessage } from './components/ui'
+import { ErrorBoundary } from './components/error-boundary'
 import { CardPage } from './pages/card'
 import { PublicProfile, PublicProfileManager } from './pages/public-profile'
 import { managementRoute } from './management-routes'
@@ -25,6 +26,7 @@ import './style.css'
 const Applications = lazy(() => import('./pages/apps').then(module => ({ default: module.Applications })))
 const ConnectedApps = lazy(() => import('./pages/connected-apps').then(module => ({ default: module.ConnectedApps })))
 const Management = lazy(() => import('./pages/management').then(module => ({ default: module.Management })))
+const MiniApps = lazy(() => import('./mini/apps').then(module => ({ default: module.MiniApps })))
 
 const entry = location.pathname.replace(/\/$/, '') || '/'
 const route = startPath(entry, location.search, window.Telegram?.WebApp?.initDataUnsafe?.start_param)
@@ -96,10 +98,18 @@ function AccountApp() {
     if (telegram?.initData) {
       telegram.ready()
       telegram.expand()
-      telegram.setHeaderColor?.('#161616')
-      telegram.setBackgroundColor?.('#161616')
     }
+    const light = matchMedia('(prefers-color-scheme: light)')
+    const paint = () => {
+      if (!telegram?.initData) return
+      const color = light.matches ? '#f4f5f4' : '#161616'
+      telegram.setHeaderColor?.(color)
+      telegram.setBackgroundColor?.(color)
+    }
+    paint()
+    light.addEventListener('change', paint)
     void openSession(reload, resumeMiniApp).catch((error: unknown) => setError(errorMessage(error))).finally(() => setStarting(false))
+    return () => light.removeEventListener('change', paint)
   }, [resumeMiniApp, reload])
 
   const save: Save = async (path, method, body) => {
@@ -139,6 +149,7 @@ function AccountApp() {
   const nickname = studentNickname(route)
   const management = managementRoute(route, params, student.global_admin)
   const active = route.startsWith('/apps/') ? '/apps' : route
+  const miniRoute = route === '/mini' || route.startsWith('/mini/')
   // The bot links to /security, which is the history section of the devices page.
   const settingsPage: SettingsPage | '' = route === '/accounts' ? 'accounts' : route === '/devices' || route === '/security' ? 'devices' : ''
   return <div className="shell">
@@ -146,7 +157,7 @@ function AccountApp() {
     <AccountNavigation path={route} student={student} />
     <main id="main" className="main-content">
       <ErrorMessage>{t(error)}</ErrorMessage>
-      <Suspense fallback={<p role="status">{t('Loading…')}</p>}>
+      <ErrorBoundary><Suspense fallback={<p role="status">{t('Loading…')}</p>}>
         {management ? <Management key={student.id} student={student} route={management}/>
           : onboarding ? <Onboarding key={student.id} student={student} save={save} reload={reload} busy={busy} error={t(error)} done={finishOnboarding} />
           : nickname ? <StudentPage key={`${student.id}-${nickname}`} account={student.id} nickname={nickname} />
@@ -155,16 +166,18 @@ function AccountApp() {
           : route === '/card' || route === '/physical' ? <CardPage student={student} reload={reload} />
           : route === '/scan' ? <ScanPage hardware={config?.hardware} key={student.id} account={student.id} />
           : route === '/access' ? <ConnectedApps key={student.id} account={student.id} />
+          : miniRoute ? <MiniApps key={student.id} account={student.id} path={route} />
           : settingsPage ? <Settings key={`${settingsPage}-${student.id}`} page={settingsPage} student={student} save={save} signIn={widgetLogin} busy={busy} error={t(error)}>
             {config?.hardware && <HardwareDevices key={student.id} account={student.id}/>}
           </Settings>
           : active === '/apps' ? <Applications apps={student.apps} account={student.id} path={route} save={save} busy={busy} error={t(error)} />
           : <Profile key={student.id} student={student} save={save} reload={reload} hardware={config?.hardware} facePractice={config?.face_practice} faceAvailable={config?.face_available} busy={busy} error={t(error)} />}
-      </Suspense>
+      </Suspense></ErrorBoundary>
     </main>
   </div>
 }
 
 const publicId = /^\/@([a-z]{1,8})$/i.exec(route)?.[1] || /^\/p\/([a-f0-9]{24})$/i.exec(route)?.[1]
 const mount = document.getElementById('root')
-if (mount) createRoot(mount).render(route.startsWith('/p/') || route.startsWith('/@') ? <I18nProvider><PublicProfile id={publicId ?? ''} /></I18nProvider> : route === '/verify' ? <I18nProvider><VerifyStudent /></I18nProvider> : <I18nProvider><AccountApp /></I18nProvider>)
+const page = route.startsWith('/p/') || route.startsWith('/@') ? <PublicProfile id={publicId ?? ''} /> : route === '/verify' ? <VerifyStudent /> : <AccountApp />
+if (mount) createRoot(mount).render(<I18nProvider><ErrorBoundary>{page}</ErrorBoundary></I18nProvider>)

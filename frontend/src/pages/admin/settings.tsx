@@ -16,6 +16,7 @@ type Report = {
   paused: { reason: string; created_at: string; until: string | null } | null
   entries: { id: string; reporter: string; source: string; app: string | null; created_at: string }[]
 }
+type AppReport = { app_id: string; name: string; count: number; entries: { id: string; reporter: string; reason: string; created_at: string }[] }
 type AuditRow = {
   id: string
   at: string
@@ -36,9 +37,10 @@ export function Reports({ account }: { account: string }) {
   const t = useT()
   const refresh = useRefreshCounts()
   const [after, setAfter] = useState<string[]>([])
-  const resource = useResource<CursorPage<Report>>(apiPath('/admin/reports', {}, after), account)
+  const resource = useResource<CursorPage<Report> & { mini_apps?: AppReport[] }>(apiPath('/admin/reports', {}, after), account)
   const state = useAction()
   const [resolving, setResolving] = useState<Report>()
+  const [resolvingApp, setResolvingApp] = useState<AppReport>()
   return <>
     <p className="muted">{t('Three different students reporting within 24 hours pause the sender’s notifications until you review.')}</p>
     {state.notice}
@@ -53,9 +55,25 @@ export function Reports({ account }: { account: string }) {
         </div>
         <div><Button disabled={state.busy} onClick={() => setResolving(report)}>{report.paused ? t('Resolve and unpause') : t('Resolve')}</Button></div>
       </Panel>)}
-      {!page.items.length && <Panel><Empty icon={BellOff} title={t('No open reports.')} /></Panel>}
+      {page.mini_apps?.map(app => <Panel key={app.app_id} title={app.name} action={<span className="chip">{t('Mini-app')}</span>}>
+        <p>{t('Open reports: {count}', { count: app.count })}</p>
+        <div className="manage-log">{app.entries.map(entry => <div key={entry.id}>
+          <span>{entry.reporter} · {entry.reason}</span><small>{when(entry.created_at)}</small>
+        </div>)}</div>
+        <div><Button disabled={state.busy} onClick={() => setResolvingApp(app)}>{t('Resolve')}</Button></div>
+      </Panel>)}
+      {!page.items.length && !page.mini_apps?.length && <Panel><Empty icon={BellOff} title={t('No open reports.')} /></Panel>}
       <Pager previous={after.length ? () => setAfter(after.slice(0, -1)) : undefined} next={page.next ? () => setAfter([...after, page.next!]) : undefined} />
     </>}</Loaded>
+    {resolvingApp && <ReasonDialog title={t('Resolve reports about {name}', { name: resolvingApp.name })} confirm={t('Resolve')} close={() => setResolvingApp(undefined)} submit={reason => {
+      const id = resolvingApp.app_id
+      setResolvingApp(undefined)
+      void state.run(async () => {
+        await api(`/admin/mini-apps/${encodeURIComponent(id)}/reports/resolve`, 'POST', { reason }, account)
+        resource.reload()
+        refresh()
+      })
+    }} />}
     {resolving && <ReasonDialog title={t('Resolve reports about {name}', { name: resolving.nickname })} confirm={t('Resolve')} close={() => setResolving(undefined)} submit={reason => {
       const sender = resolving.sender_id
       setResolving(undefined)

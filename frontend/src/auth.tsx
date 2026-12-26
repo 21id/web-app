@@ -21,6 +21,8 @@ declare global {
       expand: () => void
       setHeaderColor?: (color: string) => void
       setBackgroundColor?: (color: string) => void
+      openLink?: (url: string) => void
+      BackButton?: { show: () => void; hide: () => void; onClick: (handler: () => void) => void; offClick: (handler: () => void) => void }
     } }
   }
 }

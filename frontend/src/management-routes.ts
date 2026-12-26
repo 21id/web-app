@@ -1,4 +1,4 @@
-type AdminPage = 'students' | 'student' | 'cards' | 'card-registry' | 'card-series' | 'card-setup' | 'apps' | 'communities' | 'settings' | 'reports' | 'audit' | 'tribes' | 'missing'
+type AdminPage = 'mini-apps' | 'students' | 'student' | 'cards' | 'card-registry' | 'card-series' | 'card-setup' | 'apps' | 'communities' | 'settings' | 'reports' | 'audit' | 'tribes' | 'missing'
 
 /** `redirect` is set when an old address was used and should be replaced by the current one. */
 export type ManagementRoute =
@@ -6,6 +6,7 @@ export type ManagementRoute =
   | { area: 'admin'; page: AdminPage; id?: string; redirect?: string }
 
 const pages: Record<string, AdminPage> = {
+  '/admin/apps/mini': 'mini-apps',
   '/admin/students': 'students',
   '/admin/cards': 'cards',
   '/admin/cards/registry': 'card-registry',
@@ -53,6 +54,7 @@ export function managementRoute(path: string, params: URLSearchParams, globalAdm
     const query = params.toString()
     return { area: 'admin', page: pages[moved[path]], redirect: moved[path] + (query ? '?' + query : '') }
   }
+  if (path === '/admin/apps/mini') return { area: 'admin', page: 'mini-apps' }
   const resource = /^\/admin\/(communities|apps|students)(?:\/([^/]+))?$/.exec(path)
   if (resource) {
     const [, kind, id] = resource

@@ -13,6 +13,14 @@ import { BlockedList } from './profile-security'
 import './profile.css'
 import { isLocale, localeNames, locales, useLocale, useT } from '../i18n'
 
+const sections = [['overview', 'Overview'], ['details', 'Details'], ['security', 'Security']] as const
+type Section = typeof sections[number][0]
+
+function initialSection(): Section {
+  const wanted = new URLSearchParams(globalThis.location?.search).get('section')
+  return sections.find(([key]) => key === wanted)?.[0] ?? 'overview'
+}
+
 function facePromptSeen(id: string) {
   try {
     return localStorage.getItem(`21id:face-prompt:${id}`) === 'seen'
@@ -26,6 +34,7 @@ export function Profile({ student, save, reload, faceAvailable, facePractice, bu
 }) {
   const t = useT()
   const { locale, setLocale } = useLocale()
+  const [section, setSection] = useState<Section>(initialSection)
   const [editing, setEditing] = useState(false)
   const [photoOpen, setPhotoOpen] = useState(false)
   const [faceDialog, setFaceDialog] = useState<'intro' | 'capture' | 'reauthenticate' | 'practice' | 'remove' | ''>(() => student.face_enrolled || !faceAvailable || facePromptSeen(student.id) ? '' : 'intro')
@@ -41,6 +50,11 @@ export function Profile({ student, save, reload, faceAvailable, facePractice, bu
       .catch(() => { /* Tribe lookup must not block the profile. */ })
     return () => { active = false }
   }, [student.id])
+
+  function choose(next: Section) {
+    setSection(next)
+    history.replaceState(history.state, '', (next === 'overview' ? location.pathname : `${location.pathname}?section=${next}`) + location.hash)
+  }
 
   function photoSaved() {
     setPhotoOpen(false)
@@ -82,7 +96,11 @@ export function Profile({ student, save, reload, faceAvailable, facePractice, bu
 
   return <>
     <Heading title={t("My profile")} subtitle={t("Your School 21 identity and personal details.")} action={<Button icon={Pencil} onClick={() => setEditing(true)}>{t('Edit profile')}</Button>} />
-    <div className="profile-grid">
+    <div className="section-tabs" role="group" aria-label={t('Profile sections')}>
+      {sections.map(([key, title]) => <button key={key} type="button" aria-pressed={section === key} onClick={() => choose(key)}>{t(title)}</button>)}
+    </div>
+    {/* Sections stay mounted so typed contacts survive switching. */}
+    <div className="profile-grid" hidden={section !== 'overview'}>
       <Panel className="identity-panel">
         <div className="identity-decoration" aria-hidden />
         <div className="identity-portrait"><Avatar url={student.photo_url} nickname={student.nickname} /><button className="icon-button photo-button" onClick={() => setPhotoOpen(true)} aria-label={t("Change profile photo")}><Camera size={17} /></button></div>
@@ -95,6 +113,11 @@ export function Profile({ student, save, reload, faceAvailable, facePractice, bu
         <p>{student.card ? t('Access your digital Intercampus Student Identity Card.') : t('Issue your digital Intercampus Student Identity Card.')}</p>
         <Jump href="/card">{student.card ? t('View student card') : t('Open student card')}</Jump>
       </Panel>
+      <Panel title={t("Communities")} className="profile-wide">
+        {student.communities.length ? <ul className="community-list">{student.communities.map((community, index) => <li key={`${community}-${index}`}><Users size={17} aria-hidden />{community}</li>)}</ul> : <p className="muted">{t('No communities to display.')}</p>}
+      </Panel>
+    </div>
+    <div className="profile-grid" hidden={section !== 'details'}>
       <Panel title={t("Personal information")}>
         <dl className="facts">
           <div><dt>{t('Given name')}</dt><dd>{student.name || '—'}</dd></div>
@@ -104,12 +127,11 @@ export function Profile({ student, save, reload, faceAvailable, facePractice, bu
         </dl>
         <div className="form" style={{ marginTop: 20 }}><label>{t('Language')}<select name="language" value={student.language && isLocale(student.language) ? student.language : locale} onChange={changeLanguage} disabled={busy}>{locales.map(code => <option key={code} value={code} lang={code}>{localeNames[code]}</option>)}</select></label></div>
       </Panel>
-      <Panel title={t("Communities")}>
-        {student.communities.length ? <ul className="community-list">{student.communities.map((community, index) => <li key={`${community}-${index}`}><Users size={17} aria-hidden />{community}</li>)}</ul> : <p className="muted">{t('No communities to display.')}</p>}
-      </Panel>
-      <Panel title={t('Contacts')} className="profile-wide">
+      <Panel title={t('Contacts')}>
         <ContactsForm key={student.id} account={student.id} submitLabel={t('Save contacts')} saved={reload} />
       </Panel>
+    </div>
+    <div className="profile-grid" hidden={section !== 'security'}>
       <Panel title={t("Sign-in methods")} className="profile-signin">
         <div className="list-row"><span className="tile-icon"><ScanFace size={19} aria-hidden /></span>
           <div className="row-copy"><strong>{t('21ID Face ID')}</strong><span>{student.face_enrolled ? (faceAvailable ? t('Enabled for sign-in') : t('Enrolled; sign-in unavailable')) : faceAvailable ? t('Camera-based sign-in') : facePractice ? t('Camera practice') : t('Unavailable')}</span></div>

@@ -8,6 +8,7 @@ import { useT } from '../i18n'
 import { AppNotificationReview } from './admin/templates'
 import { CampusTribes } from './management-sections'
 import { AppManagement } from './admin/apps'
+import { MiniAdmin } from '../mini/admin'
 import { CardRegistry, CardReview, CardSetup } from './admin/cards'
 import { Communities } from './admin/communities'
 import { CardSeries } from './admin/series'
@@ -24,13 +25,15 @@ const sections = [
   { key: 'settings', href: '/admin/settings', title: 'Settings', icon: Settings },
 ] as const
 
-const subsections: Record<'cards' | 'settings', [ManagementRoute['page'], string, string][]> = {
+const subsections: Record<'apps' | 'cards' | 'settings', [ManagementRoute['page'], string, string][]> = {
+  apps: [['apps', '/admin/apps', 'Applications'], ['mini-apps', '/admin/apps/mini', 'Mini-apps']],
   cards: [['cards', '/admin/cards', 'Review'], ['card-registry', '/admin/cards/registry', 'Registry'], ['card-series', '/admin/cards/series', 'Series'], ['card-setup', '/admin/cards/setup', 'Setup']],
   settings: [['settings', '/admin/settings', 'Notification review'], ['reports', '/admin/settings/reports', 'Reports'], ['audit', '/admin/settings/audit', 'Audit'], ['tribes', '/admin/settings/tribes', 'Tribes']],
 }
 
 function sectionOf(page: ManagementRoute['page']) {
   if (page === 'student') return 'students'
+  if (page === 'mini-apps') return 'apps'
   if (page.startsWith('card-')) return 'cards'
   if (page === 'reports' || page === 'audit' || page === 'tribes') return 'settings'
   return page
@@ -54,6 +57,7 @@ export function Management({ student, route }: { student: Student; route: Manage
   const headings: Record<ManagementRoute['page'], string> = {
     communities: admin ? t('Communities') : t('My communities'),
     apps: admin ? t('Applications') : t('My applications'),
+    'mini-apps': t('Applications'),
     students: t('Students'),
     student: t('Student'),
     cards: t('Cards'),
@@ -82,8 +86,9 @@ export function Management({ student, route }: { student: Student; route: Manage
     <div className="management-page">
       <Heading title={headings[page]} />
       {admin && <Tabs label={t('Administration')} items={sections.map(({ key, href, title, icon }) => ({ href, icon, title: t(title), current: active === key, count: badges[key] }))} />}
-      {admin && (active === 'cards' || active === 'settings') && <Tabs label={t(active === 'cards' ? 'Cards' : 'Settings')}
+      {admin && (active === 'apps' || active === 'cards' || active === 'settings') && <Tabs label={t(active === 'apps' ? 'Applications' : active === 'cards' ? 'Cards' : 'Settings')}
         items={subsections[active].map(([key, href, title]) => ({ href, title: t(title), current: page === key, count: subcounts[key] }))} />}
+      {page === 'mini-apps' && <MiniAdmin account={account} />}
       {page === 'students' && <Students account={account} />}
       {page === 'student' && id && <StudentPage key={id} account={account} id={id} />}
       {page === 'cards' && <CardReview account={account} />}

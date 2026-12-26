@@ -7,6 +7,7 @@ import type { Student } from '../api'
 import { Button, Dialog, Empty, ErrorMessage, Heading, Panel } from '../components/ui'
 import { useLocale, useT } from '../i18n'
 import { formatDate, LoadState, useResource } from './developer-ui'
+import { MiniConsents } from '../mini/consents'
 
 export interface ConnectedApp extends ConnectedGrant {
   /** Holds live permissions; otherwise the student only signed in with it. */
@@ -90,7 +91,8 @@ export function ConnectedApps({ account }: { account: string }) {
     {others.length > 0 && <Panel title={t('Blocked apps')}><ul className="item-list">{others.map(row => <li className="list-row" key={row.id}>
       <KeyRound size={18} aria-hidden /><strong className="row-copy">{row.name}</strong>
       <Button disabled={busy} onClick={() => { void run(() => unblockApp(row.id, account), blocks.reload) }}>{t('Allow messages')}</Button>
-    </li>)}</ul></Panel>}
+    </li>)}    </ul></Panel>}
+    <MiniConsents account={account} />
   </div>
   {confirm && <Dialog title={t('Disconnect {name}?', { name: confirm.name })} close={() => setConfirm(undefined)}>
     <p className="muted">{t('The app will need your permission again to access your account.')}</p><ErrorMessage>{t(failure)}</ErrorMessage>

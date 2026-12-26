@@ -10,6 +10,7 @@ import { AppNotificationSettings } from './app-notification-settings'
 import { AppActions } from './developer-actions'
 import { ApplicationForm } from './developer-form'
 import { ApiKeys, ClientSecrets } from './developer-keys'
+import { MiniOwner } from '../mini/owner'
 import { CopyButton } from './developer-ui'
 import { useT } from '../i18n'
 
@@ -189,7 +190,10 @@ function PublishedApp({path,account,save,busy,error}:{path:string;account:string
 export function Applications({ apps, account, path, save, busy, error }: { apps: Application[]; account: string; path: string; save: Save; busy: boolean; error: string }) {
   const t = useT()
   const app: DeveloperApp | undefined = apps.find(item => path === `/apps/${encodeURIComponent(item.id)}` || path === `/apps/${encodeURIComponent(item.id)}/edit`)
-  const back = <a className="back-link" href="/apps"><ArrowLeft size={17} aria-hidden />{t('Student apps')}</a>
+  const back = <a className="back-link" href="/apps"><ArrowLeft size={17} aria-hidden />{t('Developer console')}</a>
+  const miniId = /^\/apps\/([^/]+)\/mini$/.exec(path)?.[1]
+  const miniApp = miniId ? apps.find(item => encodeURIComponent(item.id) === miniId) : undefined
+  if (miniApp) return <><a className="back-link" href={`/apps/${miniId}`}><ArrowLeft size={17} aria-hidden />{miniApp.name}</a><MiniOwner key={miniApp.id} id={miniApp.id} name={miniApp.name} account={account} /></>
   if (path === '/apps/new' || (app?.status === 'pending' && path.endsWith('/edit'))) {
     return <>{back}<Heading title={app ? t('Edit app request') : t('New app request')} subtitle={t('Register your project to offer sign-in with 21ID.')} /><ApplicationForm key={app?.id ?? 'new'} app={app} account={account} save={save} busy={busy} error={error} /></>
   }
@@ -213,6 +217,9 @@ export function Applications({ apps, account, path, save, busy, error }: { apps:
           </dl>
           {!!app.scopes?.length && <div className="app-scopes">{app.scopes.map(scope => <span className="chip wrap" key={scope}>{scope}</span>)}</div>}
         </Panel>
+        {active && <Panel title={t('Mini-app')} action={<a className="button primary" href={`/apps/${encodeURIComponent(app.id)}/mini`}>{t('Set up mini-app')}</a>}>
+          <p className="muted">{t('Put your app inside 21ID: hosting, permissions, domains and review.')}</p>
+        </Panel>}
         {app.status === 'approved' && app.client_id && app.redirect_uri && <Integration app={app} />}
         {active && <>
           {app.test_client_id && <Sandbox key={app.id} app={app} account={account} save={save} busy={busy} error={error} />}
@@ -225,7 +232,7 @@ export function Applications({ apps, account, path, save, busy, error }: { apps:
     </>
   }
   if (path !== '/apps') return <>{back}<PublishedApp path={path} account={account} save={save} busy={busy} error={error}/></>
-  return <><Heading title={t('Student apps')} subtitle={t('Register and manage projects that sign in with 21ID.')} action={<a className="button primary" href="/apps/new"><Plus size={18} aria-hidden />{t('New app request')}</a>} />
+  return <><Heading title={t('Developer console')} subtitle={t('Your own projects: register them, get keys and publish mini-apps. To open apps, go to Apps.')} action={<a className="button primary" href="/apps/new"><Plus size={18} aria-hidden />{t('New app request')}</a>} />
     {apps.length ? <div className="app-grid">{apps.map(item => <Panel key={item.id} className="app-tile">
       <div className="app-tile-top"><AppIcon url={item.icon_url} /><Status status={item.status} /></div><h2>{item.name}</h2><p>{item.description}</p><span className="muted">{item.domain}</span><a className="button secondary" href={`/apps/${encodeURIComponent(item.id)}`}>{t('View app')}<ExternalLink size={16} aria-hidden /></a>
     </Panel>)}</div> : <Panel><Empty icon={Code2} title={t('No registered apps yet')}>{t('Create a request to add 21ID sign-in to your project.')}</Empty></Panel>}

@@ -14,6 +14,7 @@ describe('management routing', () => {
     expect(route('/communities/manage')).toEqual({ area: 'owner', page: 'communities', id: undefined })
     expect(route('/communities/group')).toEqual({ area: 'owner', page: 'communities', id: 'group' })
     expect(route('/admin/apps/app')).toEqual({ area: 'admin', page: 'apps', id: 'app' })
+    expect(route('/admin/apps/mini')).toEqual({ area: 'admin', page: 'mini-apps' })
     expect(route('/admin/communities/group')).toEqual({ area: 'admin', page: 'communities', id: 'group' })
     expect(route('/admin/students/abc')).toEqual({ area: 'admin', page: 'student', id: 'abc' })
     expect(route('/admin/cards/setup')).toEqual({ area: 'admin', page: 'card-setup' })

@@ -1,0 +1,128 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import type { Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ErrorBoundary } from '../components/error-boundary'
+import { MiniApps } from './apps'
+
+const origin = 'https://demo.21app.uz'
+const app = { id: 'a1', slug: 'demo', name: 'Demo app', description: 'x', url: `${origin}/`, position: 0, test: true, consent: 'required' }
+const scope = { id: 'email', title: 'Email', description: 'Your email', sensitive: true, reason: 'Sends receipts' }
+let calls: { path: string; method: string; body?: unknown }[]
+let granted: boolean
+let root: Root
+let host: HTMLDivElement
+
+const json = (status: number, body: unknown) => new Response(status === 204 ? null : JSON.stringify(body), { status })
+const settle = () => act(() => new Promise(resolve => setTimeout(resolve, 0)))
+const press = async (text: string) => {
+  const target = [...host.querySelectorAll('button, a')].find(node => node.getAttribute('aria-label') === text || node.textContent === text)
+  expect(target, text).toBeTruthy()
+  await act(async () => { (target as HTMLElement).click() })
+  await settle()
+}
+const frame = () => host.querySelector('iframe')
+const open = async (path: string) => {
+  history.replaceState(null, '', path)
+  await act(async () => root.render(<MiniApps account="me" path={path} />))
+  await settle()
+}
+const send = async (data: unknown, from: string) => {
+  await act(async () => { window.dispatchEvent(new MessageEvent('message', { data, origin: from, source: frame()!.contentWindow })) })
+  await settle()
+}
+
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  // jsdom has no modal dialogs or media queries.
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+  window.matchMedia = () => ({ matches: false }) as MediaQueryList
+  calls = []
+  granted = false
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const path = url.split('?')[0]
+    calls.push({ path, method: init.method!, body: init.body ? JSON.parse(init.body as string) : undefined })
+    if (path === '/api/mini-apps') return json(200, { items: [app] })
+    if (path.endsWith('/consent')) { granted = true; return json(204, null) }
+    return granted ? json(200, { url: app.url, data: 'signed' }) : json(409, { code: 'consent_required', scopes: [scope] })
+  })
+  host = document.body.appendChild(document.createElement('div'))
+  root = createRoot(host)
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
+  delete window.Telegram
+  vi.unstubAllGlobals()
+})
+
+describe('consent', () => {
+  it('shows what is asked and frames nothing until the student allows it', async () => {
+    await open('/mini/demo')
+    expect(host.textContent).toContain('Why the app needs it: Sends receipts')
+    expect(frame()).toBeNull()
+    await press('Allow and open')
+    expect(calls.find(call => call.path.endsWith('/consent'))).toMatchObject({ method: 'POST', body: { scopes: ['email'] } })
+    expect(frame()?.getAttribute('src')).toBe(app.url)
+    expect(frame()?.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-forms allow-popups')
+  })
+
+  it('cancel closes the window without granting', async () => {
+    await open('/mini/demo')
+    await press('Cancel')
+    expect(host.querySelector('.mini-window')).toBeNull()
+    expect(granted).toBe(false)
+    expect(location.pathname).toBe('/mini')
+  })
+})
+
+describe('app window', () => {
+  it('sends launch data to the exact origin and ignores other origins', async () => {
+    granted = true
+    await open('/mini/demo')
+    const post = vi.spyOn(frame()!.contentWindow!, 'postMessage').mockImplementation(() => undefined)
+    await send({ type: '21id:ready' }, 'https://evil.example')
+    await send({ type: '21id:close' }, 'https://evil.example')
+    expect(post).not.toHaveBeenCalled()
+    expect(frame()).not.toBeNull()
+    await send({ type: '21id:ready' }, origin)
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: '21id:launch', data: 'signed', theme: 'dark', lang: 'en' }), origin)
+    await send({ type: '21id:close' }, origin)
+    expect(frame()).toBeNull()
+  })
+
+  it('closes on Escape and on the Telegram back button', async () => {
+    granted = true
+    let back: (() => void) | undefined
+    const hide = vi.fn()
+    window.Telegram = { WebApp: { initData: '', ready: vi.fn(), expand: vi.fn(), BackButton: { show: vi.fn(), hide, onClick: handler => { back = handler }, offClick: vi.fn() } } }
+    await open('/mini/demo')
+    await act(async () => { host.querySelector('.mini-window')!.dispatchEvent(new Event('cancel', { cancelable: true })) })
+    await settle()
+    expect(frame()).toBeNull()
+    expect(hide).toHaveBeenCalled()
+    await press('Demo appTest')
+    expect(location.pathname).toBe('/mini/demo')
+    await act(async () => back!())
+    await settle()
+    expect(frame()).toBeNull()
+  })
+})
+
+describe('error boundary', () => {
+  it('keeps the page around a broken part and recovers on retry', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    let broken = true
+    const Part = () => { if (broken) throw new Error('boom'); return <p>fine</p> }
+    await act(async () => root.render(<><nav>menu</nav><ErrorBoundary><Part /></ErrorBoundary></>))
+    expect(host.textContent).toContain('menu')
+    expect(host.textContent).toContain('This part of the page stopped working')
+    broken = false
+    await press('Try again')
+    expect(host.textContent).toContain('fine')
+    vi.restoreAllMocks()
+  })
+})

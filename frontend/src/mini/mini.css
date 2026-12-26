@@ -1,0 +1,60 @@
+.mini-search { display: flex; align-items: center; gap: 10px; max-width: 420px; min-height: 48px; margin-bottom: 22px; padding-inline: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); color: var(--muted); }
+.mini-search:focus-within { border-color: var(--accent); }
+.mini-search input { flex: 1; min-width: 0; min-height: 44px; border: 0; outline: 0; background: none; color: var(--text); font-size: 1rem; }
+.mini-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 20px 10px; margin: 0; padding: 0; list-style: none; }
+.mini-grid a { display: grid; justify-items: center; align-content: start; gap: 8px; min-height: 44px; padding: 6px 2px; border-radius: 16px; text-align: center; }
+.mini-grid a:hover .mini-icon { border-color: var(--accent); }
+.mini-icon { display: grid; place-items: center; width: 68px; aspect-ratio: 1; overflow: hidden; border: 1px solid var(--line); border-radius: 20px; corner-shape: squircle; background: var(--accent-soft); color: var(--accent-text); transition: border-color 150ms ease; }
+.mini-icon img { width: 100%; height: 100%; object-fit: cover; }
+.mini-name { font-size: .83rem; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+
+/* Full screen above the portal. The top inset covers the notch and Telegram's own header. */
+.mini-window { position: fixed; inset: 0; width: 100%; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--background); color: var(--text); }
+.mini-window[open] { display: flex; flex-direction: column; }
+.mini-bar { display: flex; align-items: center; gap: 8px; padding: calc(8px + max(env(safe-area-inset-top), var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px))) max(10px, env(safe-area-inset-right)) 8px max(10px, env(safe-area-inset-left)); border-bottom: 1px solid var(--line); background: var(--surface); }
+.mini-title { flex: 1; min-width: 0; display: grid; }
+.mini-title strong { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-title > span { color: var(--muted); font-size: .76rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-banner { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 12px; background: var(--warn-bg); color: var(--warn); font-size: .85rem; text-align: center; }
+.mini-body { position: relative; flex: 1; min-height: 0; overflow: auto; }
+.mini-body iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
+.mini-body iframe[data-loaded=false] { visibility: hidden; }
+.mini-state { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; }
+.mini-spinner { width: 30px; height: 30px; border: 3px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: mini-spin .8s linear infinite; }
+@keyframes mini-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .mini-spinner { animation: none; } .mini-icon { transition: none; } }
+.mini-probe { position: absolute; visibility: hidden; padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+
+.mini-consent { display: grid; gap: 14px; width: min(100%, 460px); margin-inline: auto; padding: 32px 18px max(32px, env(safe-area-inset-bottom)); }
+.mini-consent ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.mini-consent li { display: grid; gap: 4px; padding: 13px 15px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow-wrap: anywhere; }
+.mini-reason { font-size: .86rem; }
+.mini-consent-actions { display: grid; gap: 8px; }
+
+.mini-choice { display: grid; gap: 8px; }
+.form .mini-choice label { display: flex; align-items: center; gap: 11px; min-height: 52px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.form .mini-choice label:has(input:checked) { border-color: var(--accent-line); background: var(--accent-soft); }
+.form .mini-choice input { width: auto; min-height: 0; flex: none; }
+.mini-choice span { display: grid; gap: 2px; }
+.mini-scopes { display: grid; gap: 10px; }
+.form.mini-inline { grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; margin-bottom: 14px; }
+.mini-domain { display: grid; gap: 10px; padding-block: 16px; border-top: 1px solid var(--line); }
+.mini-domain h3 { margin: 0; overflow-wrap: anywhere; }
+.mini-domain .notice { margin: 0; }
+.mini-dns { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: start; }
+.mini-dns th, .mini-dns td { padding: 9px 8px 9px 0; border-bottom: 1px solid var(--line); text-align: start; vertical-align: top; }
+.mini-dns th:first-child { width: 72px; }
+.mini-dns code { display: block; overflow-wrap: anywhere; margin-bottom: 6px; user-select: all; }
+.mini-logs { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow: auto; }
+.mini-logs li { display: flex; flex-wrap: wrap; gap: 4px 14px; padding-block: 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.mini-logs small { margin-inline-start: auto; }
+.mini-admin { list-style: none; margin: 0; padding: 0; }
+.mini-admin .panel { display: grid; gap: 14px; }
+.mini-order { display: inline-flex; gap: 6px; margin-inline-start: auto; }
+
+@media (max-width: 580px) {
+  .form.mini-inline { grid-template-columns: minmax(0, 1fr); }
+  .mini-dns thead { display: none; }
+  .mini-dns tr, .mini-dns th, .mini-dns td { display: block; }
+  .mini-dns td::before { content: attr(data-label); display: block; color: var(--muted); font-size: .76rem; }
+}

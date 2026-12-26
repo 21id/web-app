@@ -1,0 +1,46 @@
+import { api, RequestError } from '../api'
+
+export interface MiniScope { id: string; title: string; description: string; sensitive: boolean; reason?: string; locked?: boolean }
+export interface MiniApp {
+  id: string; slug: string; name: string; icon_url?: string | null; description: string; url: string
+  position: number; test: boolean; consent: 'none' | 'granted' | 'required'
+}
+export interface MiniConsent { id: string; name: string; icon_url?: string | null; granted_at: string; scopes: MiniScope[] }
+export interface MiniDraft {
+  source: 'external' | 'hosted'; url?: string; slug: string; scopes: string[]; scope_reasons: Record<string, string>
+  revision?: string | number
+}
+export interface MiniConfig extends MiniDraft {
+  /** An edit of an approved app: students keep the live version until it is reviewed. */
+  change?: MiniDraft | null
+  status: 'draft' | 'pending' | 'approved' | 'rejected'; review_reason?: string | null
+  hidden?: boolean; hidden_reason?: string | null; position?: number
+}
+export interface MiniSettings { mini: MiniConfig | null; available_scopes: MiniScope[]; special_scopes: string[]; hosting_domain: string; hosts_on: string }
+export interface MiniDomain {
+  domain: string; status: 'pending' | 'verified' | 'failing'; txt_name: string; txt_value: string; cname_target: string; a_records: string[]
+  error: null | 'txt_missing' | 'dns_mismatch' | 'domain_taken'; checked_at?: string | null; verified_at?: string | null
+}
+export interface AdminMiniApp {
+  id: string; name: string; icon_url?: string | null; owner: string; app_status: string; mini: MiniConfig
+  special_scopes: string[]; actions: string[]; reports_open?: number
+}
+
+const appPath = (id: string) => `/mini-apps/${encodeURIComponent(id)}`
+
+export const listMiniApps = (lang: string, account: string) =>
+  api<{ items: MiniApp[] }>(`/mini-apps?lang=${lang}`, 'GET', undefined, account).then(result => result.items)
+export const launchMiniApp = (id: string, lang: string, account: string) =>
+  api<{ url: string; data: string }>(`${appPath(id)}/launch`, 'POST', { lang }, account)
+export const grantConsent = (id: string, scopes: string[], account: string) =>
+  api(`${appPath(id)}/consent`, 'POST', { scopes }, account)
+export const revokeConsent = (id: string, account: string) => api(`${appPath(id)}/consent`, 'DELETE', undefined, account)
+export const reportMiniApp = (id: string, reason: string, account: string) =>
+  api(`${appPath(id)}/report`, 'POST', { reason }, account)
+
+/** The permissions a 409 consent_required answer asks for; undefined for any other failure. */
+export function consentScopes(error: unknown): MiniScope[] | undefined {
+  if (!(error instanceof RequestError) || error.code !== 'consent_required') return undefined
+  const body = error.body as { scopes?: MiniScope[]; detail?: { scopes?: MiniScope[] } } | undefined
+  return body?.scopes ?? body?.detail?.scopes
+}

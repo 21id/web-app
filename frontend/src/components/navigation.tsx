@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Globe, ShieldCheck, AppWindow, ChevronRight, CreditCard, Ellipsis, KeyRound, Laptop, Link2, ScanLine, Search, UserRound, Users } from 'lucide-react'
+import { Globe, ShieldCheck, AppWindow, LayoutGrid, Code2, ChevronRight, CreditCard, Ellipsis, KeyRound, Laptop, Link2, ScanLine, Search, UserRound, Users } from 'lucide-react'
 import type { Student } from '../api'
 import { useT } from '../i18n'
 import { Avatar, Brand, Dialog } from './ui'
@@ -9,10 +9,11 @@ interface NavLink { href: string; text: string; icon: typeof UserRound; short?: 
 const mainLinks: NavLink[] = [
   { href: '/', text: 'Profile', icon: UserRound },
   { href: '/card', text: 'Student card', short: 'Card', icon: CreditCard },
+  { href: '/mini', text: 'Apps', icon: LayoutGrid },
   { href: '/search', text: 'Search', icon: Search },
 ]
 
-// Grouped so the menu stays scannable; a future mini apps link joins `mainLinks`.
+// Grouped so the menu stays scannable.
 const moreGroups: { title: string; links: NavLink[] }[] = [
   { title: 'Account', links: [
     { href: '/public-profile', text: 'Public profile', icon: Globe },
@@ -20,10 +21,10 @@ const moreGroups: { title: string; links: NavLink[] }[] = [
     { href: '/accounts', text: 'Accounts', icon: Link2 },
     { href: '/access', text: 'Connected apps', icon: KeyRound },
   ] },
-  { title: 'Apps and communities', links: [
-    { href: '/apps', text: 'Student apps', icon: AppWindow },
+  { title: 'Build and manage', links: [
+    { href: '/apps', text: 'Developer console', icon: Code2 },
+    { href: '/apps/manage', text: 'App team and changes', icon: AppWindow },
     { href: '/communities/manage', text: 'My communities', icon: Users },
-    { href: '/apps/manage', text: 'My applications', icon: AppWindow },
   ] },
 ]
 
