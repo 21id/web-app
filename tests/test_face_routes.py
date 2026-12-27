@@ -152,7 +152,7 @@ def test_abandoned_starts_spend_a_budget(enrolled, monkeypatch):
     visitor = browser()
     for _ in range(face.START_BUDGETS[0][2]):
         challenge = start(visitor)
-        assert len(challenge.json()["directions"]) == face.SIGNIN_STEPS
+        assert sorted(challenge.json()["directions"]) == sorted(face.DIRECTIONS)
     assert start(visitor).json()["code"] == "too_many_failures"
     # Another nickname from the same address is not held back.
     assert start(visitor, "nobody").status_code == 200
@@ -226,3 +226,33 @@ def test_one_ipv6_network_shares_a_budget(monkeypatch):
 
     assert keys("2001:db8:1:2::1") == keys("2001:db8:1:2:ffff::9")
     assert keys("2001:db8:1:2::1") != keys("2001:db8:1:3::1")
+
+
+def frame(visitor, challenge):
+    return visitor.post(
+        "/api/face/frame",
+        data={"id": challenge},
+        files={"image": ("f.jpg", b"jpeg", "image/jpeg")},
+    )
+
+
+def test_live_frames_need_the_browser_challenge_and_are_bounded(enrolled, monkeypatch):
+    seen = []
+
+    def observe(cfg, raw, directions, state):
+        seen.append(state)
+        return {"step": len(seen)}, {"step": len(seen)}
+
+    monkeypatch.setattr(face_engine, "observe", observe)
+    monkeypatch.setattr(face, "LIVE_FRAMES", 2)
+    visitor = browser()
+    challenge = start(visitor).json()["id"]
+
+    assert frame(browser(), challenge).status_code == 410
+    assert [frame(visitor, challenge).json() for _ in range(2)] == [
+        {"step": 1},
+        {"step": 2},
+    ]
+    assert frame(visitor, challenge).status_code == 410
+    # Progress is carried from one frame to the next.
+    assert seen == [None, {"step": 1}]

@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import logging
 import secrets
 from datetime import timedelta
 from threading import Lock
@@ -38,10 +39,10 @@ CAPTURE_RETENTION = timedelta(days=90)
 CAPTURE_ATTEMPTS = 3
 CHALLENGE_LIFETIME = timedelta(seconds=90)
 GRANT_LIFETIME = timedelta(minutes=5)
-# Head turns asked for. Sign-in asks for more, so that one old recording rarely
-# fits a drawn sequence (4 * 3**5 = 972); enrollment is already authenticated.
-SIGNIN_STEPS = 6
-ENROLL_STEPS = 4
+# Each capture asks for all four head turns once, in a random order (24 orders).
+DIRECTIONS = ("left", "right", "up", "down")
+# Live preview frames one challenge may send for on-screen guidance.
+LIVE_FRAMES = 300
 # Face sign-in budgets as (scope, window seconds, allowed). Only face sign-in is
 # blocked; school email, Telegram and passkeys never consult these.
 # Starts, so that challenges cannot be redrawn until one fits:
@@ -59,6 +60,7 @@ MISMATCH_BUDGET = ("face-nick:{nickname}", 3600, 20)
 
 _capture_slot = Lock()
 _MAX_REQUEST_BYTES = face_engine.MAX_CAPTURE_BYTES + 64 * 1024
+_MAX_FRAME_BYTES = face_engine.MAX_LIVE_BYTES + 4 * 1024
 
 _ERRORS = {
     "face_unavailable": (503, "Face ID is unavailable. Use school email or Telegram."),
@@ -129,16 +131,18 @@ class FaceRoute(APIRoute):
         return super().get_route_handler()
 
 
-class CaptureRoute(FaceRoute):
+class UploadRoute(FaceRoute):
+    """A multipart route whose body is bounded while it is being parsed."""
+
+    max_bytes = _MAX_FRAME_BYTES
+
     def inner_handler(self):
         handle = super().inner_handler()
 
-        async def capture(request: Request):
+        async def upload(request: Request):
             # FastAPI normally parses multipart before calling the endpoint.
             if not available(request.app.state.settings):
                 raise FaceError("face_unavailable")
-            if not _capture_slot.acquire(blocking=False):
-                raise FaceError("face_busy", retry_after=5)
             received = 0
             oversized = False
 
@@ -147,7 +151,7 @@ class CaptureRoute(FaceRoute):
                 message = await request.receive()
                 if message["type"] == "http.request":
                     received += len(message.get("body", b""))
-                    if received > _MAX_REQUEST_BYTES:
+                    if received > self.max_bytes:
                         oversized = True
                         # Use the parser's error path so it closes partial upload files.
                         raise MultiPartException("Capture too large")
@@ -159,6 +163,25 @@ class CaptureRoute(FaceRoute):
                 if oversized:
                     raise FaceError("video_invalid") from None
                 raise
+
+        return upload
+
+
+class CaptureRoute(UploadRoute):
+    """The recorded clip: one at a time per worker."""
+
+    max_bytes = _MAX_REQUEST_BYTES
+
+    def inner_handler(self):
+        handle = super().inner_handler()
+
+        async def capture(request: Request):
+            if not available(request.app.state.settings):
+                raise FaceError("face_unavailable")
+            if not _capture_slot.acquire(blocking=False):
+                raise FaceError("face_busy", retry_after=5)
+            try:
+                return await handle(request)
             finally:
                 _capture_slot.release()
 
@@ -166,6 +189,7 @@ class CaptureRoute(FaceRoute):
 
 
 router = APIRouter(prefix="/api/face", route_class=FaceRoute)
+logger = logging.getLogger(__name__)
 
 
 class Start(Nickname):
@@ -237,16 +261,8 @@ def _spend(state, budgets):
         spend_budget(state, key, window)
 
 
-def _directions(enroll):
-    choices = ["left", "right", "up", "down"]
-    directions = []
-    for _ in range(ENROLL_STEPS if enroll else SIGNIN_STEPS):
-        directions.append(
-            secrets.choice(
-                [d for d in choices if not directions or d != directions[-1]]
-            )
-        )
-    return directions
+def _directions():
+    return secrets.SystemRandom().sample(DIRECTIONS, len(DIRECTIONS))
 
 
 def _grant_query(device, subject):
@@ -355,7 +371,7 @@ def start(payload: Start, request: Request, response: Response):
         response,
         nick,
         "face",
-        directions=_directions(payload.enroll),
+        directions=_directions(),
         enroll=payload.enroll,
         subject=subject,
         consented_at=now(),
@@ -377,12 +393,15 @@ def _retry(db, row, refund):
     if attempts <= 0:
         return None
     retry = {
-        "directions": _directions(row["enroll"]),
+        "directions": _directions(),
         "expires_at": now() + CHALLENGE_LIFETIME,
     }
     if not db.web_logins.update_one(
         {"_id": row["_id"], "state": "checking"},
-        {"$set": {**retry, "state": "new", "attempts": attempts}},
+        {
+            "$set": {**retry, "state": "new", "attempts": attempts},
+            "$unset": {"track": "", "frames": ""},
+        },
     ).modified_count:
         return None
     return {
@@ -438,7 +457,10 @@ def _check_capture(request, row, video):
     try:
         embedding = face_engine.inspect(state.settings, raw, row["directions"])
     except face_engine.CaptureError as error:
-        raise FaceError(error.code) from None
+        if error.detail:
+            # Pose numbers only: which step stopped and how far the turn got.
+            logger.warning("face capture %s: %s", error.code, error.detail)
+        raise FaceError(error.code, **error.detail) from None
     except Exception:
         # Nothing was judged (busy or broken engine): allow the same file again.
         state.db.web_face_captures.delete_one({"_id": capture})
@@ -527,6 +549,37 @@ def finish(
     return complete(request, response, row)
 
 
+def frame(
+    request: Request,
+    image: UploadFile,
+    id: str = Form(max_length=36),
+):
+    """Say how far the asked head turn got. Guidance only: ``/finish`` decides."""
+    state = request.app.state
+    row = state.db.web_logins.find_one_and_update(
+        {
+            **match(request, id),
+            "method": "face",
+            "$or": [{"frames": {"$exists": False}}, {"frames": {"$lt": LIVE_FRAMES}}],
+        },
+        {"$inc": {"frames": 1}},
+    )
+    if not row:
+        raise FaceError("capture_expired")
+    raw = image.file.read(face_engine.MAX_LIVE_BYTES + 1)
+    try:
+        track, result = face_engine.observe(
+            state.settings, raw, row["directions"], row.get("track")
+        )
+    except face_engine.CaptureError as error:
+        raise FaceError(error.code) from None
+    state.db.web_logins.update_one(match(request, id), {"$set": {"track": track}})
+    return result
+
+
+router.add_api_route(
+    "/frame", frame, methods=["POST"], route_class_override=UploadRoute
+)
 router.add_api_route(
     "/finish", finish, methods=["POST"], route_class_override=CaptureRoute
 )

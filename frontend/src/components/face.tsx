@@ -1,18 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Camera, ScanFace, ShieldCheck, UserRound, LockKeyhole } from 'lucide-react'
+import { Camera, ScanFace, ShieldCheck, LockKeyhole } from 'lucide-react'
 import { api, RequestError, waitForSignIn } from '../api'
 import type { AuthStatus } from '../api'
 import { Avatar, Button, Dialog, ErrorMessage } from './ui'
 import { useT } from '../i18n'
 import './face.css'
 
+/** Screen-reader and fallback text; on screen the ring segment shows the direction. */
 const poses = {
-  center: { text: 'Look straight ahead', Icon: UserRound },
-  left: { text: 'Turn your head left', Icon: ArrowLeft },
-  right: { text: 'Turn your head right', Icon: ArrowRight },
-  up: { text: 'Tilt your head up', Icon: ArrowUp },
-  down: { text: 'Tilt your head down', Icon: ArrowDown },
+  left: 'Turn your head left',
+  right: 'Turn your head right',
+  up: 'Tilt your head up',
+  down: 'Tilt your head down',
 }
 /** A matched face signs in directly. Only when the server requires a second factor does this return the email-code challenge. */
 export function secondFactorChallenge(result: AuthStatus, enroll: boolean) {
@@ -28,11 +28,35 @@ export async function submitFaceCode(second: { id: string }, code: string, signa
 
 type Pose = keyof typeof poses
 type Challenge = { id: string; directions: Pose[]; expires_at: string }
+export type LiveFrame = { face: 'ok' | 'none' | 'many' | 'small' | 'busy'; centered: boolean; step: number; progress: number; done: boolean; failed: boolean }
 
-// The preview is mirrored, so the student's own left is also the left side of the screen.
-const poseHints: Partial<Record<Pose, string>> = {
-  left: 'To your left, the same side as the arrow.',
-  right: 'To your right, the same side as the arrow.',
+// Segment centres on the mirrored preview: the person's own left is the screen's left.
+const segmentAngles: Record<Pose, number> = { right: 0, down: 90, left: 180, up: 270 }
+
+function arc(angle: number) {
+  const point = (degrees: number) => `${(150 + 144 * Math.cos(degrees * Math.PI / 180)).toFixed(1)} ${(200 + 194 * Math.sin(degrees * Math.PI / 180)).toFixed(1)}`
+  return `M${point(angle - 36)} A144 194 0 0 1 ${point(angle + 36)}`
+}
+
+/** How full each segment is: finished turns are full, the asked one follows the head. */
+export function segmentFill(directions: Pose[], step: number, progress: number): Partial<Record<Pose, number>> {
+  return Object.fromEntries(directions.slice(0, step + 1).map((pose, index) => [pose, index < step ? 1 : Math.min(Math.max(progress, 0), 1)]))
+}
+
+function FaceRing({ fill = {}, want }: { fill?: Partial<Record<Pose, number>>; want?: Pose }) {
+  return <div className="face-guide" aria-hidden>
+    <svg className="face-ring" viewBox="0 0 300 400" preserveAspectRatio="none" data-want={want}>
+      {(Object.keys(segmentAngles) as Pose[]).map(pose => {
+        const value = fill[pose] ?? 0
+        const d = arc(segmentAngles[pose])
+        return <g key={pose} data-segment={pose} className={pose === want ? 'active' : value >= 1 ? 'done' : undefined}>
+          <path className="track" d={d} />
+          {/* Fills from the middle of the segment outwards. */}
+          <path className="value" d={d} pathLength={1} strokeDasharray={`${value} 2`} strokeDashoffset={-(1 - value) / 2} opacity={value > 0 ? 1 : 0} />
+        </g>
+      })}
+    </svg>
+  </div>
 }
 
 const tips = {
@@ -41,7 +65,7 @@ const tips = {
   uncover: 'Take off masks and dark glasses.',
   closer: 'Move closer, about half an arm away.',
   alone: 'Make sure nobody else is in the picture.',
-  turn: 'Turn your head clearly towards the arrow and hold it until the next one.',
+  turn: 'Turn your head towards the blue arc until it fills.',
   straight: 'Start by looking straight at the camera.',
   stay: 'Stay on this screen until every step is done.',
 }
@@ -64,7 +88,7 @@ const failures: Record<string, { message: string; tips?: (keyof typeof tips)[] }
   no_face: { message: 'We couldn’t see your face.', tips: ['light', 'inside', 'uncover'] },
   multiple_faces: { message: 'We saw more than one face.', tips: ['alone'] },
   face_too_small: { message: 'Your face was too far away.', tips: ['closer', 'inside'] },
-  movement_not_matched: { message: 'Your head turns didn’t match the arrows.', tips: ['straight', 'turn'] },
+  movement_not_matched: { message: 'We couldn’t follow your head turns.', tips: ['straight', 'turn'] },
   not_verified: { message: 'We couldn’t confirm it’s you.', tips: ['light', 'straight', 'uncover'] },
   email_unavailable: { message: 'We can’t send the email code right now. Use Telegram.' },
   code_invalid: { message: 'Wrong code. Tries left: {count}.' },
@@ -77,12 +101,22 @@ type FaceProblem = {
   message: string
   values?: Record<string, number>
   tips: string[]
+  /** Which step a head-turn check stopped at, and how far that turn got. */
+  note?: { message: string; values?: Record<string, number> }
   /** A fresh set of directions for the same attempt: record again without starting over. */
   retry?: Challenge
   waitSeconds: number
   reauth: boolean
   /** Face ID cannot succeed now; only another sign-in method helps. */
   blocked: boolean
+}
+
+function movementNote(body: Record<string, unknown> | undefined): FaceProblem['note'] {
+  const step = Number(body?.step)
+  if (!Number.isFinite(step)) return undefined
+  if (Number(body?.wrong) > 2) return { message: 'Too many turns went the other way.' }
+  if (step === 0) return { message: 'We couldn’t get a steady look straight ahead.' }
+  return { message: 'Step {step} of 4: we saw {percent}% of the turn.', values: { step, percent: Number(body?.reached) } }
 }
 
 export function faceProblem(error: unknown): FaceProblem {
@@ -96,6 +130,7 @@ export function faceProblem(error: unknown): FaceProblem {
       : known?.message ?? (error instanceof Error ? error.message : 'Face verification failed. Try again.'),
     values: Number.isFinite(left) ? { count: left } : undefined,
     tips: (known?.tips ?? []).map(tip => tips[tip]),
+    note: code === 'movement_not_matched' ? movementNote(request?.body) : undefined,
     retry: request?.body?.retry as Challenge | undefined,
     waitSeconds: wait > 0 ? Math.ceil(wait) : 0,
     reauth: code === 'reauth_required' || request?.status === 428,
@@ -107,6 +142,7 @@ function FaceHelp({ problem }: { problem: FaceProblem }) {
   const t = useT()
   return <div className="notice face-help" role="alert">
     <strong>{t(problem.message, problem.values)}</strong>
+    {problem.note && <p>{t(problem.note.message, problem.note.values)}</p>}
     {problem.tips.length > 0 && <ul>{problem.tips.map(tip => <li key={tip}>{t(tip)}</li>)}</ul>}
   </div>
 }
@@ -216,14 +252,14 @@ function useFaceCamera(video: { current: HTMLVideoElement | null }, requiresReco
   return { problem, ready, onCanPlay: () => setReady(true), reopen: () => setAttempt(value => value + 1) }
 }
 
-const practicePoses: Pose[] = ['center', 'left', 'right', 'up']
+const practicePoses: Pose[] = ['left', 'right', 'up', 'down']
 
 export function FacePractice({ close }: { close: () => void }) {
   const t = useT()
   const video = useRef<HTMLVideoElement>(null)
   const [step, setStep] = useState(-1)
   const camera = useFaceCamera(video, false)
-  const pose = poses[practicePoses[step]]
+  const pose = step < 0 ? undefined : practicePoses[step]
   const complete = step === practicePoses.length
   function advance() {
     if (step === practicePoses.length - 1 && video.current?.srcObject instanceof MediaStream) {
@@ -236,11 +272,11 @@ export function FacePractice({ close }: { close: () => void }) {
   return <Dialog title={t('Face ID camera practice')} close={close}>
     <div className="form face-capture">
       <p className="muted">{t('Practice only. Video is never recorded or uploaded.')}</p>
-      {pose && <p className="face-direction" aria-live="polite"><pose.Icon size={26} aria-hidden /><strong>{t(pose.text)}</strong><span>{step + 1} / {practicePoses.length}</span></p>}
+      <p className="visually-hidden" aria-live="polite">{pose && t(poses[pose])}</p>
       {complete && <p role="status">{t('Practice complete.')}</p>}
       {camera.problem ? <CameraHelp problem={camera.problem} retry={camera.reopen} /> : <div className="face-preview" hidden={complete}>
         <video ref={video} className="camera-preview" autoPlay muted playsInline aria-label={t('Your camera preview')} onCanPlay={camera.onCanPlay} />
-        <div className="face-guide" aria-hidden />
+        <FaceRing fill={step < 0 ? {} : segmentFill(practicePoses, step, 1)} want={pose} />
       </div>}
       <div className="dialog-actions">
         <Button onClick={close}>{complete ? t('Done') : t('Close practice')}</Button>
@@ -248,6 +284,52 @@ export function FacePractice({ close }: { close: () => void }) {
       </div>
     </div>
   </Dialog>
+}
+
+const pause = (ms: number) => new Promise(resolve => window.setTimeout(resolve, ms))
+
+async function previewFrame(video: HTMLVideoElement, canvas: HTMLCanvasElement) {
+  // The same size as the clip, so that live guidance and the final check agree.
+  const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight))
+  canvas.width = Math.round(video.videoWidth * scale)
+  canvas.height = Math.round(video.videoHeight * scale)
+  canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height)
+  return new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.75))
+}
+
+/**
+ * Asks the server how far the head turned until every step is seen. Resolves when the
+ * clip can be sent. If guidance fails, falls back to timed written prompts.
+ */
+async function guide(challenge: Challenge, video: HTMLVideoElement, account: string | undefined, signal: AbortSignal, show: (frame: LiveFrame) => void, fallback: (step: number) => void) {
+  const canvas = document.createElement('canvas')
+  const deadline = Date.now() + 25_000
+  let failures = 0
+  while (!signal.aborted && Date.now() < deadline && failures < 3) {
+    const sent = Date.now()
+    const image = await previewFrame(video, canvas)
+    if (image) {
+      const data = new FormData()
+      data.append('id', challenge.id)
+      data.append('image', image, 'frame.jpg')
+      try {
+        const frame = await api<LiveFrame>('/face/frame', 'POST', data, account)
+        failures = 0
+        if (signal.aborted) return
+        show(frame)
+        if (frame.done || frame.failed) return
+      } catch {
+        failures += 1
+      }
+    } else failures += 1
+    await pause(Math.max(0, 200 - (Date.now() - sent)))
+  }
+  if (failures < 3) return
+  for (const step of challenge.directions.keys()) {
+    if (signal.aborted) return
+    fallback(step)
+    await pause(3000)
+  }
 }
 
 export function FaceCapture({ nickname, enroll = false, account, consent = true, complete, cancel, reauthenticate }: {
@@ -258,7 +340,7 @@ export function FaceCapture({ nickname, enroll = false, account, consent = true,
   const operation = useRef<AbortController>(null)
   const saved = useRef<Challenge>(undefined)
   const [phase, setPhase] = useState<'idle' | 'starting' | 'recording' | 'checking'>('idle')
-  const [step, setStep] = useState({ current: 0, length: 0, pose: 'center' as Pose })
+  const [turns, setTurns] = useState<{ directions: Pose[]; frame?: LiveFrame; written?: boolean }>({ directions: [] })
   const [problem, setProblem] = useState<FaceProblem>()
   const [wait, setWait] = useState(0)
   const [second, setSecond] = useState<{ id: string; demo_code?: string }>()
@@ -293,9 +375,10 @@ export function FaceCapture({ nickname, enroll = false, account, consent = true,
       const challenge = retry && Date.parse(retry.expires_at) > Date.now() ? retry
         : await api<Challenge>('/face/start', 'POST', { nickname, enroll, consent }, account)
       if (signal.aborted) return
-      const directions: Pose[] = ['center', ...challenge.directions]
-      if (directions.length < 2 || directions.some(direction => !Object.hasOwn(poses, direction))) throw new Error('The camera instructions are unavailable. Try again.')
+      const { directions } = challenge
+      if (!directions.length || directions.some(direction => !Object.hasOwn(poses, direction))) throw new Error('The camera instructions are unavailable. Try again.')
       if (Date.parse(challenge.expires_at) <= Date.now()) throw new Error('The camera challenge expired. Try again.')
+      setTurns({ directions })
       const mimeType = ['video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find(type => MediaRecorder.isTypeSupported(type))
       const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 700_000 })
       const chunks: Blob[] = []
@@ -307,15 +390,15 @@ export function FaceCapture({ nickname, enroll = false, account, consent = true,
         recorder.start()
       })
       setPhase('recording')
-      const advance = async () => {
-        for (const [index, pose] of directions.entries()) {
-          if (signal.aborted || recorder.state !== 'recording') break
-          setStep({ current: index + 1, length: directions.length, pose })
-          await new Promise(resolve => window.setTimeout(resolve, 2400))
-        }
+      const follow = async () => {
+        await guide(challenge, video.current!, account, signal,
+          frame => setTurns({ directions, frame }),
+          step => setTurns({ directions, written: true, frame: { face: 'ok', centered: true, step, progress: 1, done: false, failed: false } }))
+        // A moment more, so the last turn is in the clip too.
+        await pause(500)
         if (recorder.state === 'recording') recorder.stop()
       }
-      const [clip] = await Promise.all([recorded, advance()])
+      const [clip] = await Promise.all([recorded, follow()])
       if (signal.aborted) return
       if (!clip.size) throw new Error('The camera didn’t capture video. Try again.')
       setPhase('checking')
@@ -376,19 +459,19 @@ export function FaceCapture({ nickname, enroll = false, account, consent = true,
     <div className="dialog-actions">{leave}<Button onClick={restart} disabled={verifying}>{t('Start again')}</Button><Button variant="primary" type="submit" disabled={verifying}>{verifying ? t('Please wait…') : t('Verify code')}</Button></div>
   </form>
 
-  const { text, Icon } = poses[step.pose]
-  const hint = poseHints[step.pose]
+  const { directions, frame, written } = turns
+  const live = phase === 'recording'
+  const want = live && frame?.centered ? directions[frame.step] : undefined
+  const guidance = !frame?.centered
+    ? frame?.face === 'none' ? 'We couldn’t see your face.' : frame?.face === 'many' ? 'Make sure nobody else is in the picture.' : frame?.face === 'small' ? 'Move closer, about half an arm away.' : 'Look straight ahead'
+    : written && want ? poses[want] : 'Slowly turn your head towards the blue arc.'
   return <div className="form face-capture">
-    <div aria-live="assertive" aria-atomic="true">
-      {phase === 'recording' ? <>
-        <p className="face-direction"><Icon size={26} aria-hidden /><strong>{t(text)}</strong><span>{t('Step {current} of {total}', { current: step.current, total: step.length })}</span></p>
-        {hint && <p className="muted">{t(hint)}</p>}
-      </> : <p className="muted">{phase === 'checking' ? t('Checking your video…') : t('Put your face in the oval, then follow the arrows.')}</p>}
-    </div>
-    {phase === 'recording' && <progress className="face-progress" max={step.length} value={step.current} aria-label={t('Camera check progress')} />}
+    <p className="muted face-guidance">{live ? t(guidance) : phase === 'checking' ? t('Checking your video…') : t('Put your face in the oval, then turn your head towards each blue arc.')}</p>
+    <p className="visually-hidden" aria-live="assertive" aria-atomic="true">{want && t(poses[want])}</p>
+    {live && <progress className="visually-hidden" max={directions.length} value={frame?.step ?? 0} aria-label={t('Camera check progress')} />}
     {camera.problem ? <CameraHelp problem={camera.problem} retry={camera.reopen} /> : <div className="face-preview">
       <video ref={video} className="camera-preview" autoPlay muted playsInline aria-label={t('Your camera preview')} onCanPlay={camera.onCanPlay} />
-      <div className="face-guide" aria-hidden />
+      <FaceRing fill={phase === 'idle' || !frame ? {} : segmentFill(directions, frame.step, frame.progress)} want={want} />
       {phase === 'recording' && <span className="face-recording">{t('Recording')}</span>}
     </div>}
     {problem && <FaceHelp problem={problem} />}

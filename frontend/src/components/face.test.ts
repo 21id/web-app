@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RequestError } from '../api'
-import { cameraProblem, faceProblem, secondFactorChallenge, submitFaceCode } from './face'
+import { cameraProblem, faceProblem, secondFactorChallenge, segmentFill, submitFaceCode } from './face'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -60,5 +60,17 @@ describe('face retry', () => {
     expect(faceProblem(new RequestError(429, 'slow', 'rate_limited', { retry_after: 12 })).waitSeconds).toBe(12)
     expect(faceProblem(new RequestError(428, 'again', 'reauth_required')).reauth).toBe(true)
     expect(faceProblem(new RequestError(429, 'no', 'too_many_failures')).blocked).toBe(true)
+  })
+})
+
+describe('face ring', () => {
+  it('fills finished turns, follows the head on the asked one and leaves later ones empty', () => {
+    expect(segmentFill(['up', 'left', 'down', 'right'], 2, 0.4)).toEqual({ up: 1, left: 1, down: 0.4 })
+  })
+
+  it('says which step a head turn stopped at', () => {
+    const note = (body: Record<string, unknown>) => faceProblem(new RequestError(422, 'no', 'movement_not_matched', body)).note
+    expect(note({ step: 3, reached: 60, wrong: 0 })?.values).toEqual({ step: 3, percent: 60 })
+    expect(note({ step: 0, reached: 0, wrong: 0 })?.values).toBeUndefined()
   })
 })

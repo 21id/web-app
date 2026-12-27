@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Sign in to the portal on the same hosted pages as other apps, including Telegram confirmation by nickname and QR. Needs the `21id-portal` OAuth client (`python -m app.register_cli` in auth-api).
+- Face ID now asks for four head turns shown as a ring around the face, which fills as you turn and moves on when the turn is seen. Smaller turns are enough, at your own pace.
 - Private community join links (`community.21id.uz/<code>`) with campus, wave, nickname, track, expiry and use limits, and per-community join check and warning settings.
 - Let students verify their school email again from Face ID setup after their authorization expires or a capture fails.
 - Reject exact face capture replays across challenges and expand randomized motion sequences.

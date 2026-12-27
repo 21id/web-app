@@ -2,7 +2,7 @@
 
 Frames arrive one at a time from the private room-identity endpoint. Nothing is
 persisted: no frame, crop or feature leaves this call. Per-camera ephemeral
-state keeps only the matched subject, a pose scalar and deadlines, and is wiped
+state keeps only the matched subject, face landmarks and deadlines, and is wiped
 on approve, deny, timeout or when the face disappears.
 
 Only verified accounts that enrolled a face AND separately opted in to room
@@ -81,7 +81,7 @@ def _roster(settings, db, nicknames):
 
 
 def _analyze(settings, frame, horizontal, vertical):
-    """Return (pose_x, feature) for exactly one large, centered face, else None."""
+    """Return (landmarks, feature) for exactly one large, centered face, else None."""
     import numpy as np
 
     _, _, detector, recognizer, _ = face_engine._engine(settings)
@@ -106,11 +106,10 @@ def _analyze(settings, frame, horizontal, vertical):
             or abs(cy - h / 2) > h * vertical / 200
         ):
             return None
-        head = face_engine.pose(face)
-        if head is None:
+        if face_engine.pose(face) is None:
             return None
         feature = recognizer.feature(recognizer.alignCrop(frame, face)).flatten()
-        return head[0], feature.tolist()
+        return [float(v) for v in face[4:14]], feature.tolist()
     finally:
         face_engine._decoder_slot.release()
 
@@ -198,7 +197,7 @@ def identify(settings, db, camera_id, frame, candidates, horizontal, vertical, m
                 # Face lost mid-challenge: drop the progress instead of waiting.
                 del _states[camera_id]
         return {"status": "idle"}
-    pose, feature = result
+    points, feature = result
     nick = _best(settings, feature, roster)
     with _lock:
         state = _states.get(camera_id)
@@ -206,7 +205,10 @@ def identify(settings, db, camera_id, frame, candidates, horizontal, vertical, m
             if nick != state["nickname"] or nick not in roster:
                 return _deny(camera_id, now)
             want = state["steps"][state["index"]]
-            delta = pose - state["base"]
+            seen = face_engine.seen_from(state["base"], points)
+            if seen is None:
+                return {"status": want}
+            delta = seen[0] - face_engine._shape(state["base"])[0]
             if (want == "left" and delta < -face_engine.TURN_X) or (
                 want == "right" and delta > face_engine.TURN_X
             ):
@@ -220,7 +222,7 @@ def identify(settings, db, camera_id, frame, candidates, horizontal, vertical, m
                     }
                 state["deadline"] = now + STEP_SECONDS
                 # Come back to the baseline before the next turn counts.
-                state["base"] = pose
+                state["base"] = points
                 return {"status": state["steps"][state["index"]]}
             if (want == "left" and delta > face_engine.TURN_X) or (
                 want == "right" and delta < -face_engine.TURN_X
@@ -239,7 +241,7 @@ def identify(settings, db, camera_id, frame, candidates, horizontal, vertical, m
             )
         _states[camera_id] = {
             "nickname": nick,
-            "base": pose,
+            "base": points,
             "steps": steps,
             "index": 0,
             "seen": now,

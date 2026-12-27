@@ -15,14 +15,31 @@ from threading import Lock
 MAX_CAPTURE_BYTES = 12 * 1024 * 1024
 MAX_EDGE = 1280
 MAX_PIXELS = 1280 * 720
-# Turn thresholds, as nose offset relative to eye distance / eye-to-mouth height.
+# Door cameras (room_faces) ask for a larger sideways turn.
 TURN_X = 0.12
-TURN_Y = 0.09
-# The browser records one "look straight" segment and then one per direction.
-SEGMENT_SECONDS = 2.4
-SAMPLE_OFFSETS = (0.9, 1.3, 1.7, 2.0)
-# 20 seconds at 60 fps with headroom; bounds decoding when timestamps are broken.
-MAX_FRAMES = 1500
+# Capture thresholds: nose movement away from the person's OWN straight-ahead pose,
+# as a share of eye distance (sideways) or eye-to-mouth height (vertical).
+# Roughly a 13 degree turn and a 9 to 11 degree tilt.
+THRESHOLDS = {"left": 0.09, "right": 0.09, "up": 0.06, "down": 0.05}
+# A turn must be seen in this many consecutive samples.
+HOLD_SAMPLES = 2
+# Straight ahead: this many consecutive samples that agree with each other.
+CENTER_SAMPLES = 3
+CENTER_SPREAD = 0.04
+CENTER_MAX_X = 0.2
+# A full turn in a direction that was not asked counts as wrong; more than
+# MAX_WRONG of them fail the capture, so that waving the head around does not pass.
+MAX_WRONG = 2
+# The clip is sampled at this interval, for at most this long.
+SAMPLE_SECONDS = 0.15
+MAX_SECONDS = 30
+MIN_SAMPLES = 10
+MAX_MISSING_SHARE = 0.3
+# Live preview frames (guidance only).
+MAX_LIVE_BYTES = 96 * 1024
+MAX_LIVE_EDGE = 640
+# 25 seconds at 60 fps; bounds decoding when timestamps are broken.
+MAX_FRAMES = 1800
 WEBM_CODECS = frozenset(("VP80", "VP90", "vp08", "vp09"))
 MP4_CODECS = frozenset(("avc1", "avc3", "h264", "H264"))
 
@@ -33,9 +50,11 @@ _decoder_slot = Lock()
 class CaptureError(Exception):
     """A rejected capture. ``code`` is safe to show: it never carries a score."""
 
-    def __init__(self, code):
+    def __init__(self, code, **detail):
         super().__init__(code)
         self.code = code
+        # Pose progress only (step, percent, count); safe to show and log.
+        self.detail = detail
 
 
 def pose(face):
@@ -53,21 +72,178 @@ def pose(face):
     )
 
 
-def turned(direction, center, current):
-    """Whether the head moved in ``direction``, meaning the person's OWN left/right.
+def _shape(points):
+    """``pose`` of a flat ``[x, y] * 5`` landmark list."""
+    import numpy as np
 
-    The recording is not mirrored (only the on-screen preview is), so turning to
-    one's own left moves the nose towards the right edge of the image.
+    return pose(np.concatenate([np.zeros(4), np.asarray(points, dtype=float)]))
+
+
+def seen_from(center, points):
+    """The pose of ``points`` as viewed with the face plane of ``center``.
+
+    Eyes and mouth corners lie almost in one plane. Mapping the current four onto
+    those of the straight-ahead frame removes everything a flat picture can do
+    (moving, rolling, tilting, perspective); what is left of the nose movement is
+    the depth of a head. None if the four points are degenerate.
     """
-    dx, dy = current[0] - center[0], current[1] - center[1]
-    return bool(
-        {
-            "left": dx > TURN_X,
-            "right": dx < -TURN_X,
-            "up": dy < -TURN_Y,
-            "down": dy > TURN_Y,
-        }[direction]
-    )
+    import numpy as np
+
+    now = np.asarray(points, dtype=float).reshape(5, 2)
+    base = np.asarray(center, dtype=float).reshape(5, 2)
+    corners = [0, 1, 3, 4]
+    origin = base[corners].mean(axis=0)
+    scale = np.linalg.norm(base[1] - base[0])
+    rows, values = [], []
+    for (x, y), (u, v) in zip(
+        (now[corners] - origin) / scale,
+        (base[corners] - origin) / scale,
+        strict=True,
+    ):
+        rows.append([x, y, 1, 0, 0, 0, -u * x, -u * y])
+        rows.append([0, 0, 0, x, y, 1, -v * x, -v * y])
+        values += [u, v]
+    try:
+        h = np.append(np.linalg.solve(rows, values), 1).reshape(3, 3)
+    except np.linalg.LinAlgError:
+        return None
+    nose = h @ np.append((now[2] - origin) / scale, 1)
+    if not np.isfinite(nose).all() or abs(nose[2]) < 1e-6:
+        return None
+    mapped = base.copy()
+    mapped[2] = nose[:2] / nose[2] * scale + origin
+    return _shape(mapped.ravel().tolist())
+
+
+def _offsets(center, head, mirror):
+    """How far the head is from ``center`` per direction, in thresholds.
+
+    Directions are the person's OWN. The recording is not mirrored (only the
+    on-screen preview is), so turning to one's own left moves the nose towards
+    the right edge of the image. A camera that delivers mirrored frames has
+    ``mirror == -1``; while that is unknown both sides read as ``side``.
+    """
+    dx, dy = head[0] - center[0], head[1] - center[1]
+    found = {
+        "up": -dy / THRESHOLDS["up"],
+        "down": dy / THRESHOLDS["down"],
+    }
+    if mirror is None:
+        found["side"] = abs(dx) / THRESHOLDS["left"]
+    else:
+        found["left"] = dx * mirror / THRESHOLDS["left"]
+        found["right"] = -dx * mirror / THRESHOLDS["right"]
+    return found
+
+
+class Track:
+    """Follows head turns through the asked ``directions``, at any speed.
+
+    It is fed the five landmarks of each frame as ``[x, y] * 5``. ``state`` is
+    plain data so that live guidance can keep it between requests.
+    """
+
+    def __init__(self, directions, state=None):
+        self.directions = directions
+        self.state = state or {
+            "center": None,
+            "recent": [],
+            "step": 0,
+            "hold": 0,
+            "off": 0,
+            "wrong": 0,
+            "reached": 0.0,
+            # Camera orientation, fixed by the first sideways turn.
+            "mirror": None,
+        }
+
+    @property
+    def done(self):
+        return self.state["step"] >= len(self.directions)
+
+    @property
+    def failed(self):
+        return self.state["wrong"] > MAX_WRONG
+
+    def lost(self):
+        self.state["hold"] = self.state["off"] = 0
+        if self.state["center"] is None:
+            self.state["recent"] = []
+
+    def feed(self, points):
+        """Take one frame's landmarks; return ``center`` or ``step`` when one is reached."""
+        state = self.state
+        if self.done or self.failed:
+            return None
+        if state["center"] is None:
+            head = _shape(points)
+            if head is None:
+                return None
+            recent = [*state["recent"], list(points)][-CENTER_SAMPLES:]
+            shapes = [_shape(p) for p in recent]
+            spread = max(
+                max(s[axis] for s in shapes) - min(s[axis] for s in shapes)
+                for axis in (0, 1)
+            )
+            if abs(head[0]) > CENTER_MAX_X:
+                recent = []
+            elif spread > CENTER_SPREAD:
+                recent = recent[-1:]
+            state["recent"] = recent
+            if len(recent) < CENTER_SAMPLES:
+                return None
+            state["center"] = [sum(v) / len(v) for v in zip(*recent, strict=True)]
+            return "center"
+        step = state["step"]
+        want = self.directions[step]
+        head = seen_from(state["center"], points)
+        if head is None:
+            return None
+        center = _shape(state["center"])
+        offsets = _offsets(center, head, state["mirror"])
+        horizontal = want in ("left", "right")
+        key = want if want in offsets else "side"
+        amount = offsets[key]
+        # The asked axis must dominate, so a diagonal wobble does not count.
+        other = max(
+            offsets[d]
+            for d in offsets
+            if (d in ("up", "down")) == horizontal
+        )
+        state["reached"] = max(state["reached"], min(amount, 1.0))
+        if amount >= 1 and amount >= other:
+            state["off"] = 0
+            state["hold"] += 1
+            if state["hold"] < HOLD_SAMPLES:
+                return None
+            if horizontal and state["mirror"] is None:
+                own_left = head[0] > center[0]
+                state["mirror"] = 1 if own_left == (want == "left") else -1
+            state.update(step=step + 1, hold=0, reached=0.0)
+            return "step"
+        state["hold"] = 0
+        # The previous turn may still be held, or be on its way back.
+        previous = self.directions[step - 1] if step else None
+        wrong = any(
+            value >= 1 and value > amount
+            for name, value in offsets.items()
+            if name not in (key, previous)
+        )
+        state["off"] = state["off"] + 1 if wrong else 0
+        if state["off"] == HOLD_SAMPLES:
+            state["wrong"] += 1
+        return None
+
+    def report(self):
+        """Why the track is not complete: numbers about poses only."""
+        state = self.state
+        step = 0 if state["center"] is None else state["step"] + 1
+        return {
+            "step": step,
+            "direction": self.directions[step - 1] if step else "center",
+            "reached": min(round(state["reached"] * 100), 99),
+            "wrong": state["wrong"],
+        }
 
 
 def _capture_dir():
@@ -187,7 +363,8 @@ def inspect(cfg, raw, directions):
     _, directory, detector, recognizer, _ = _engine(cfg)
     # Keep the mutable model instances exclusive even if the request is cancelled
     # while the synchronous worker is still in native code.
-    if not _decoder_slot.acquire(blocking=False):
+    # A live preview frame holds the slot for milliseconds.
+    if not _decoder_slot.acquire(timeout=1):
         raise RuntimeError("Face decoder is busy")
     try:
         # The anonymous file is reclaimed even on worker death; FFmpeg still
@@ -214,16 +391,16 @@ def inspect(cfg, raw, directions):
         _decoder_slot.release()
 
 
-def _frames_at(cap, targets):
-    """Decode in order and yield ``(segment, frame)`` at each target time.
+def _sampled_frames(cap):
+    """Decode in order and yield one frame per sampling interval.
 
     Browser WebM/MP4 recordings often carry no duration, frame count or seek
-    index, so only per-frame timestamps are used. Each frame serves one target.
+    index, so only per-frame timestamps are used.
     """
     import cv2
 
     origin = None
-    pending = 0
+    due = 0.0
     for _ in range(MAX_FRAMES):
         if not cap.grab():
             return
@@ -233,17 +410,38 @@ def _frames_at(cap, targets):
         if origin is None:
             origin = stamp
         elapsed = (stamp - origin) / 1000
-        if elapsed < targets[pending][1]:
+        if elapsed > MAX_SECONDS:
+            return
+        if elapsed < due:
             continue
-        segment = targets[pending][0]
+        due = max(due + SAMPLE_SECONDS, elapsed)
         ok, frame = cap.retrieve()
         if not ok:
             raise CaptureError("video_unreadable")
-        yield segment, frame
-        while pending < len(targets) and targets[pending][1] <= elapsed:
-            pending += 1
-        if pending == len(targets):
-            return
+        yield frame
+
+
+def _faces(detector, frame):
+    h, w = frame.shape[:2]
+    detector.setInputSize((w, h))
+    _, faces = detector.detect(frame)
+    return [] if faces is None else faces
+
+
+def _head(faces):
+    """``(face, landmarks, problem)`` for the faces of one frame."""
+    import numpy as np
+
+    if not len(faces):
+        return None, None, "none"
+    if len(faces) > 1:
+        return None, None, "many"
+    face = faces[0]
+    if not np.isfinite(face).all():
+        return None, None, "none"
+    if not pose(face):
+        return None, None, "small"
+    return face, [float(v) for v in face[4:14]], None
 
 
 def _inspect_frames(cfg, cap, detector, recognizer, codecs, directions):
@@ -260,48 +458,57 @@ def _inspect_frames(cfg, cap, detector, recognizer, codecs, directions):
         )
     ):
         raise CaptureError("video_unreadable")
-    segments = len(directions) + 1
-    targets = [
-        (index, index * SEGMENT_SECONDS + offset)
-        for index in range(segments)
-        for offset in SAMPLE_OFFSETS
-    ]
-    poses = [[] for _ in range(segments)]
-    features = [[] for _ in range(segments)]
-    for index, frame in _frames_at(cap, targets):
+
+    track = Track(directions)
+    recent = []
+    groups = []
+    samples = 0
+    missing = {"none": 0, "small": 0}
+    for frame in _sampled_frames(cap):
         if frame.ndim != 3 or frame.shape[2] != 3:
             raise CaptureError("video_unreadable")
         h, w = frame.shape[:2]
         if not _size_allowed(w, h):
             raise CaptureError("video_unreadable")
-        detector.setInputSize((w, h))
-        _, faces = detector.detect(frame)
-        if faces is None or not len(faces):
-            raise CaptureError("no_face")
-        if len(faces) > 1:
+        samples += 1
+        face, head, problem = _head(_faces(detector, frame))
+        if problem == "many":
             raise CaptureError("multiple_faces")
-        face = faces[0]
-        if not np.isfinite(face).all():
-            raise CaptureError("no_face")
-        head = pose(face)
-        if head is None:
-            raise CaptureError("face_too_small")
-        poses[index].append(head)
-        features[index].append(
-            recognizer.feature(recognizer.alignCrop(frame, face)).flatten()
+        if problem:
+            missing[problem] += 1
+            recent = []
+            track.lost()
+            continue
+        recent = [*recent, (frame, face)][-CENTER_SAMPLES:]
+        event = track.feed(head)
+        if event:
+            count = CENTER_SAMPLES if event == "center" else HOLD_SAMPLES
+            # The same person must be seen looking straight and at every turn.
+            groups.append(
+                np.mean(
+                    [
+                        recognizer.feature(recognizer.alignCrop(f, found)).flatten()
+                        for f, found in recent[-count:]
+                    ],
+                    axis=0,
+                )
+            )
+        if track.done or track.failed:
+            break
+    lost = sum(missing.values())
+    if lost and (lost == samples or lost > samples * MAX_MISSING_SHARE):
+        raise CaptureError(
+            "face_too_small" if missing["small"] > missing["none"] else "no_face"
         )
-    if any(len(samples) < 3 for samples in poses):
-        raise CaptureError("video_too_short")
-    medians = [np.median(samples, axis=0) for samples in poses]
-    for direction, current in zip(directions, medians[1:], strict=True):
-        if not turned(direction, medians[0], current):
-            raise CaptureError("movement_not_matched")
-    embeddings = [np.mean(samples, axis=0) for samples in features]
-    reference = embeddings[0]
+    if not track.done:
+        if samples < MIN_SAMPLES:
+            raise CaptureError("video_too_short")
+        raise CaptureError("movement_not_matched", **track.report())
+    reference = groups[0]
     norm = np.linalg.norm(reference)
     if not math.isfinite(norm) or norm <= 0:
         raise CaptureError("not_verified")
-    for embedding in embeddings[1:]:
+    for embedding in groups[1:]:
         denominator = norm * np.linalg.norm(embedding)
         if not math.isfinite(denominator) or denominator <= 0:
             raise CaptureError("not_verified")
@@ -309,6 +516,51 @@ def _inspect_frames(cfg, cap, detector, recognizer, codecs, directions):
         if not math.isfinite(score) or score < cfg.face_threshold:
             raise CaptureError("not_verified")
     return reference.tolist()
+
+
+def _live_frame(raw):
+    """Decode one small JPEG preview frame, checking its size before decoding."""
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    if not raw or len(raw) > MAX_LIVE_BYTES:
+        raise CaptureError("video_invalid")
+    try:
+        with Image.open(io.BytesIO(raw), formats=("JPEG",)) as image:
+            if max(image.size) > MAX_LIVE_EDGE:
+                raise CaptureError("video_invalid")
+            return np.asarray(image.convert("RGB"))[:, :, ::-1].copy()
+    except OSError:
+        raise CaptureError("video_invalid") from None
+
+
+def observe(cfg, raw, directions, state):
+    """Live guidance for one preview frame. The recorded clip is still verified."""
+    detector = _engine(cfg)[2]
+    frame = _live_frame(raw)
+    track = Track(directions, state)
+    if not _decoder_slot.acquire(blocking=False):
+        problem = "busy"
+    else:
+        try:
+            _, head, problem = _head(_faces(detector, frame))
+        finally:
+            _decoder_slot.release()
+        if problem:
+            track.lost()
+        else:
+            track.feed(head)
+    center = track.state["center"]
+    return track.state, {
+        "face": problem or "ok",
+        "centered": center is not None,
+        "step": track.state["step"],
+        "progress": round(track.state["reached"], 2),
+        "done": track.done,
+        "failed": track.failed,
+    }
 
 
 def matches(a, b, threshold):

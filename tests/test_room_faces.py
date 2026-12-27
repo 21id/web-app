@@ -37,6 +37,11 @@ def _match(row, query):
     return True
 
 
+def seen(turn):
+    """Eye, nose and mouth points with the nose turned sideways by ``turn``."""
+    return [280, 210, 360, 210, 320 + turn * 80, 240, 295, 280, 345, 280]
+
+
 def make_db(opt_in=("alex", "bob"), verified=("alex", "bob")):
     ids = {"alex": ALEX, "bob": BOB}
     users = [{"_id": ids[n], "nickname": n, "is_verified": n in verified} for n in ids]
@@ -77,7 +82,7 @@ def step(clock, dt=0.5):
 
 def test_still_face_never_approves(scene, clock):
     db = make_db()
-    scene["result"] = (0.0, [1.0, 0.0])
+    scene["result"] = (seen(0.0), [1.0, 0.0])
     first = call(db)
     assert first["status"] in ("left", "right")
     for _ in range(10):
@@ -87,13 +92,13 @@ def test_still_face_never_approves(scene, clock):
 
 def test_movement_sequence_approves_canonical_subject(scene, clock):
     db = make_db()
-    scene["result"] = (0.0, [1.0, 0.0])
+    scene["result"] = (seen(0.0), [1.0, 0.0])
     want = call(db)["status"]
     pose = 0.0
     out = None
     for _ in range(room_faces.STEPS):
         pose += -0.3 if want == "left" else 0.3
-        scene["result"] = (pose, [1.0, 0.0])
+        scene["result"] = (seen(pose), [1.0, 0.0])
         step(clock)
         out = call(db)
         want = out["status"]
@@ -111,9 +116,9 @@ def test_door_camera_image_direction(monkeypatch, scene, clock, want, shift):
         lambda choices: want if want in choices else choices[0],
     )
     db = make_db()
-    scene["result"] = (0.0, [1.0, 0.0])
+    scene["result"] = (seen(0.0), [1.0, 0.0])
     assert call(db)["status"] == want
-    scene["result"] = (shift, [1.0, 0.0])
+    scene["result"] = (seen(shift), [1.0, 0.0])
     step(clock)
     assert call(db)["status"] != "denied"
     assert room_faces._states["cam1"]["index"] == 1
@@ -121,29 +126,29 @@ def test_door_camera_image_direction(monkeypatch, scene, clock, want, shift):
 
 def test_wrong_direction_denies_then_cools_down(scene, clock):
     db = make_db()
-    scene["result"] = (0.0, [1.0, 0.0])
+    scene["result"] = (seen(0.0), [1.0, 0.0])
     want = call(db)["status"]
-    scene["result"] = (0.3 if want == "left" else -0.3, [1.0, 0.0])
+    scene["result"] = (seen(0.3 if want == "left" else -0.3), [1.0, 0.0])
     step(clock)
     assert call(db)["status"] == "denied"
     step(clock)
     assert call(db)["status"] == "idle"
     step(clock, room_faces.DENY_COOLDOWN)
-    scene["result"] = (0.0, [1.0, 0.0])
+    scene["result"] = (seen(0.0), [1.0, 0.0])
     assert call(db)["status"] in ("left", "right")
 
 
 def test_different_person_mid_challenge_is_denied(scene, clock):
     db = make_db()
-    scene["result"] = (0.0, [1.0, 0.0])
+    scene["result"] = (seen(0.0), [1.0, 0.0])
     want = call(db)["status"]
-    scene["result"] = (-0.3 if want == "left" else 0.3, [0.0, 1.0])
+    scene["result"] = (seen(-0.3 if want == "left" else 0.3), [0.0, 1.0])
     step(clock)
     assert call(db)["status"] == "denied"
 
 
 def test_only_roster_opted_in_verified_can_match(scene, clock):
-    scene["result"] = (0.0, [1.0, 0.0])
+    scene["result"] = (seen(0.0), [1.0, 0.0])
     assert call(make_db(opt_in=("bob",)))["status"] == "idle"
     assert call(make_db(verified=("bob",)))["status"] == "idle"
     assert call(make_db(), candidates=("bob",))["status"] == "idle"
@@ -151,7 +156,7 @@ def test_only_roster_opted_in_verified_can_match(scene, clock):
 
 
 def test_ambiguous_match_is_rejected(scene):
-    scene["result"] = (0.0, [1.0, 1.0])
+    scene["result"] = (seen(0.0), [1.0, 1.0])
     assert call(make_db())["status"] == "idle"
 
 
@@ -159,13 +164,13 @@ def test_unknown_face_and_no_face_are_idle(scene):
     db = make_db()
     scene["result"] = None
     assert call(db)["status"] == "idle"
-    scene["result"] = (0.0, [-1.0, -1.0])
+    scene["result"] = (seen(0.0), [-1.0, -1.0])
     assert call(db)["status"] == "idle"
 
 
 def test_face_lost_resets_progress(scene, clock):
     db = make_db()
-    scene["result"] = (0.0, [1.0, 0.0])
+    scene["result"] = (seen(0.0), [1.0, 0.0])
     call(db)
     scene["result"] = None
     step(clock)
@@ -175,17 +180,17 @@ def test_face_lost_resets_progress(scene, clock):
 
 def test_step_timeout_restarts(scene, clock):
     db = make_db()
-    scene["result"] = (0.0, [1.0, 0.0])
+    scene["result"] = (seen(0.0), [1.0, 0.0])
     call(db)
     step(clock, room_faces.STEP_SECONDS + 1)
-    scene["result"] = (0.0, [1.0, 0.0])
+    scene["result"] = (seen(0.0), [1.0, 0.0])
     assert call(db)["status"] in ("left", "right")
     assert room_faces._states["cam1"]["index"] == 0
 
 
 def test_cameras_are_isolated_and_bad_input_denied(scene, clock):
     db = make_db()
-    scene["result"] = (0.0, [1.0, 0.0])
+    scene["result"] = (seen(0.0), [1.0, 0.0])
     call(db, camera="cam1")
     call(db, camera="cam2")
     assert set(room_faces._states) == {"cam1", "cam2"}
@@ -203,7 +208,7 @@ def test_candidates_are_sanitised(scene):
 
 def test_door_match_is_denied_unless_standalone_is_explicit(scene, clock):
     db = make_db()
-    scene["result"] = (0.0, [1.0, 0.0])
+    scene["result"] = (seen(0.0), [1.0, 0.0])
     off = SimpleNamespace(face_threshold=0.5)
     assert room_faces.identify(off, db, "cam1", None, ["alex"], 60, 60, "auto") == {
         "status": "denied"
