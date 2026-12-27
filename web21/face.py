@@ -503,7 +503,7 @@ def _enroll(request, row, embedding):
         raise FaceError("enrollment_cancelled")
 
 
-def _check_capture(request, row, frames):
+def _check_capture(request, row, frames, each):
     """Validate the photos against their challenge and return the face embedding."""
     state = request.app.state
     if not 0 < len(frames) <= face_engine.MAX_FRAMES:
@@ -522,7 +522,9 @@ def _check_capture(request, row, frames):
     except DuplicateKeyError:
         raise FaceError("capture_reused") from None
     try:
-        embedding = face_engine.inspect(state.settings, images, row["directions"])
+        embedding = face_engine.inspect(
+            state.settings, images, row["directions"], each
+        )
     except face_engine.CaptureError as error:
         if error.detail:
             # Pose numbers only: which step stopped and how far the turn got.
@@ -537,8 +539,12 @@ def _check_capture(request, row, frames):
     return embedding
 
 
-def _search(state, embedding):
-    """The profile of the one enrolled student the face clearly is, or None."""
+def _search(state, embedding, each):
+    """The profile of the one enrolled student the face clearly is, or None.
+
+    The average must clearly match, and every single photo in ``each`` must match
+    that same student best.
+    """
     db = state.db
     profiles = list(
         db.web_profiles.find(
@@ -549,16 +555,23 @@ def _search(state, embedding):
             {"face_reference": 1, "face_generation": 1},
         )
     )
+    references = [
+        (i, face_engine.decrypt(state.settings, p["face_reference"]))
+        for i, p in enumerate(profiles)
+    ]
     best = face_engine.best_match(
-        (
-            (i, face_engine.decrypt(state.settings, p["face_reference"]))
-            for i, p in enumerate(profiles)
-        ),
+        references,
         embedding,
         search_threshold(state.settings.face_threshold, len(profiles)),
         SEARCH_MARGIN,
     )
-    return None if best is None else profiles[best]
+    if best is None or any(
+        face_engine.best_match(references, one, state.settings.face_threshold, 0)
+        != best
+        for one in each
+    ):
+        return None
+    return profiles[best]
 
 
 def _tell(request, user):
@@ -579,10 +592,10 @@ def _tell(request, user):
     _audit(request, "face.identify", subject=user["_id"])
 
 
-def _identify(request, row, embedding):
+def _identify(request, row, embedding, each):
     """Find who it is and ask them to confirm; nobody is signed in yet."""
     state = request.app.state
-    profile = _search(state, embedding)
+    profile = _search(state, embedding, each)
     user = profile and state.db.user.find_one(
         {"_id": profile["_id"], "is_verified": True}
     )
@@ -654,11 +667,12 @@ def finish(
         mismatch = _budgets(request, row["nickname"], (MISMATCH_BUDGET,))
     try:
         _check_budgets(state, budgets + mismatch)
-        embedding = _check_capture(request, row, frames)
+        each = []
+        embedding = _check_capture(request, row, frames, each)
         if enroll:
             _enroll(request, row, embedding)
         elif search:
-            return _identify(request, row, embedding)
+            return _identify(request, row, embedding, each)
         elif not _matches_enrolled(state, row, embedding):
             raise FaceError("not_verified")
     except FaceError as error:

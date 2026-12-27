@@ -170,10 +170,34 @@ def test_every_photo_must_show_the_same_person(engine):
     assert rejected(cfg, script(*DIRECTIONS)).code == "not_verified"
 
 
-def test_a_small_face_in_the_background_is_ignored(engine):
+def test_even_a_small_second_face_ends_the_check(engine):
     cfg = engine(detector=Detector(extra=[landmarks(height=90)]))
 
-    assert face_engine.inspect(cfg, frames(script("left")), ["left"])
+    assert rejected(cfg, script("left"), ["left"]).code == "multiple_faces"
+
+
+class OnePhotoDetector(Detector):
+    """A problem in a single photo of an otherwise good burst."""
+
+    def __init__(self, faces):
+        super().__init__()
+        self.faces, self.seen = faces, 0
+
+    def detect(self, frame):
+        self.seen += 1
+        if self.seen == 2:
+            return 1, np.array(self.faces) if self.faces else None
+        return super().detect(frame)
+
+
+@pytest.mark.parametrize(
+    "faces, code",
+    [([], "no_face"), ([landmarks(), landmarks()], "multiple_faces")],
+)
+def test_every_single_photo_needs_exactly_one_face(engine, faces, code):
+    cfg = engine(detector=OnePhotoDetector(faces))
+
+    assert rejected(cfg, script("left"), ["left"]).code == code
 
 
 @pytest.mark.parametrize("count", [0, 4, face_engine.MAX_FRAMES + 1])

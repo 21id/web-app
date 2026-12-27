@@ -29,12 +29,10 @@ MIN_FRAMES = 5
 MAX_FRAMES = 16
 MAX_FRAME_BYTES = 96 * 1024
 MAX_FRAME_EDGE = 640
-# Every frame must show the person of the straight-ahead frames (strangers mostly
-# score below this). Turns are small, so hair over the forehead stays above it.
-SAME_PERSON = 0.3
-MAX_MISSING_SHARE = 0.3
-# Faces much smaller than the main one (posters, people far behind) are ignored.
-BYSTANDER = 0.6
+# Every frame must show the person of the straight-ahead frames. Turns are small
+# and the photos seconds apart, so this is as strict as a search (false accept
+# about 1e-6 per comparison).
+SAME_PERSON = 0.5
 # YuNet confidence. Hair over the forehead costs a few points; faces stay above 0.8.
 DETECTOR_SCORE = 0.75
 # MiniFASNet V2 and V1SE (Silent-Face-Anti-Spoofing): the face box is enlarged by
@@ -308,11 +306,9 @@ def _head(faces):
 
     if not len(faces):
         return None, None, "none"
-    largest = max(float(f[3]) for f in faces)
-    near = [f for f in faces if float(f[3]) >= largest * BYSTANDER]
-    if len(near) > 1:
+    if len(faces) > 1:
         return None, None, "many"
-    face = near[0]
+    face = faces[0]
     if not np.isfinite(face).all():
         return None, None, "none"
     if not pose(face):
@@ -415,8 +411,12 @@ def _check_live(nets, seen):
         raise CaptureError("not_live")
 
 
-def inspect(cfg, frames, directions):
-    """Return the face embedding of photos that follow ``directions`` and look live."""
+def inspect(cfg, frames, directions, each=None):
+    """Return the face embedding of photos that follow ``directions`` and look live.
+
+    Every photo must show exactly one face, of one person. A list passed as
+    ``each`` receives the embedding of every photo.
+    """
     import numpy as np
 
     if not MIN_FRAMES <= len(frames) <= MAX_FRAMES:
@@ -432,25 +432,21 @@ def inspect(cfg, frames, directions):
         seen = []
         features = []
         straight = None
-        missing = {"none": 0, "small": 0}
         for image in images:
             face, head, problem = _head(_faces(detector, image))
-            if problem == "many":
-                raise CaptureError("multiple_faces")
             if problem:
-                missing[problem] += 1
-                track.lost()
-                continue
+                raise CaptureError(
+                    {
+                        "many": "multiple_faces",
+                        "small": "face_too_small",
+                        "none": "no_face",
+                    }[problem]
+                )
             seen.append((image, face))
             feature = recognizer.feature(recognizer.alignCrop(image, face)).flatten()
             features.append(feature / (np.linalg.norm(feature) or 1))
             if track.feed(head) == "center":
                 straight = np.mean(features[-CENTER_SAMPLES:], axis=0)
-        lost = sum(missing.values())
-        if lost > len(images) * MAX_MISSING_SHARE:
-            raise CaptureError(
-                "face_too_small" if missing["small"] > missing["none"] else "no_face"
-            )
         if not track.done or track.failed:
             raise CaptureError("movement_not_matched", **track.report())
         norm = np.linalg.norm(straight)
@@ -461,6 +457,8 @@ def inspect(cfg, frames, directions):
         _check_live(spoof, seen)
     finally:
         _decoder_slot.release()
+    if each is not None:
+        each.extend(f.tolist() for f in features)
     reference = np.mean(features, axis=0)
     return (reference / np.linalg.norm(reference)).tolist()
 

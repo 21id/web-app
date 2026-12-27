@@ -354,3 +354,16 @@ def test_a_close_second_is_not_a_match():
 
     assert face_engine.best_match(near, [1.0, 0.0], 0.5, 0.05) is None
     assert face_engine.best_match(near[:1], [1.0, 0.0], 0.5, 0.05) == "a"
+
+
+def test_one_photo_of_someone_else_stops_the_search(enrolled, monkeypatch):
+    def mixed(cfg, frames, directions, each):
+        each.extend([[1.0, 0.0], [0.0, 1.0]])
+        return [1.0, 0.0]
+
+    monkeypatch.setattr(face_engine, "inspect", mixed)
+    visitor = browser()
+
+    response = finish(visitor, search(visitor).json()["id"], b"mixed")
+
+    assert response.json()["code"] == "not_recognised"

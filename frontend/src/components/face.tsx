@@ -336,7 +336,10 @@ export function keyFrames<T>(shots: { image: T; frame: LiveFrame }[]): T[] {
   shots.forEach((shot, index) => { if (index && shot.frame.step > shots[index - 1].frame.step) last(index, 3) })
   // A check that never got there is still submitted, so the server can say why.
   if (centred < 0 || !shots[shots.length - 1].frame.done) last(shots.length - 1, 6)
-  return shots.filter((_, index) => keep.has(index)).slice(-16).map(shot => shot.image)
+  const kept = shots.filter((_, index) => keep.has(index))
+  // Every submitted photo needs exactly one face; a check without any is still sent so the server can say why.
+  const good = kept.filter(shot => shot.frame.face === 'ok')
+  return (good.length ? good : kept).slice(-16).map(shot => shot.image)
 }
 
 /** Sends photos for live guidance until every turn is seen; returns the ones to submit. */

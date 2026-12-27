@@ -293,7 +293,9 @@ def browser(cfg, frames, asked):
             last(i, 3)
     if centred is None or not shots[-1][1]["done"]:
         last(len(shots) - 1, 6)
-    return [shots[i][0] for i in sorted(keep)][-face_engine.MAX_FRAMES :]
+    kept = [shots[i] for i in sorted(keep)]
+    good = [shot for shot in kept if shot[1]["face"] == "ok"]
+    return [data for data, _ in good or kept][-face_engine.MAX_FRAMES :]
 
 
 def check(cfg, frames, asked=ASKED, passive=True):
@@ -373,11 +375,11 @@ def attacks(cfg, detector, images, count):
         record("printed photo, tilted and rotated", clip(subject.photo(), printed[side]))
         record("replayed recording, same side asked", genuine)
         record("replayed recording, other side asked", genuine, (opposite,))
-        half = len(genuine) - 4
-        taken = genuine[:half] + clip(other.head(), parts[i + 1][side])[half:]
+        # One face looks straight ahead, another one does the turn.
+        taken = genuine[:6] + clip(other.head(), parts[i + 1][side])[6:]
         record("other face takes over mid-session", taken)
         both = [
-            np.hstack([cv2.resize(a, (320, 480)), cv2.resize(b, (320, 480))])
+            np.hstack([a[:, 160:480], b[:, 160:480]])
             for a, b in zip(genuine, clip(other.head(), parts[i + 1][side]), strict=True)
         ]
         record("two faces", both)
