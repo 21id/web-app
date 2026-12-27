@@ -6,7 +6,10 @@
 .face-slide-knob { min-width: 42px; }
 .face-preview[hidden] { display: none; }
 .face-guidance { min-height: 3em; margin: 0; }
-.face-ring { position: absolute; inset: -5.5% -7%; width: 114%; height: 111%; overflow: visible; fill: none; stroke-linecap: round; }
+.face-ring { position: absolute; inset: -6%; width: 112%; height: 112%; overflow: visible; fill: none; stroke-linecap: round; }
+.face-debug { position: absolute; inset: 0; width: 100%; height: 100%; transform: scaleX(-1); pointer-events: none; fill: none; stroke: #fc3; stroke-width: 2; }
+.face-debug circle { fill: #fc3; stroke: none; }
+.face-debug-values { margin: 0; padding: 8px; overflow-x: auto; border-radius: 8px; background: var(--field); font: .75rem/1.4 'JetBrains Mono', monospace; }
 .face-ring .track { stroke: #fff6; stroke-width: 7; }
 .face-ring .value { stroke: #48a8f3; stroke-width: 12; transition: stroke-dasharray .2s linear, stroke-dashoffset .2s linear; }
 .face-ring .active .track { stroke: #fff; stroke-width: 12; animation: face-ask 1.2s ease-in-out infinite alternate; }

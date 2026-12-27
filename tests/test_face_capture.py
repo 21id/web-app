@@ -48,7 +48,6 @@ TURNS = {
     # Too small to count.
     "slight_left": (5, 0),
 }
-MIRRORED = {**TURNS, "left": TURNS["right"], "right": TURNS["left"]}
 
 
 def script(*turns, each=1.0):
@@ -147,11 +146,10 @@ def rejected(*args, **kwargs):
     return error.value
 
 
-@pytest.mark.parametrize("poses", [TURNS, MIRRORED], ids=["plain", "mirrored"])
 @pytest.mark.parametrize("asked", [DIRECTIONS, ["up", "right", "down", "left"]])
 @pytest.mark.parametrize("each", [0.45, 3.0], ids=["quick", "slow"])
-def test_modest_turns_pass_at_any_speed(poses, asked, each):
-    assert inspect(script(*asked, each=each), asked, poses) == [1.0, 0.0]
+def test_modest_turns_pass_at_any_speed(asked, each):
+    assert inspect(script(*asked, each=each), asked) == [1.0, 0.0]
 
 
 @pytest.mark.parametrize(
@@ -180,11 +178,11 @@ def test_waving_the_head_in_every_direction_does_not_pass():
     assert error.detail["wrong"] > face_engine.MAX_WRONG
 
 
-def test_camera_orientation_cannot_change_between_turns():
-    # "right" done as the same image movement that was accepted for "left".
-    error = rejected(script("left", "left", "up", "down"))
+@pytest.mark.parametrize("asked, performed", [("left", "right"), ("right", "left")])
+def test_turning_the_opposite_way_never_fills_the_asked_side(asked, performed):
+    error = rejected(script(performed), [asked])
 
-    assert (error.code, error.detail["step"]) == ("movement_not_matched", 2)
+    assert (error.detail["step"], error.detail["reached"]) == (1, 0)
 
 
 def moved_picture(roll=0.0, yaw=0.0, pitch=0.0):

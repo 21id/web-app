@@ -8,6 +8,7 @@ import { Button, Dialog, Empty, ErrorMessage, Heading, Panel, Row } from '../com
 import { EndSessionsDialog, SecurityHistory } from './profile-security'
 import { deviceName } from './security-labels'
 import './profile.css'
+import { developerMode, setDeveloperMode } from '../components/face'
 
 export type SettingsPage = 'accounts' | 'devices'
 
@@ -28,6 +29,7 @@ export function Settings({ page, student, save, signIn, busy, error, children }:
   const t = useT()
   const [adding, setAdding] = useState(false)
   const [ending, setEnding] = useState(false)
+  const [developer, setDeveloper] = useState(developerMode)
   const [confirm, setConfirm] = useState<{ title: string; message: string; action: string; path: string }>()
   const stop = page === 'accounts' ? t('Remove account') : t('Sign out device')
 
@@ -58,6 +60,8 @@ export function Settings({ page, student, save, signIn, busy, error, children }:
     {page === 'devices' && <>
       <div><Button icon={LogOut} variant="danger" disabled={busy} onClick={() => setEnding(true)}>{t('End all sessions')}</Button></div>
       {children}
+      <Panel><label className="check-row"><input type="checkbox" role="switch" checked={developer} onChange={e => { setDeveloperMode(e.target.checked); setDeveloper(e.target.checked) }} />
+        <span><strong>{t('Developer mode')}</strong><br /><span className="muted">{t('Show what the camera check measures. This device only.')}</span></span></label></Panel>
       <SecurityHistory key={student.id} account={student.id} />
     </>}
     </div>

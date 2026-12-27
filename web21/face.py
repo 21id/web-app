@@ -553,6 +553,7 @@ def frame(
     request: Request,
     image: UploadFile,
     id: str = Form(max_length=36),
+    debug: bool = Form(False),
 ):
     """Say how far the asked head turn got. Guidance only: ``/finish`` decides."""
     state = request.app.state
@@ -569,7 +570,7 @@ def frame(
     raw = image.file.read(face_engine.MAX_LIVE_BYTES + 1)
     try:
         track, result = face_engine.observe(
-            state.settings, raw, row["directions"], row.get("track")
+            state.settings, raw, row["directions"], row.get("track"), debug
         )
     except face_engine.CaptureError as error:
         raise FaceError(error.code) from None

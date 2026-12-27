@@ -16877,6 +16877,11 @@
             "type": "string",
             "maxLength": 36,
             "title": "Id"
+          },
+          "debug": {
+            "type": "boolean",
+            "title": "Debug",
+            "default": false
           }
         },
         "type": "object",

@@ -201,7 +201,7 @@ export function SignInHandoff({ student, challenge, appName, chooseAccount, swit
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const form = useRef<HTMLFormElement>(null)
-  const [selected, setSelected] = useState(chooseAccount ? '' : student.id)
+  const [selected, setSelected] = useState(chooseAccount && student.accounts.length > 1 ? '' : student.id)
 
   async function proceed() {
     setBusy(true)

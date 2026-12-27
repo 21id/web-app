@@ -20,7 +20,13 @@ TURN_X = 0.12
 # Capture thresholds: nose movement away from the person's OWN straight-ahead pose,
 # as a share of eye distance (sideways) or eye-to-mouth height (vertical).
 # Roughly a 13 degree turn and a 9 to 11 degree tilt.
-THRESHOLDS = {"left": 0.09, "right": 0.09, "up": 0.06, "down": 0.05}
+THRESHOLDS = {"left": 0.09, "right": 0.09, "up": 0.03, "down": 0.05}
+# Lifting the chin barely moves the detector's nose point (measured on webcam
+# frames), but the mouth looks wider against the eyes. That widening is added to
+# the nose movement, which must itself be at least UP_MIN_NOSE: a flat picture
+# moves the nose by nothing.
+UP_MOUTH_WEIGHT = 0.35
+UP_MIN_NOSE = 0.008
 # A turn must be seen in this many consecutive samples.
 HOLD_SAMPLES = 2
 # Straight ahead: this many consecutive samples that agree with each other.
@@ -34,6 +40,9 @@ MAX_WRONG = 2
 SAMPLE_SECONDS = 0.15
 MAX_SECONDS = 30
 MIN_SAMPLES = 10
+# Far-turned faces score lower against the straight-ahead one, so the turns are
+# held to this (still above strangers, who mostly score below it).
+TURNED_MATCH = 0.3
 MAX_MISSING_SHARE = 0.3
 # Live preview frames (guidance only).
 MAX_LIVE_BYTES = 96 * 1024
@@ -115,25 +124,33 @@ def seen_from(center, points):
     return _shape(mapped.ravel().tolist())
 
 
-def _offsets(center, head, mirror):
+def _mouth_width(points):
+    """Mouth width against eye distance, from a flat ``[x, y] * 5`` list."""
+    return math.dist(points[6:8], points[8:10]) / math.dist(points[0:2], points[2:4])
+
+
+def offsets(center, points):
     """How far the head is from ``center`` per direction, in thresholds.
 
-    Directions are the person's OWN. The recording is not mirrored (only the
-    on-screen preview is), so turning to one's own left moves the nose towards
-    the right edge of the image. A camera that delivers mirrored frames has
-    ``mirror == -1``; while that is unknown both sides read as ``side``.
+    Directions are the person's OWN. Frames are not mirrored (only the on-screen
+    preview is), so turning to one's own left moves the nose towards the right
+    edge of the image. None if the landmarks are degenerate.
     """
-    dx, dy = head[0] - center[0], head[1] - center[1]
-    found = {
-        "up": -dy / THRESHOLDS["up"],
+    head = seen_from(center, points)
+    if head is None:
+        return None
+    base = _shape(center)
+    dx, dy = head[0] - base[0], head[1] - base[1]
+    up = -dy
+    if up >= UP_MIN_NOSE:
+        wider = _mouth_width(points) - _mouth_width(center)
+        up += UP_MOUTH_WEIGHT * max(wider, 0)
+    return {
+        "left": dx / THRESHOLDS["left"],
+        "right": -dx / THRESHOLDS["right"],
+        "up": up / THRESHOLDS["up"],
         "down": dy / THRESHOLDS["down"],
     }
-    if mirror is None:
-        found["side"] = abs(dx) / THRESHOLDS["left"]
-    else:
-        found["left"] = dx * mirror / THRESHOLDS["left"]
-        found["right"] = -dx * mirror / THRESHOLDS["right"]
-    return found
 
 
 class Track:
@@ -153,8 +170,6 @@ class Track:
             "off": 0,
             "wrong": 0,
             "reached": 0.0,
-            # Camera orientation, fixed by the first sideways turn.
-            "mirror": None,
         }
 
     @property
@@ -196,38 +211,29 @@ class Track:
             return "center"
         step = state["step"]
         want = self.directions[step]
-        head = seen_from(state["center"], points)
-        if head is None:
+        found = offsets(state["center"], points)
+        if found is None:
             return None
-        center = _shape(state["center"])
-        offsets = _offsets(center, head, state["mirror"])
+        amount = found[want]
         horizontal = want in ("left", "right")
-        key = want if want in offsets else "side"
-        amount = offsets[key]
         # The asked axis must dominate, so a diagonal wobble does not count.
-        other = max(
-            offsets[d]
-            for d in offsets
-            if (d in ("up", "down")) == horizontal
-        )
+        other = max(v for d, v in found.items() if (d in ("up", "down")) == horizontal)
         state["reached"] = max(state["reached"], min(amount, 1.0))
         if amount >= 1 and amount >= other:
             state["off"] = 0
             state["hold"] += 1
             if state["hold"] < HOLD_SAMPLES:
                 return None
-            if horizontal and state["mirror"] is None:
-                own_left = head[0] > center[0]
-                state["mirror"] = 1 if own_left == (want == "left") else -1
             state.update(step=step + 1, hold=0, reached=0.0)
             return "step"
-        state["hold"] = 0
+        # One noisy sample does not undo a turn that was already seen.
+        state["hold"] = max(state["hold"] - 1, 0)
         # The previous turn may still be held, or be on its way back.
         previous = self.directions[step - 1] if step else None
         wrong = any(
             value >= 1 and value > amount
-            for name, value in offsets.items()
-            if name not in (key, previous)
+            for name, value in found.items()
+            if name not in (want, previous)
         )
         state["off"] = state["off"] + 1 if wrong else 0
         if state["off"] == HOLD_SAMPLES:
@@ -513,7 +519,7 @@ def _inspect_frames(cfg, cap, detector, recognizer, codecs, directions):
         if not math.isfinite(denominator) or denominator <= 0:
             raise CaptureError("not_verified")
         score = float(np.dot(reference, embedding) / denominator)
-        if not math.isfinite(score) or score < cfg.face_threshold:
+        if not math.isfinite(score) or score < min(cfg.face_threshold, TURNED_MATCH):
             raise CaptureError("not_verified")
     return reference.tolist()
 
@@ -536,24 +542,25 @@ def _live_frame(raw):
         raise CaptureError("video_invalid") from None
 
 
-def observe(cfg, raw, directions, state):
+def observe(cfg, raw, directions, state, debug=False):
     """Live guidance for one preview frame. The recorded clip is still verified."""
     detector = _engine(cfg)[2]
     frame = _live_frame(raw)
     track = Track(directions, state)
+    face = points = None
     if not _decoder_slot.acquire(blocking=False):
         problem = "busy"
     else:
         try:
-            _, head, problem = _head(_faces(detector, frame))
+            face, points, problem = _head(_faces(detector, frame))
         finally:
             _decoder_slot.release()
         if problem:
             track.lost()
         else:
-            track.feed(head)
+            track.feed(points)
     center = track.state["center"]
-    return track.state, {
+    result = {
         "face": problem or "ok",
         "centered": center is not None,
         "step": track.state["step"],
@@ -561,6 +568,18 @@ def observe(cfg, raw, directions, state):
         "done": track.done,
         "failed": track.failed,
     }
+    if debug:
+        # The caller's own frame only: geometry and pose, never face features.
+        found = offsets(center, points) if center and points else None
+        result["debug"] = {
+            "size": [frame.shape[1], frame.shape[0]],
+            "box": face is not None and [round(float(v)) for v in face[:4]] or None,
+            "points": points and [round(v) for v in points],
+            "offsets": found
+            and {d: round(v * THRESHOLDS[d], 3) for d, v in found.items()},
+            "thresholds": THRESHOLDS,
+        }
+    return track.state, result
 
 
 def matches(a, b, threshold):

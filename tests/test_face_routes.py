@@ -239,7 +239,7 @@ def frame(visitor, challenge):
 def test_live_frames_need_the_browser_challenge_and_are_bounded(enrolled, monkeypatch):
     seen = []
 
-    def observe(cfg, raw, directions, state):
+    def observe(cfg, raw, directions, state, debug):
         seen.append(state)
         return {"step": len(seen)}, {"step": len(seen)}
 

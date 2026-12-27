@@ -244,8 +244,6 @@ def segments(detector, render, moves):
         for move in moves:
             attempt = turn(render, move)
             track = face_engine.Track([direction])
-            # Recordings are not mirrored, so the sideways sign matters.
-            track.state["mirror"] = 1
             for frame in still + attempt:
                 _, pose, problem = face_engine._head(
                     face_engine._faces(detector, frame)

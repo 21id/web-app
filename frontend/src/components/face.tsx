@@ -28,14 +28,42 @@ export async function submitFaceCode(second: { id: string }, code: string, signa
 
 type Pose = keyof typeof poses
 type Challenge = { id: string; directions: Pose[]; expires_at: string }
-export type LiveFrame = { face: 'ok' | 'none' | 'many' | 'small' | 'busy'; centered: boolean; step: number; progress: number; done: boolean; failed: boolean }
+export type LiveFrame = { face: 'ok' | 'none' | 'many' | 'small' | 'busy'; centered: boolean; step: number; progress: number; done: boolean; failed: boolean; debug?: FaceDebug }
+type FaceDebug = { size: [number, number]; box: number[] | null; points: number[] | null; offsets: Record<string, number> | null; thresholds: Record<string, number> }
+
+const developerKey = '21id:developer'
+/** A switch for this device only: shows what the camera check measures. */
+export const developerMode = () => { try { return localStorage.getItem(developerKey) === 'on' } catch { return false } }
+export function setDeveloperMode(on: boolean) {
+  if (on) localStorage.setItem(developerKey, 'on')
+  else localStorage.removeItem(developerKey)
+}
+
+/** The detected box and landmarks over the mirrored preview, cropped like the video. */
+function DebugOverlay({ debug }: { debug: FaceDebug }) {
+  const [width, height] = debug.size
+  const { box, points } = debug
+  return <svg className="face-debug" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="xMidYMid slice" aria-hidden>
+    {box && <rect x={box[0]} y={box[1]} width={box[2]} height={box[3]} />}
+    {points && [0, 1, 2, 3, 4].map(i => <circle key={i} cx={points[2 * i]} cy={points[2 * i + 1]} r={width / 160} />)}
+  </svg>
+}
+
+// Numbers only, in English: this is a diagnostic readout.
+function DebugValues({ frame, want }: { frame: LiveFrame; want?: string }) {
+  const { offsets, thresholds } = frame.debug!
+  return <pre className="face-debug-values">{[
+    `face ${frame.face} · centred ${frame.centered ? 'yes' : 'no'} · step ${Math.min(frame.step + 1, 4)}/4 ${want ?? '-'}`,
+    ...Object.entries(thresholds).map(([d, limit]) => `${d.padEnd(5)} ${(offsets?.[d] ?? 0).toFixed(3).padStart(6)} / ${limit.toFixed(3)}`),
+  ].join('\n')}</pre>
+}
 
 // Segment centres on the mirrored preview: the person's own left is the screen's left.
 const segmentAngles: Record<Pose, number> = { right: 0, down: 90, left: 180, up: 270 }
 
 function arc(angle: number) {
-  const point = (degrees: number) => `${(150 + 144 * Math.cos(degrees * Math.PI / 180)).toFixed(1)} ${(200 + 194 * Math.sin(degrees * Math.PI / 180)).toFixed(1)}`
-  return `M${point(angle - 36)} A144 194 0 0 1 ${point(angle + 36)}`
+  const point = (degrees: number) => `${(150 + 144 * Math.cos(degrees * Math.PI / 180)).toFixed(1)} ${(150 + 144 * Math.sin(degrees * Math.PI / 180)).toFixed(1)}`
+  return `M${point(angle - 36)} A144 144 0 0 1 ${point(angle + 36)}`
 }
 
 /** How full each segment is: finished turns are full, the asked one follows the head. */
@@ -45,7 +73,7 @@ export function segmentFill(directions: Pose[], step: number, progress: number):
 
 function FaceRing({ fill = {}, want }: { fill?: Partial<Record<Pose, number>>; want?: Pose }) {
   return <div className="face-guide" aria-hidden>
-    <svg className="face-ring" viewBox="0 0 300 400" preserveAspectRatio="none" data-want={want}>
+    <svg className="face-ring" viewBox="0 0 300 300" data-want={want}>
       {(Object.keys(segmentAngles) as Pose[]).map(pose => {
         const value = fill[pose] ?? 0
         const d = arc(segmentAngles[pose])
@@ -61,7 +89,7 @@ function FaceRing({ fill = {}, want }: { fill?: Partial<Record<Pose, number>>; w
 
 const tips = {
   light: 'Face a window or lamp. Avoid bright light behind you.',
-  inside: 'Keep your whole face inside the oval.',
+  inside: 'Keep your whole face inside the circle.',
   uncover: 'Take off masks and dark glasses.',
   closer: 'Move closer, about half an arm away.',
   alone: 'Make sure nobody else is in the picture.',
@@ -312,6 +340,7 @@ async function guide(challenge: Challenge, video: HTMLVideoElement, account: str
       const data = new FormData()
       data.append('id', challenge.id)
       data.append('image', image, 'frame.jpg')
+      if (developerMode()) data.append('debug', 'true')
       try {
         const frame = await api<LiveFrame>('/face/frame', 'POST', data, account)
         failures = 0
@@ -466,14 +495,16 @@ export function FaceCapture({ nickname, enroll = false, account, consent = true,
     ? frame?.face === 'none' ? 'We couldn’t see your face.' : frame?.face === 'many' ? 'Make sure nobody else is in the picture.' : frame?.face === 'small' ? 'Move closer, about half an arm away.' : 'Look straight ahead'
     : written && want ? poses[want] : 'Slowly turn your head towards the blue arc.'
   return <div className="form face-capture">
-    <p className="muted face-guidance">{live ? t(guidance) : phase === 'checking' ? t('Checking your video…') : t('Put your face in the oval, then turn your head towards each blue arc.')}</p>
+    <p className="muted face-guidance">{live ? t(guidance) : phase === 'checking' ? t('Checking your video…') : t('Put your face in the circle, then turn your head towards each blue arc.')}</p>
     <p className="visually-hidden" aria-live="assertive" aria-atomic="true">{want && t(poses[want])}</p>
     {live && <progress className="visually-hidden" max={directions.length} value={frame?.step ?? 0} aria-label={t('Camera check progress')} />}
     {camera.problem ? <CameraHelp problem={camera.problem} retry={camera.reopen} /> : <div className="face-preview">
       <video ref={video} className="camera-preview" autoPlay muted playsInline aria-label={t('Your camera preview')} onCanPlay={camera.onCanPlay} />
+      {live && frame?.debug && <DebugOverlay debug={frame.debug} />}
       <FaceRing fill={phase === 'idle' || !frame ? {} : segmentFill(directions, frame.step, frame.progress)} want={want} />
       {phase === 'recording' && <span className="face-recording">{t('Recording')}</span>}
     </div>}
+    {developerMode() && frame?.debug && <DebugValues frame={frame} want={directions[frame.step]} />}
     {problem && <FaceHelp problem={problem} />}
     {enroll && <p className="muted face-consent-note">{t('You can always sign in with Telegram or school email.')}</p>}
     <div className="dialog-actions">{leave}{problem?.reauth && reauthenticate
