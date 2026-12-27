@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     face_detector_sha256: str = ""
     face_recognizer: str = ""
     face_recognizer_sha256: str = ""
+    face_antispoof: str = ""
+    face_antispoof_sha256: str = ""
+    face_antispoof_wide: str = ""
+    face_antispoof_wide_sha256: str = ""
     face_encryption_key: str = ""
     face_room_standalone: bool = False
     face_email_code: bool = False

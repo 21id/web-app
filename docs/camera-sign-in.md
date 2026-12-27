@@ -22,6 +22,10 @@ Camera recognition is an optional first-party authentication method, not an OAut
 
 No new login or linking endpoint is needed. Applications receive **no captures, images, embeddings, enrollment state, similarity scores, or biometric claims/scopes**. Existing first-party profile-photo presentation is separate from camera enrollment and is not an OIDC biometric export. Keep Hydra admin and internal service credentials private. See [auth-api routing](https://github.com/21id/auth-api/blob/main/docs/deployment.md#routing) and [application registration](issuance-and-apps.md#applications-templates-and-identifiers).
 
+## Current check (photos, no video)
+
+This section replaces older statements here about recorded clips, four head turns, FFmpeg and tmpfs. Sign-in submits up to 16 JPEG photos with one small turn (two at setup). Also required: `FACE_ANTISPOOF`, `FACE_ANTISPOOF_SHA256`, `FACE_ANTISPOOF_WIDE`, `FACE_ANTISPOOF_WIDE_SHA256` (MiniFASNet V2 and V1SE, see `.env.example`). Without a nickname `/api/face/start` searches consenting students and `/api/face/confirm` asks "Is this you?".
+
 ## Preparing the local runtime without activating production
 
 The configuration is declared in `web21/config.py`; readiness and decoding are in `web21/face_engine.py`. Leave `FACE_ENABLED=false` until the applicable acceptance decision. Provision these prerequisites in the isolated candidate environment:

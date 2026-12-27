@@ -1,14 +1,16 @@
 import hashlib
 import hmac
 import logging
+import math
 import secrets
 from datetime import timedelta
 from threading import Lock
+from uuid import uuid4
 
 from fastapi import APIRouter, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import StrictBool
+from pydantic import BaseModel, Field, StrictBool
 from pymongo.errors import DuplicateKeyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException
@@ -16,8 +18,8 @@ from starlette.formparsers import MultiPartException
 from . import face_engine, security_events
 from .client_ip import client_ip, ip_group
 from .onboarding import (
+    Attempt,
     Code,
-    Nickname,
     begin,
     check_budget,
     complete,
@@ -33,19 +35,38 @@ from .onboarding import (
 from .sessions import current, now
 
 # Bump when the consent text shown before a camera capture changes meaning.
-CONSENT_VERSION = 1
+# Version 2 added signing in without a nickname; older references are not searched.
+CONSENT_VERSION = 2
 # How long keyed capture digests are kept to reject an identical re-upload.
 CAPTURE_RETENTION = timedelta(days=90)
 CAPTURE_ATTEMPTS = 3
 CHALLENGE_LIFETIME = timedelta(seconds=90)
 GRANT_LIFETIME = timedelta(minutes=5)
-# Each capture asks for all four head turns once, in a random order (24 orders).
-DIRECTIONS = ("left", "right", "up", "down")
+# Setup asks for a small turn to each side, sign-in for one, chosen at random.
+DIRECTIONS = ("left", "right")
+# Searching everyone: the chance that a person who is not enrolled gets somebody's
+# name in one search is at most this.
+SEARCH_FAR = 0.001
+# Lead the best reference must have over the second best.
+SEARCH_MARGIN = 0.05
+# False accepts per comparison of the recogniser at a threshold (scripts/face_eval.py
+# on LFW). The last rate rests on a handful of pairs; a school is harder than LFW,
+# which the confirmation step and the margin are there for.
+FAR_AT = ((0.40, 2.2e-4), (0.45, 1.9e-5), (0.50, 9e-7))
+DEVICE_COOKIE = "__Host-21id_face"
 # Live preview frames one challenge may send for on-screen guidance.
 LIVE_FRAMES = 300
 # Face sign-in budgets as (scope, window seconds, allowed). Only face sign-in is
 # blocked; school email, Telegram and passkeys never consult these.
 # Starts, so that challenges cannot be redrawn until one fits:
+SEARCH_START_BUDGETS = (
+    ("face-id-start:{device}", 900, 8),
+    ("face-id-start-ip:{ip}", 900, 30),
+)
+SEARCH_BUDGETS = (
+    ("face-id:{device}", 900, 4),
+    ("face-id-ip:{ip}", 900, 10),
+)
 START_BUDGETS = (
     ("face-start:{nickname}:{ip}", 900, 6),
     ("face-start-ip:{ip}", 900, 40),
@@ -59,8 +80,8 @@ FAILURE_BUDGETS = (
 MISMATCH_BUDGET = ("face-nick:{nickname}", 3600, 20)
 
 _capture_slot = Lock()
-_MAX_REQUEST_BYTES = face_engine.MAX_CAPTURE_BYTES + 64 * 1024
-_MAX_FRAME_BYTES = face_engine.MAX_LIVE_BYTES + 4 * 1024
+_MAX_REQUEST_BYTES = face_engine.MAX_FRAMES * face_engine.MAX_FRAME_BYTES + 64 * 1024
+_MAX_FRAME_BYTES = face_engine.MAX_FRAME_BYTES + 4 * 1024
 
 _ERRORS = {
     "face_unavailable": (503, "Face ID is unavailable. Use school email or Telegram."),
@@ -78,14 +99,14 @@ _ERRORS = {
     ),
     "capture_expired": (410, "Capture expired. Start again."),
     "account_changed": (403, "Account changed"),
-    "video_invalid": (422, "Capture a WebM or MP4 video up to 12 MiB"),
-    "video_unreadable": (422, "This video could not be read. Record again."),
-    "video_too_short": (422, "The video is too short. Follow every prompt."),
-    "capture_reused": (403, "Record a new video"),
+    "capture_invalid": (422, "The photos could not be read. Try again."),
+    "capture_reused": (403, "Take new photos"),
+    "not_live": (403, "Could not confirm a live person. Look into the camera."),
+    "not_recognised": (403, "Face sign-in did not work. Use your nickname."),
     "no_face": (422, "No face seen. Face the camera in good light."),
     "multiple_faces": (422, "Only one person can be in the picture"),
     "face_too_small": (422, "Move closer to the camera"),
-    "movement_not_matched": (422, "Turn your head as each prompt asks"),
+    "movement_not_matched": (422, "Turn your head a little, as asked"),
     "not_verified": (403, "Could not verify this capture"),
     "enrollment_cancelled": (410, "Enrollment was cancelled"),
     "email_unavailable": (503, "Face sign-in needs school email. Use school email."),
@@ -168,7 +189,7 @@ class UploadRoute(FaceRoute):
 
 
 class CaptureRoute(UploadRoute):
-    """The recorded clip: one at a time per worker."""
+    """The submitted photos: one capture at a time per worker."""
 
     max_bytes = _MAX_REQUEST_BYTES
 
@@ -192,9 +213,29 @@ router = APIRouter(prefix="/api/face", route_class=FaceRoute)
 logger = logging.getLogger(__name__)
 
 
-class Start(Nickname):
+class Start(BaseModel):
+    # Without a nickname the face is searched for among everyone enrolled.
+    nickname: str | None = Field(default=None, pattern=r"^[a-zA-Z]{1,8}$")
     enroll: StrictBool
     consent: StrictBool
+
+
+class Confirm(Attempt):
+    accept: StrictBool
+
+
+def search_threshold(base, enrolled):
+    """The match threshold for a search over ``enrolled`` references.
+
+    Each comparison may only be as likely to be wrong as ``SEARCH_FAR`` shared by
+    all of them, read off (and beyond the table, extrapolated from) ``FAR_AT``.
+    """
+    target = math.log(SEARCH_FAR / max(enrolled, 1))
+    for (low, a), (high, b) in zip(FAR_AT, FAR_AT[1:]):
+        if target >= math.log(b):
+            break
+    at = low + (high - low) * (target - math.log(a)) / (math.log(b) - math.log(a))
+    return max(base, at)
 
 
 def initialize(settings):
@@ -240,8 +281,9 @@ def _cooldown(state, key, seconds):
 
 def _budgets(request, nickname, budgets):
     ip = digest(ip_group(client_ip(request)))
+    device = digest(request.cookies.get(DEVICE_COOKIE, ""))
     return [
-        (key.format(nickname=nickname, ip=ip), window, allowed)
+        (key.format(nickname=nickname, ip=ip, device=device), window, allowed)
         for key, window, allowed in budgets
     ]
 
@@ -261,8 +303,8 @@ def _spend(state, budgets):
         spend_budget(state, key, window)
 
 
-def _directions():
-    return secrets.SystemRandom().sample(DIRECTIONS, len(DIRECTIONS))
+def _directions(enroll):
+    return secrets.SystemRandom().sample(DIRECTIONS, len(DIRECTIONS) if enroll else 1)
 
 
 def _grant_query(device, subject):
@@ -333,7 +375,9 @@ def start(payload: Start, request: Request, response: Response):
     state = request.app.state
     if not available(state.settings):
         raise FaceError("face_unavailable")
-    nick = payload.nickname.lower()
+    nick = (payload.nickname or "").lower()
+    if payload.enroll and not nick:
+        raise FaceError("wrong_account")
     cooldown = f"face:{nick}:{digest(ip_group(client_ip(request)))}"
     if payload.enroll:
         device, _, user = current(request)
@@ -348,6 +392,26 @@ def start(payload: Start, request: Request, response: Response):
         state.db.web_profiles.update_one(
             {"_id": subject}, {"$setOnInsert": {"face_generation": 0}}, upsert=True
         )
+    elif not nick:
+        if email_code_required(state.settings) and not second_factor_ready(state):
+            raise FaceError("email_unavailable")
+        if not request.cookies.get(DEVICE_COOKIE):
+            # Counts tries per browser; clearing it still meets the address limit.
+            value = secrets.token_urlsafe(24)
+            response.set_cookie(
+                DEVICE_COOKIE,
+                value,
+                secure=True,
+                httponly=True,
+                samesite="lax",
+                max_age=365 * 86400,
+            )
+            request.cookies[DEVICE_COOKIE] = value
+        _check_budgets(state, _budgets(request, "", SEARCH_BUDGETS))
+        for key, window, allowed in _budgets(request, "", SEARCH_START_BUDGETS):
+            if spend_budget(state, key, window) > allowed:
+                raise FaceError("too_many_failures")
+        subject = None
     else:
         if email_code_required(state.settings) and not second_factor_ready(state):
             raise FaceError("email_unavailable")
@@ -364,14 +428,14 @@ def start(payload: Start, request: Request, response: Response):
         user = state.db.user.find_one({"nickname": nick, "is_verified": True})
         subject = user["_id"] if user else None
     profile = state.db.web_profiles.find_one({"_id": subject}) or {}
-    if not payload.enroll and "face_reference" not in profile:
+    if nick and not payload.enroll and "face_reference" not in profile:
         subject = None
     row = begin(
         request,
         response,
         nick,
         "face",
-        directions=_directions(),
+        directions=_directions(payload.enroll),
         enroll=payload.enroll,
         subject=subject,
         consented_at=now(),
@@ -393,7 +457,7 @@ def _retry(db, row, refund):
     if attempts <= 0:
         return None
     retry = {
-        "directions": _directions(),
+        "directions": _directions(row["enroll"]),
         "expires_at": now() + CHALLENGE_LIFETIME,
     }
     if not db.web_logins.update_one(
@@ -439,35 +503,105 @@ def _enroll(request, row, embedding):
         raise FaceError("enrollment_cancelled")
 
 
-def _check_capture(request, row, video):
-    """Validate one upload against its challenge and return the face embedding."""
+def _check_capture(request, row, frames):
+    """Validate the photos against their challenge and return the face embedding."""
     state = request.app.state
-    if (video.content_type or "").split(";")[0] not in ("video/mp4", "video/webm"):
-        raise FaceError("video_invalid")
-    raw = video.file.read(face_engine.MAX_CAPTURE_BYTES + 1)
-    if not raw or len(raw) > face_engine.MAX_CAPTURE_BYTES:
-        raise FaceError("video_invalid")
-    capture = hmac.new(
-        state.settings.face_encryption_key.encode(), raw, hashlib.sha256
-    ).hexdigest()
+    if not 0 < len(frames) <= face_engine.MAX_FRAMES:
+        raise FaceError("capture_invalid")
+    images = []
+    seen = hmac.new(state.settings.face_encryption_key.encode(), None, hashlib.sha256)
+    for frame in frames:
+        raw = frame.file.read(face_engine.MAX_FRAME_BYTES + 1)
+        if not raw or len(raw) > face_engine.MAX_FRAME_BYTES:
+            raise FaceError("capture_invalid")
+        seen.update(len(raw).to_bytes(4, "big") + raw)
+        images.append(raw)
+    capture = seen.hexdigest()
     try:
         state.db.web_face_captures.insert_one({"_id": capture, "at": now()})
     except DuplicateKeyError:
         raise FaceError("capture_reused") from None
     try:
-        embedding = face_engine.inspect(state.settings, raw, row["directions"])
+        embedding = face_engine.inspect(state.settings, images, row["directions"])
     except face_engine.CaptureError as error:
         if error.detail:
             # Pose numbers only: which step stopped and how far the turn got.
             logger.warning("face capture %s: %s", error.code, error.detail)
         raise FaceError(error.code, **error.detail) from None
     except Exception:
-        # Nothing was judged (busy or broken engine): allow the same file again.
+        # Nothing was judged (busy or broken engine): allow the same photos again.
         state.db.web_face_captures.delete_one({"_id": capture})
         raise
     if row["expires_at"] <= now():
         raise FaceError("capture_expired")
     return embedding
+
+
+def _search(state, embedding):
+    """The profile of the one enrolled student the face clearly is, or None."""
+    db = state.db
+    profiles = list(
+        db.web_profiles.find(
+            {
+                "face_reference": {"$exists": True},
+                "face_consent_version": {"$gte": CONSENT_VERSION},
+            },
+            {"face_reference": 1, "face_generation": 1},
+        )
+    )
+    best = face_engine.best_match(
+        (
+            (i, face_engine.decrypt(state.settings, p["face_reference"]))
+            for i, p in enumerate(profiles)
+        ),
+        embedding,
+        search_threshold(state.settings.face_threshold, len(profiles)),
+        SEARCH_MARGIN,
+    )
+    return None if best is None else profiles[best]
+
+
+def _tell(request, user):
+    """A match is written down and the matched student is told, confirmed or not."""
+    db = request.app.state.db
+    db.web_delivery_outbox.insert_one(
+        {
+            "_id": str(uuid4()),
+            "kind": "signin_notice",
+            "subject": user["_id"],
+            "app_name": "21ID Face ID",
+            "device": request.headers.get("user-agent", "")[:120],
+            "status": "pending",
+            "created_at": now(),
+        }
+    )
+    record_event(db, user["nickname"], "face.identify", "matched")
+    _audit(request, "face.identify", subject=user["_id"])
+
+
+def _identify(request, row, embedding):
+    """Find who it is and ask them to confirm; nobody is signed in yet."""
+    state = request.app.state
+    profile = _search(state, embedding)
+    user = profile and state.db.user.find_one(
+        {"_id": profile["_id"], "is_verified": True}
+    )
+    if not user:
+        raise FaceError("not_recognised")
+    state.db.web_logins.update_one(
+        {"_id": row["_id"], "state": "checking"},
+        {
+            "$set": {
+                "state": "confirm",
+                "nickname": user["nickname"],
+                "subject": user["_id"],
+                "generation": profile.get("face_generation", 0),
+                "expires_at": now() + CHALLENGE_LIFETIME,
+            }
+        },
+    )
+    _tell(request, user)
+    return {"status": "confirm", "id": row["_id"], "nickname": user["nickname"]}
 
 
 def _matches_enrolled(state, row, embedding):
@@ -493,7 +627,7 @@ def _matched_user(state, row):
 def finish(
     request: Request,
     response: Response,
-    video: UploadFile,
+    frames: list[UploadFile],
     id: str = Form(max_length=36),
 ):
     state = request.app.state
@@ -510,16 +644,21 @@ def finish(
         actor = current(request)[2]["_id"]
         if actor != row["subject"]:
             raise FaceError("account_changed")
-    action = "face.enroll" if enroll else "face.verify"
+    search = not enroll and not row["nickname"]
+    action = "face.enroll" if enroll else "face.identify" if search else "face.verify"
     budgets, mismatch = [], []
-    if not enroll:
+    if search:
+        budgets = _budgets(request, "", SEARCH_BUDGETS)
+    elif not enroll:
         budgets = _budgets(request, row["nickname"], FAILURE_BUDGETS)
         mismatch = _budgets(request, row["nickname"], (MISMATCH_BUDGET,))
     try:
         _check_budgets(state, budgets + mismatch)
-        embedding = _check_capture(request, row, video)
+        embedding = _check_capture(request, row, frames)
         if enroll:
             _enroll(request, row, embedding)
+        elif search:
+            return _identify(request, row, embedding)
         elif not _matches_enrolled(state, row, embedding):
             raise FaceError("not_verified")
     except FaceError as error:
@@ -567,7 +706,7 @@ def frame(
     )
     if not row:
         raise FaceError("capture_expired")
-    raw = image.file.read(face_engine.MAX_LIVE_BYTES + 1)
+    raw = image.file.read(face_engine.MAX_FRAME_BYTES + 1)
     try:
         track, result = face_engine.observe(
             state.settings, raw, row["directions"], row.get("track"), debug
@@ -584,6 +723,29 @@ router.add_api_route(
 router.add_api_route(
     "/finish", finish, methods=["POST"], route_class_override=CaptureRoute
 )
+
+
+@router.post("/confirm")
+def confirm(payload: Confirm, request: Request, response: Response):
+    """"Is this you?": only a yes signs in the student the search found."""
+    state = request.app.state
+    if not available(state.settings):
+        raise FaceError("face_unavailable")
+    row = state.db.web_logins.find_one_and_update(
+        {**match(request, payload.id, "confirm"), "method": "face"},
+        {"$set": {"state": "checking"}},
+    )
+    if not row:
+        raise FaceError("capture_expired")
+    if not payload.accept:
+        state.db.web_logins.delete_one({"_id": row["_id"]})
+        _spend(state, _budgets(request, "", SEARCH_BUDGETS))
+        _audit(request, "face.identify", "denied", row["subject"], reason="not_me")
+        return {"status": "rejected"}
+    _matched_user(state, row)
+    if email_code_required(state.settings):
+        return _second_factor(request, response, row)
+    return complete(request, response, row)
 
 
 @router.post("/verify")

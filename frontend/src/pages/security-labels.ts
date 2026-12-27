@@ -20,6 +20,7 @@ const actions: Record<string, string> = {
   'oauth.consent.revoke': 'App access removed',
   'face.enroll': 'Face ID added',
   'face.verify': 'Face ID check',
+  'face.identify': 'Face ID check',
   'face.second_factor': 'Face ID check',
   'face.remove': 'Face ID removed',
   'face.room.enable': 'Face ID for rooms turned on',

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Face ID signs you in without typing a nickname and asks "Is this you?"; one small head turn replaces four, with an anti-spoofing check. Set up Face ID again to use it without a nickname.
 - Sign in to the portal on the same hosted pages as other apps, including Telegram confirmation by nickname and QR. Needs the `21id-portal` OAuth client (`python -m app.register_cli` in auth-api).
 - Face ID now asks for four head turns shown as a ring around the face, which fills as you turn and moves on when the turn is seen. Smaller turns are enough, at your own pace.
 - Face ID: turns register more easily (especially looking up) and always on the side you turn to, the guide is a circle, a developer mode on this device shows what is measured, and Continue works after signing in to an app with one account.

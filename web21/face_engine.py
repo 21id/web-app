@@ -1,56 +1,51 @@
 """Local, explicitly provisioned OpenCV face recognition.
 
-Head movement is a basic challenge, not certified presentation-attack detection.
+Liveness is a passive anti-spoofing model, screen checks and one small head turn.
+None of it is certified presentation-attack detection.
 """
 
 import hashlib
 import logging
 import math
-import os
-import re
-import stat
-import tempfile
 from threading import Lock
 
-MAX_CAPTURE_BYTES = 12 * 1024 * 1024
 MAX_EDGE = 1280
 MAX_PIXELS = 1280 * 720
 # Door cameras (room_faces) ask for a larger sideways turn.
 TURN_X = 0.12
-# Capture thresholds: nose movement away from the person's OWN straight-ahead pose,
-# as a share of eye distance (sideways) or eye-to-mouth height (vertical).
-# Roughly a 13 degree turn and a 9 to 11 degree tilt.
-THRESHOLDS = {"left": 0.09, "right": 0.09, "up": 0.03, "down": 0.05}
-# Lifting the chin barely moves the detector's nose point (measured on webcam
-# frames), but the mouth looks wider against the eyes. That widening is added to
-# the nose movement, which must itself be at least UP_MIN_NOSE: a flat picture
-# moves the nose by nothing.
-UP_MOUTH_WEIGHT = 0.35
-UP_MIN_NOSE = 0.008
-# A turn must be seen in this many consecutive samples.
+# Sign-in and setup ask for a small turn: nose movement away from the person's OWN
+# straight-ahead pose, as a share of eye distance. Roughly 9 degrees.
+TURN = 0.06
+# A turn must be seen in this many consecutive frames.
 HOLD_SAMPLES = 2
-# Straight ahead: this many consecutive samples that agree with each other.
+# Straight ahead: this many consecutive frames that agree with each other.
 CENTER_SAMPLES = 3
 CENTER_SPREAD = 0.04
 CENTER_MAX_X = 0.2
-# A full turn in a direction that was not asked counts as wrong; more than
-# MAX_WRONG of them fail the capture, so that waving the head around does not pass.
+# A turn the other way counts as wrong; more than MAX_WRONG of them fail.
 MAX_WRONG = 2
-# The clip is sampled at this interval, for at most this long.
-SAMPLE_SECONDS = 0.15
-MAX_SECONDS = 30
-MIN_SAMPLES = 10
-# Far-turned faces score lower against the straight-ahead one, so the turns are
-# held to this (still above strangers, who mostly score below it).
-TURNED_MATCH = 0.3
+# A capture is a short run of JPEG photos, the same ones the live guidance saw.
+MIN_FRAMES = 5
+MAX_FRAMES = 16
+MAX_FRAME_BYTES = 96 * 1024
+MAX_FRAME_EDGE = 640
+# Every frame must show the person of the straight-ahead frames (strangers mostly
+# score below this). Turns are small, so hair over the forehead stays above it.
+SAME_PERSON = 0.3
 MAX_MISSING_SHARE = 0.3
-# Live preview frames (guidance only).
-MAX_LIVE_BYTES = 96 * 1024
-MAX_LIVE_EDGE = 640
-# 25 seconds at 60 fps; bounds decoding when timestamps are broken.
-MAX_FRAMES = 1800
-WEBM_CODECS = frozenset(("VP80", "VP90", "vp08", "vp09"))
-MP4_CODECS = frozenset(("avc1", "avc3", "h264", "H264"))
+# Faces much smaller than the main one (posters, people far behind) are ignored.
+BYSTANDER = 0.6
+# YuNet confidence. Hair over the forehead costs a few points; faces stay above 0.8.
+DETECTOR_SCORE = 0.75
+# MiniFASNet V2 and V1SE (Silent-Face-Anti-Spoofing): the face box is enlarged by
+# these factors, and class 1 of the output means a live face.
+SPOOF_SCALES = (2.7, 4.0)
+MIN_LIVE = 0.6
+# A screen's pixel grid shows as a spike in the face spectrum; webcam faces of
+# real people measured up to 20, photographed pixel grids in the hundreds.
+MAX_MOIRE = 60.0
+# Consecutive photos of a live person always differ a little (grey levels).
+MIN_MOTION = 0.5
 
 _ready = None
 _decoder_slot = Lock()
@@ -124,37 +119,22 @@ def seen_from(center, points):
     return _shape(mapped.ravel().tolist())
 
 
-def _mouth_width(points):
-    """Mouth width against eye distance, from a flat ``[x, y] * 5`` list."""
-    return math.dist(points[6:8], points[8:10]) / math.dist(points[0:2], points[2:4])
-
-
 def offsets(center, points):
-    """How far the head is from ``center`` per direction, in thresholds.
+    """How far the head is from ``center`` to each side, in thresholds.
 
-    Directions are the person's OWN. Frames are not mirrored (only the on-screen
+    Sides are the person's OWN. Frames are not mirrored (only the on-screen
     preview is), so turning to one's own left moves the nose towards the right
     edge of the image. None if the landmarks are degenerate.
     """
     head = seen_from(center, points)
     if head is None:
         return None
-    base = _shape(center)
-    dx, dy = head[0] - base[0], head[1] - base[1]
-    up = -dy
-    if up >= UP_MIN_NOSE:
-        wider = _mouth_width(points) - _mouth_width(center)
-        up += UP_MOUTH_WEIGHT * max(wider, 0)
-    return {
-        "left": dx / THRESHOLDS["left"],
-        "right": -dx / THRESHOLDS["right"],
-        "up": up / THRESHOLDS["up"],
-        "down": dy / THRESHOLDS["down"],
-    }
+    turn = (head[0] - _shape(center)[0]) / TURN
+    return {"left": turn, "right": -turn}
 
 
 class Track:
-    """Follows head turns through the asked ``directions``, at any speed.
+    """Follows small head turns through the asked ``directions``, at any speed.
 
     It is fed the five landmarks of each frame as ``[x, y] * 5``. ``state`` is
     plain data so that live guidance can keep it between requests.
@@ -209,32 +189,23 @@ class Track:
                 return None
             state["center"] = [sum(v) / len(v) for v in zip(*recent, strict=True)]
             return "center"
-        step = state["step"]
-        want = self.directions[step]
         found = offsets(state["center"], points)
         if found is None:
             return None
-        amount = found[want]
-        horizontal = want in ("left", "right")
-        # The asked axis must dominate, so a diagonal wobble does not count.
-        other = max(v for d, v in found.items() if (d in ("up", "down")) == horizontal)
+        amount = found[self.directions[state["step"]]]
         state["reached"] = max(state["reached"], min(amount, 1.0))
-        if amount >= 1 and amount >= other:
+        if amount >= 1:
             state["off"] = 0
             state["hold"] += 1
             if state["hold"] < HOLD_SAMPLES:
                 return None
-            state.update(step=step + 1, hold=0, reached=0.0)
+            state.update(step=state["step"] + 1, hold=0, reached=0.0)
             return "step"
-        # One noisy sample does not undo a turn that was already seen.
+        # One noisy frame does not undo a turn that was already seen.
         state["hold"] = max(state["hold"] - 1, 0)
         # The previous turn may still be held, or be on its way back.
-        previous = self.directions[step - 1] if step else None
-        wrong = any(
-            value >= 1 and value > amount
-            for name, value in found.items()
-            if name not in (want, previous)
-        )
+        previous = self.directions[state["step"] - 1] if state["step"] else None
+        wrong = amount <= -1 and previous is None
         state["off"] = state["off"] + 1 if wrong else 0
         if state["off"] == HOLD_SAMPLES:
             state["wrong"] += 1
@@ -252,34 +223,6 @@ class Track:
         }
 
 
-def _capture_dir():
-    # Starlette's multipart spool and OpenCV's input must both use a private
-    # tmpfs. Require it rather than silently falling back to a disk-backed /tmp.
-    path = os.path.realpath(tempfile.gettempdir())
-    info = os.stat(path)
-    if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
-        raise ValueError(
-            "Capture temp directory must be owned by the app and mode 0700"
-        )
-    mount = ""
-    filesystem = None
-    with open(
-        "/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape"
-    ) as entries:
-        for line in entries:
-            fixed, _, extra = line.partition(" - ")
-            candidate = re.sub(
-                r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), fixed.split()[4]
-            )
-            if (
-                path == candidate or path.startswith(candidate.rstrip("/") + "/")
-            ) and len(candidate) >= len(mount):
-                mount, filesystem = candidate, extra.split()[0]
-    if filesystem != "tmpfs":
-        raise ValueError("Capture temp directory must be on tmpfs")
-    return path
-
-
 def initialize(cfg):
     global _ready
     _ready = None
@@ -291,32 +234,31 @@ def initialize(cfg):
 
         if cfg.face_threshold is None or not 0 < cfg.face_threshold <= 1:
             raise ValueError("Invalid face threshold")
-        directory = _capture_dir()
-        with tempfile.TemporaryFile(dir=directory) as file:
-            # Require writable storage and a path the local decoder can reopen.
-            with open(f"/proc/self/fd/{file.fileno()}", "rb"):
-                pass
         fernet = Fernet(cfg.face_encryption_key.encode())
         for path, expected in (
             (cfg.face_detector, cfg.face_detector_sha256),
             (cfg.face_recognizer, cfg.face_recognizer_sha256),
+            (cfg.face_antispoof, cfg.face_antispoof_sha256),
+            (cfg.face_antispoof_wide, cfg.face_antispoof_wide_sha256),
         ):
             with open(path, "rb") as model:
                 if hashlib.file_digest(model, "sha256").hexdigest() != expected:
                     raise ValueError("Face model digest mismatch")
-        if not cv2.videoio_registry.hasBackend(cv2.CAP_FFMPEG):
-            raise ValueError("OpenCV FFmpeg video backend unavailable")
         detector = cv2.FaceDetectorYN.create(
-            cfg.face_detector, "", (320, 320), 0.85, 0.3, 5000
+            cfg.face_detector, "", (320, 320), DETECTOR_SCORE, 0.3, 5000
         )
         recognizer = cv2.FaceRecognizerSF.create(cfg.face_recognizer, "")
+        spoof = [
+            cv2.dnn.readNetFromONNX(p)
+            for p in (cfg.face_antispoof, cfg.face_antispoof_wide)
+        ]
         if detector is None or recognizer is None:
             raise ValueError("Face model could not load")
     except Exception:
         # Configuration/native library failures must not disable other sign-ins.
         logging.getLogger(__name__).warning("Face ID startup readiness failed")
         return
-    _ready = (cfg, directory, detector, recognizer, fernet)
+    _ready = (cfg, detector, recognizer, fernet, spoof)
 
 
 def available(cfg):
@@ -327,13 +269,13 @@ def available(cfg):
 def encrypt(cfg, embedding):
     import json
 
-    return _engine(cfg)[4].encrypt(json.dumps(embedding).encode()).decode()
+    return _engine(cfg)[3].encrypt(json.dumps(embedding).encode()).decode()
 
 
 def decrypt(cfg, value):
     import json
 
-    return json.loads(_engine(cfg)[4].decrypt(value.encode()))
+    return json.loads(_engine(cfg)[3].decrypt(value.encode()))
 
 
 def _engine(cfg):
@@ -353,80 +295,6 @@ def _size_allowed(width, height):
     )
 
 
-def inspect(cfg, raw, directions):
-    """Return the face embedding of a clip that follows ``directions``."""
-    import cv2
-
-    if not raw or len(raw) > MAX_CAPTURE_BYTES:
-        raise CaptureError("video_invalid")
-    if raw.startswith(b"\x1a\x45\xdf\xa3"):
-        codecs = WEBM_CODECS
-    elif raw[4:8] == b"ftyp":
-        codecs = MP4_CODECS
-    else:
-        raise CaptureError("video_invalid")
-
-    _, directory, detector, recognizer, _ = _engine(cfg)
-    # Keep the mutable model instances exclusive even if the request is cancelled
-    # while the synchronous worker is still in native code.
-    # A live preview frame holds the slot for milliseconds.
-    if not _decoder_slot.acquire(timeout=1):
-        raise RuntimeError("Face decoder is busy")
-    try:
-        # The anonymous file is reclaimed even on worker death; FFmpeg still
-        # needs a seekable pathname, so reopen the descriptor through procfs.
-        with tempfile.TemporaryFile(dir=directory) as file:
-            file.write(raw)
-            file.flush()
-            cap = cv2.VideoCapture()
-            try:
-                if not cap.open(
-                    f"/proc/self/fd/{file.fileno()}",
-                    cv2.CAP_FFMPEG,
-                    [cv2.CAP_PROP_N_THREADS, 1],
-                ):
-                    raise CaptureError("video_unreadable")
-                # Container metadata is an early filter, not a native decoder sandbox:
-                # probing can allocate, and the bitstream may change resolution.
-                return _inspect_frames(
-                    cfg, cap, detector, recognizer, codecs, directions
-                )
-            finally:
-                cap.release()
-    finally:
-        _decoder_slot.release()
-
-
-def _sampled_frames(cap):
-    """Decode in order and yield one frame per sampling interval.
-
-    Browser WebM/MP4 recordings often carry no duration, frame count or seek
-    index, so only per-frame timestamps are used.
-    """
-    import cv2
-
-    origin = None
-    due = 0.0
-    for _ in range(MAX_FRAMES):
-        if not cap.grab():
-            return
-        stamp = cap.get(cv2.CAP_PROP_POS_MSEC)
-        if not math.isfinite(stamp):
-            raise CaptureError("video_unreadable")
-        if origin is None:
-            origin = stamp
-        elapsed = (stamp - origin) / 1000
-        if elapsed > MAX_SECONDS:
-            return
-        if elapsed < due:
-            continue
-        due = max(due + SAMPLE_SECONDS, elapsed)
-        ok, frame = cap.retrieve()
-        if not ok:
-            raise CaptureError("video_unreadable")
-        yield frame
-
-
 def _faces(detector, frame):
     h, w = frame.shape[:2]
     detector.setInputSize((w, h))
@@ -440,9 +308,11 @@ def _head(faces):
 
     if not len(faces):
         return None, None, "none"
-    if len(faces) > 1:
+    largest = max(float(f[3]) for f in faces)
+    near = [f for f in faces if float(f[3]) >= largest * BYSTANDER]
+    if len(near) > 1:
         return None, None, "many"
-    face = faces[0]
+    face = near[0]
     if not np.isfinite(face).all():
         return None, None, "none"
     if not pose(face):
@@ -450,109 +320,188 @@ def _head(faces):
     return face, [float(v) for v in face[4:14]], None
 
 
-def _inspect_frames(cfg, cap, detector, recognizer, codecs, directions):
+def _live_score(nets, frame, box):
+    """Probability that the face in ``box`` is live, not a print or a screen."""
     import cv2
     import numpy as np
 
-    codec = cap.get(cv2.CAP_PROP_FOURCC)
-    if (
-        not math.isfinite(codec)
-        or not 0 <= codec <= 0xFFFFFFFF
-        or int(codec).to_bytes(4, "little").decode("latin-1") not in codecs
-        or not _size_allowed(
-            cap.get(cv2.CAP_PROP_FRAME_WIDTH), cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
-        )
-    ):
-        raise CaptureError("video_unreadable")
+    h, w = frame.shape[:2]
+    x, y, bw, bh = (float(v) for v in box)
+    total = 0.0
+    for net, wanted in zip(nets, SPOOF_SCALES, strict=True):
+        scale = min(wanted, (h - 1) / bh, (w - 1) / bw)
+        cw, ch = bw * scale, bh * scale
+        left = min(max(x + bw / 2 - cw / 2, 0), w - 1 - cw)
+        top = min(max(y + bh / 2 - ch / 2, 0), h - 1 - ch)
+        crop = frame[int(top) : int(top + ch) + 1, int(left) : int(left + cw) + 1]
+        # The models take raw 0-255 BGR values.
+        net.setInput(cv2.dnn.blobFromImage(cv2.resize(crop, (80, 80))))
+        out = net.forward()[0]
+        odds = np.exp(out - out.max())
+        total += float(odds[1] / odds.sum())
+    return total / len(SPOOF_SCALES)
 
-    track = Track(directions)
-    recent = []
-    groups = []
-    samples = 0
-    missing = {"none": 0, "small": 0}
-    for frame in _sampled_frames(cap):
-        if frame.ndim != 3 or frame.shape[2] != 3:
-            raise CaptureError("video_unreadable")
-        h, w = frame.shape[:2]
-        if not _size_allowed(w, h):
-            raise CaptureError("video_unreadable")
-        samples += 1
-        face, head, problem = _head(_faces(detector, frame))
-        if problem == "many":
-            raise CaptureError("multiple_faces")
-        if problem:
-            missing[problem] += 1
-            recent = []
-            track.lost()
+
+def _face_grey(frame, box, size):
+    import cv2
+
+    x, y, w, h = (int(v) for v in box)
+    crop = frame[max(y, 0) : y + h, max(x, 0) : x + w]
+    grey = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    return cv2.resize(grey, (size, size), interpolation=cv2.INTER_AREA)
+
+
+def _moire(frame, box):
+    """Strongest periodic spike in the face spectrum against its surroundings."""
+    import numpy as np
+
+    grey = _face_grey(frame, box, 128).astype(np.float32)
+    window = np.outer(np.hanning(128), np.hanning(128))
+    spectrum = np.abs(np.fft.fftshift(np.fft.fft2((grey - grey.mean()) * window)))
+    yy, xx = np.mgrid[-64:64, -64:64]
+    radius = np.hypot(xx, yy)
+    worst = 0.0
+    for low in range(20, 60, 8):
+        band = spectrum[(radius >= low) & (radius < low + 8)]
+        worst = max(worst, float(band.max() / (np.median(band) + 1e-6)))
+    return worst
+
+
+def _framed(frame, box):
+    """Whether a four-cornered outline, like a phone or a print, surrounds the face."""
+    import cv2
+
+    x, y, w, h = (float(v) for v in box)
+    grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    edges = cv2.dilate(cv2.Canny(grey, 50, 150), None)
+    contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    largest = min(8 * w * h, 0.92 * grey.size)
+    corners = [
+        (x + i * w, y + j * h) for i in (0.15, 0.85) for j in (0.15, 0.85)
+    ]
+    for contour in contours:
+        if not 1.3 * w * h <= cv2.contourArea(contour) <= largest:
             continue
-        recent = [*recent, (frame, face)][-CENTER_SAMPLES:]
-        event = track.feed(head)
-        if event:
-            count = CENTER_SAMPLES if event == "center" else HOLD_SAMPLES
-            # The same person must be seen looking straight and at every turn.
-            groups.append(
-                np.mean(
-                    [
-                        recognizer.feature(recognizer.alignCrop(f, found)).flatten()
-                        for f, found in recent[-count:]
-                    ],
-                    axis=0,
-                )
+        outline = cv2.approxPolyDP(contour, 0.02 * cv2.arcLength(contour, True), True)
+        if (
+            len(outline) == 4
+            and cv2.isContourConvex(outline)
+            and all(cv2.pointPolygonTest(outline, c, False) > 0 for c in corners)
+        ):
+            return True
+    return False
+
+
+def _moved(crops):
+    """The largest change between consecutive face crops."""
+    import numpy as np
+
+    return max(
+        (float(np.abs(a.astype(np.int16) - b).mean()) for a, b in zip(crops, crops[1:])),
+        default=0.0,
+    )
+
+
+def _check_live(nets, seen):
+    """Passive checks over the ``(frame, face)`` pairs of one capture."""
+    live = [_live_score(nets, frame, face[:4]) for frame, face in seen]
+    if sum(live) / len(live) < MIN_LIVE:
+        raise CaptureError("not_live")
+    if sum(_moire(frame, face[:4]) > MAX_MOIRE for frame, face in seen) * 2 > len(seen):
+        raise CaptureError("not_live")
+    if sum(_framed(frame, face[:4]) for frame, face in seen) * 2 > len(seen):
+        raise CaptureError("not_live")
+    if _moved([_face_grey(frame, face[:4], 64) for frame, face in seen]) < MIN_MOTION:
+        raise CaptureError("not_live")
+
+
+def inspect(cfg, frames, directions):
+    """Return the face embedding of photos that follow ``directions`` and look live."""
+    import numpy as np
+
+    if not MIN_FRAMES <= len(frames) <= MAX_FRAMES:
+        raise CaptureError("capture_invalid")
+    images = [_live_frame(raw) for raw in frames]
+    _, detector, recognizer, _, spoof = _engine(cfg)
+    # Keep the mutable model instances exclusive; a live preview frame holds the
+    # slot for milliseconds.
+    if not _decoder_slot.acquire(timeout=1):
+        raise RuntimeError("Face detector is busy")
+    try:
+        track = Track(directions)
+        seen = []
+        features = []
+        straight = None
+        missing = {"none": 0, "small": 0}
+        for image in images:
+            face, head, problem = _head(_faces(detector, image))
+            if problem == "many":
+                raise CaptureError("multiple_faces")
+            if problem:
+                missing[problem] += 1
+                track.lost()
+                continue
+            seen.append((image, face))
+            feature = recognizer.feature(recognizer.alignCrop(image, face)).flatten()
+            features.append(feature / (np.linalg.norm(feature) or 1))
+            if track.feed(head) == "center":
+                straight = np.mean(features[-CENTER_SAMPLES:], axis=0)
+        lost = sum(missing.values())
+        if lost > len(images) * MAX_MISSING_SHARE:
+            raise CaptureError(
+                "face_too_small" if missing["small"] > missing["none"] else "no_face"
             )
-        if track.done or track.failed:
-            break
-    lost = sum(missing.values())
-    if lost and (lost == samples or lost > samples * MAX_MISSING_SHARE):
-        raise CaptureError(
-            "face_too_small" if missing["small"] > missing["none"] else "no_face"
-        )
-    if not track.done:
-        if samples < MIN_SAMPLES:
-            raise CaptureError("video_too_short")
-        raise CaptureError("movement_not_matched", **track.report())
-    reference = groups[0]
-    norm = np.linalg.norm(reference)
-    if not math.isfinite(norm) or norm <= 0:
-        raise CaptureError("not_verified")
-    for embedding in groups[1:]:
-        denominator = norm * np.linalg.norm(embedding)
-        if not math.isfinite(denominator) or denominator <= 0:
+        if not track.done or track.failed:
+            raise CaptureError("movement_not_matched", **track.report())
+        norm = np.linalg.norm(straight)
+        if not math.isfinite(norm) or norm <= 0:
             raise CaptureError("not_verified")
-        score = float(np.dot(reference, embedding) / denominator)
-        if not math.isfinite(score) or score < min(cfg.face_threshold, TURNED_MATCH):
+        if any(not float(np.dot(straight, f) / norm) >= SAME_PERSON for f in features):
             raise CaptureError("not_verified")
-    return reference.tolist()
+        _check_live(spoof, seen)
+    finally:
+        _decoder_slot.release()
+    reference = np.mean(features, axis=0)
+    return (reference / np.linalg.norm(reference)).tolist()
 
 
 def _live_frame(raw):
-    """Decode one small JPEG preview frame, checking its size before decoding."""
+    """Decode one small JPEG photo, checking its size before decoding."""
     import io
 
     import numpy as np
     from PIL import Image
 
-    if not raw or len(raw) > MAX_LIVE_BYTES:
-        raise CaptureError("video_invalid")
+    if not raw or len(raw) > MAX_FRAME_BYTES:
+        raise CaptureError("capture_invalid")
     try:
         with Image.open(io.BytesIO(raw), formats=("JPEG",)) as image:
-            if max(image.size) > MAX_LIVE_EDGE:
-                raise CaptureError("video_invalid")
+            if max(image.size) > MAX_FRAME_EDGE:
+                raise CaptureError("capture_invalid")
             return np.asarray(image.convert("RGB"))[:, :, ::-1].copy()
     except OSError:
-        raise CaptureError("video_invalid") from None
+        raise CaptureError("capture_invalid") from None
 
 
 def observe(cfg, raw, directions, state, debug=False):
-    """Live guidance for one preview frame. The recorded clip is still verified."""
-    detector = _engine(cfg)[2]
+    """Live guidance for one photo. The submitted photos are still verified."""
+    _, detector, _, _, spoof = _engine(cfg)
     frame = _live_frame(raw)
     track = Track(directions, state)
-    face = points = None
+    face = points = checks = None
     if not _decoder_slot.acquire(blocking=False):
         problem = "busy"
     else:
         try:
             face, points, problem = _head(_faces(detector, frame))
+            if debug and not problem:
+                checks = {
+                    "live": round(_live_score(spoof, frame, face[:4]), 1),
+                    "min_live": MIN_LIVE,
+                    "moire": round(_moire(frame, face[:4])),
+                    "max_moire": MAX_MOIRE,
+                    "framed": _framed(frame, face[:4]),
+                }
         finally:
             _decoder_slot.release()
         if problem:
@@ -569,22 +518,44 @@ def observe(cfg, raw, directions, state, debug=False):
         "failed": track.failed,
     }
     if debug:
-        # The caller's own frame only: geometry and pose, never face features.
+        # The caller's own photo only: geometry, pose and checks, never features.
         found = offsets(center, points) if center and points else None
         result["debug"] = {
             "size": [frame.shape[1], frame.shape[0]],
             "box": face is not None and [round(float(v)) for v in face[:4]] or None,
             "points": points and [round(v) for v in points],
-            "offsets": found
-            and {d: round(v * THRESHOLDS[d], 3) for d, v in found.items()},
-            "thresholds": THRESHOLDS,
+            "offsets": found and {d: round(v * TURN, 3) for d, v in found.items()},
+            "threshold": TURN,
+            "checks": checks,
         }
     return track.state, result
 
 
-def matches(a, b, threshold):
+def best_match(references, embedding, threshold, margin):
+    """The key of the one reference that clearly matches, or None.
+
+    ``references`` is ``(key, embedding)`` pairs. The best must reach ``threshold``
+    and lead the second best by ``margin``.
+    """
+    scored = sorted(
+        ((similarity(ref, embedding), key) for key, ref in references),
+        key=lambda pair: pair[0],
+        reverse=True,
+    )
+    if not scored or scored[0][0] < threshold:
+        return None
+    if len(scored) > 1 and scored[0][0] - scored[1][0] < margin:
+        return None
+    return scored[0][1]
+
+
+def similarity(a, b):
     if len(a) != len(b) or not a:
-        return False
+        return -1.0
     norm = math.hypot(*a) * math.hypot(*b)
-    score = sum(x * y for x, y in zip(a, b, strict=True)) / norm if norm else 0
-    return math.isfinite(score) and score >= threshold
+    score = sum(x * y for x, y in zip(a, b, strict=True)) / norm if norm else -1.0
+    return score if math.isfinite(score) else -1.0
+
+
+def matches(a, b, threshold):
+    return similarity(a, b) >= threshold

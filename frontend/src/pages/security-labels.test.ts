@@ -8,7 +8,7 @@ const stored = `
   auth.signin oauth.consent.grant oauth.consent.deny oauth.consent.revoke auth.qr.approve auth.qr.deny auth.device.confirm
   auth.passkey.register auth.passkey.use auth.passkey.revoke auth.factors.revoke auth.card.use auth.card.provision
   auth.handoff auth.recovery.telegram_link auth.sessions.end_all auth.session.revoke auth.account.unlink
-  face.enroll face.verify face.second_factor face.remove face.room.enable face.room.disable
+  face.enroll face.verify face.identify face.second_factor face.remove face.room.enable face.room.disable
   profile.contacts.update profile.block.add profile.block.remove message.send
   app.create app.secret.rotate app.key.create app.key.revoke app.action.create app.view app.change_request app.request.approve app_action.approved app_notice.approve
   chat.add_manager web_apps.remove_manager community.create community.ban community_group.update community_suggestion.approve

@@ -2,11 +2,10 @@
 
     .venv/bin/python -m scripts.face_eval [--images 3000] [--faces 40]
 
-Models (OpenCV Zoo YuNet and SFace, about 39 MB) go to a temporary directory
-that is removed afterwards. LFW images are streamed into memory and never written
-to disk. Nothing here is a real student's photo. The server check is
-``face_engine._inspect_frames`` with the production detector and recogniser; only
-the Linux tmpfs spool around it is left out.
+Models (OpenCV Zoo YuNet and SFace, MiniFASNet, about 43 MB) go to a temporary
+directory that is removed afterwards. LFW images are streamed into memory and
+never written to disk. Nothing here is a real student's photo. Attacks go through
+``face_engine.observe`` and ``face_engine.inspect`` like a browser's photos.
 """
 
 import argparse
@@ -15,6 +14,7 @@ import json
 import math
 import tempfile
 import time
+from unittest import mock
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -24,15 +24,21 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 
-from web21 import face_engine
+from web21 import face, face_engine
 
 ZOO = "https://huggingface.co/opencv/{}/resolve/main/{}"
 DETECTOR = ("face_detection_yunet", "face_detection_yunet_2023mar.onnx")
 RECOGNIZER = ("face_recognition_sface", "face_recognition_sface_2021dec.onnx")
+SPOOF = "https://github.com/yakhyo/face-anti-spoofing/releases/download/weights/{}"
+ANTISPOOF = (
+    ("MiniFASNetV2.onnx", "b32929adc2d9c34b9486f8c4c7bc97c1b69bc0ea9befefc380e4faae4e463907"),
+    ("MiniFASNetV1SE.onnx", "ebab7f90c7833fbccd46d3a555410e78d969db5438e169b6524be444862b3676"),
+)
 LFW = "https://huggingface.co/datasets/marcelohaps/lfw"
 LFW_API = "https://huggingface.co/api/datasets/marcelohaps/lfw/tree/main/train/images/"
 THRESHOLDS = (0.30, 0.363, 0.40, 0.45, 0.50, 0.55)
-ASKED = ["left", "up", "right", "down"]
+BASE = 0.45
+ASKED = ["left"]
 WIDTH, HEIGHT = 640, 480
 
 
@@ -79,36 +85,63 @@ def main_face(detector, image):
     return min(faces, key=lambda f: np.linalg.norm(f[:2] + f[2:4] / 2 - middle))
 
 
+def covered(image, face, share=1.0):
+    """Dark hair drawn over ``share`` of the forehead, down to the brows at 1."""
+    out = image.copy()
+    rng = np.random.default_rng(0)
+    x, y, w, h = face[:4]
+    top = y - 0.1 * h
+    brow = (face[5] + face[7]) / 2 - 0.12 * h
+    end = top + (brow - top) * share
+    edge = [
+        (x + w * i / 10, end + rng.uniform(-0.04, 0.02) * h) for i in range(10, -1, -1)
+    ]
+    cv2.fillPoly(out, [np.int32([(x, top - 0.1 * h), (x + w, top - 0.1 * h), *edge])], (25, 35, 55))
+    return out
+
+
 def matching(detector, recognizer, images):
-    people, vectors, usable = [], [], []
+    people, vectors, usable, hairy = [], [], [], []
+    found_covered = 0
+
+    def vector_of(image, face):
+        vector = recognizer.feature(recognizer.alignCrop(image, face)).flatten()
+        return vector / np.linalg.norm(vector)
+
     for person, data in images:
         image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
         face = main_face(detector, image)
         if face is None:
             continue
-        vector = recognizer.feature(recognizer.alignCrop(image, face)).flatten()
         people.append(person)
-        vectors.append(vector / np.linalg.norm(vector))
+        vectors.append(vector_of(image, face))
         usable.append(image)
+        hidden = covered(image, face)
+        again = main_face(detector, hidden)
+        found_covered += again is not None
+        hairy.append(vectors[-1] * 0 if again is None else vector_of(hidden, again))
     vectors = np.array(vectors, np.float32)
     ids = np.unique(people, return_inverse=True)[1]
     pairs = np.triu_indices(len(ids), 1)
     scores = (vectors @ vectors.T)[pairs]
     same = ids[pairs[0]] == ids[pairs[1]]
     genuine, impostor = scores[same], scores[~same]
+    hidden_genuine = (vectors @ np.array(hairy, np.float32).T)[pairs][same]
     print(
         f"\nMATCHING: {len(images)} images, {len(vectors)} with a face, "
         f"{ids.max() + 1} people, {len(genuine)} genuine and "
         f"{len(impostor)} impostor pairs"
     )
-    print("threshold  false-accept        false-reject")
+    print(f"forehead covered by hair: face found in {found_covered}/{len(vectors)}")
+    print("threshold  false-accept        false-reject     false-reject, covered")
     for t in THRESHOLDS:
         fa = int((impostor >= t).sum())
         fr = int((genuine < t).sum())
         print(
             f"{t:<9}  {fa / len(impostor):.2e} ({fa:>5})  "
-            f"{fr / len(genuine):.2%} ({fr})"
+            f"{fr / len(genuine):.2%} ({fr:>4})  {(hidden_genuine < t).mean():.2%}"
         )
+    search(people, vectors)
     # Distinct images for the attacks, one per person.
     first = {}
     for person, image in zip(people, usable, strict=True):
@@ -116,35 +149,41 @@ def matching(detector, recognizer, images):
     return list(first.values())
 
 
-class Clip:
-    """What ``_inspect_frames`` reads from a decoder."""
-
-    def __init__(self, frames, fourcc="VP80"):
-        self.frames = frames
-        self.fourcc = float(int.from_bytes(fourcc.encode(), "little"))
-        self.index = -1
-
-    def get(self, prop):
-        return {
-            cv2.CAP_PROP_POS_MSEC: self.index * 160.0,
-            cv2.CAP_PROP_FOURCC: self.fourcc,
-            cv2.CAP_PROP_FRAME_WIDTH: WIDTH,
-            cv2.CAP_PROP_FRAME_HEIGHT: HEIGHT,
-        }[prop]
-
-    def grab(self):
-        self.index += 1
-        return self.index < len(self.frames)
-
-    def retrieve(self):
-        return True, self.frames[self.index]
+def search(people, vectors):
+    """Sign-in without a nickname: enrol half of the repeat people, try everyone."""
+    owners = {}
+    for index, person in enumerate(people):
+        owners.setdefault(person, []).append(index)
+    repeats = [p for p, seen in owners.items() if len(seen) > 1]
+    enrolled = [(p, vectors[owners[p][0]]) for p in repeats]
+    enrolled_set = set(repeats)
+    refs = np.array([v for _, v in enrolled])
+    threshold = face.search_threshold(BASE, len(enrolled))
+    counts = dict.fromkeys(("right", "wrong", "none", "stranger named"), 0)
+    tries = strangers = 0
+    for person, seen in owners.items():
+        probe = vectors[seen[1] if person in enrolled_set else seen[0]]
+        order = np.argsort(refs @ probe)[::-1]
+        best, second = refs[order[0]] @ probe, refs[order[1]] @ probe
+        named = None
+        if best >= threshold and best - second >= face.SEARCH_MARGIN:
+            named = enrolled[order[0]][0]
+        if person in enrolled_set:
+            tries += 1
+            counts["right" if named == person else "none" if named is None else "wrong"] += 1
+        else:
+            strangers += 1
+            counts["stranger named"] += named is not None
+    print(
+        f"search over {len(enrolled)} enrolled at {threshold:.3f}: of {tries} enrolled "
+        f"right {counts['right']}, wrong {counts['wrong']}, none {counts['none']}; "
+        f"strangers named {counts['stranger named']}/{strangers}"
+    )
 
 
 def portrait(image):
-    """An LFW picture held in front of a 640x480 camera."""
-    canvas = np.full((HEIGHT, WIDTH, 3), 128, np.uint8)
-    canvas[20:460, 100:540] = cv2.resize(image, (440, 440))
-    return canvas
+    """An LFW picture filling a 640x480 camera frame."""
+    return cv2.resize(image, (WIDTH, WIDTH))[80 : 80 + HEIGHT].copy()
 
 
 class Subject:
@@ -211,17 +250,10 @@ class Subject:
 
 
 # What the holder of a 3D head or of a print can try for one prompt.
-HEAD_MOVES = [
-    *({"yaw": s * 28} for s in (1, -1)),
-    *({"pitch": s * a} for a in (30, 45) for s in (1, -1)),
-    *({"pitch": s * 30, "roll": r} for s in (1, -1) for r in (12, -12)),
-]
+HEAD_MOVES = [{"yaw": s * a} for a in (14, 28) for s in (1, -1)]
 PHOTO_MOVES = [
-    *(
-        {axis: s * a}
-        for axis, a in (("roll", 22), ("yaw", 45), ("pitch", 45))
-        for s in (1, -1)
-    ),
+    *({"roll": s * 22} for s in (1, -1)),
+    *({axis: s * a} for axis in ("yaw", "pitch") for a in (20, 45) for s in (1, -1)),
     *({"pitch": p, "roll": r} for p in (-55, 55) for r in (30, -30)),
     *({"pitch": 40, "roll": r, "yaw": y} for r in (30, -30) for y in (40, -40)),
 ]
@@ -232,19 +264,71 @@ def turn(render, move, steps=5, hold=3):
         render(**{k: v * (i + 1) / steps for k, v in move.items()})
         for i in range(steps)
     ]
-    return ramp + [ramp[-1]] * hold + ramp[::-2] + [render()]
+    return ramp + [ramp[-1]] * hold
 
 
-def segments(detector, render, moves):
-    """Per prompt, the move that fills the live ring, as an attacker would pick it."""
-    still = [render()] * 6
+def jpeg(frame):
+    return cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes()
+
+
+def browser(cfg, frames, asked):
+    """Live guidance over ``frames``, then the photos the page would submit."""
+    state, shots = None, []
+    for frame in frames:
+        data = jpeg(frame)
+        state, live = face_engine.observe(cfg, data, asked, state)
+        shots.append((data, live))
+        if live["done"] or live["failed"]:
+            break
+    keep = set()
+
+    def last(end, count):
+        keep.update(range(max(0, end - count + 1), end + 1))
+
+    centred = next((i for i, (_, f) in enumerate(shots) if f["centered"]), None)
+    if centred is not None:
+        last(centred, 4)
+    for i in range(1, len(shots)):
+        if shots[i][1]["step"] > shots[i - 1][1]["step"]:
+            last(i, 3)
+    if centred is None or not shots[-1][1]["done"]:
+        last(len(shots) - 1, 6)
+    return [shots[i][0] for i in sorted(keep)][-face_engine.MAX_FRAMES :]
+
+
+def check(cfg, frames, asked=ASKED, passive=True):
+    """``pass`` or the rejection code of the real server check."""
+    photos = browser(cfg, frames, asked)
+    try:
+        if passive:
+            face_engine.inspect(cfg, photos, asked)
+        else:
+            with mock.patch.object(face_engine, "_check_live", lambda *args: None):
+                face_engine.inspect(cfg, photos, asked)
+    except face_engine.CaptureError as error:
+        return error.code
+    return "pass"
+
+
+def jitter(frame, seed):
+    """Camera noise, so that repeated renders are not byte-identical."""
+    noise = np.random.default_rng(seed).normal(0, 2, frame.shape)
+    return (frame + noise).clip(0, 255).astype(np.uint8)
+
+
+def steady(frames):
+    return [jitter(f, i) for i, f in enumerate(frames)]
+
+
+def parts_for(cfg, detector, render, moves):
+    """Per side, the movement that gets furthest, as an attacker would pick it."""
     found = {}
-    for direction in ASKED:
+    for direction in face.DIRECTIONS:
         best = None
         for move in moves:
             attempt = turn(render, move)
             track = face_engine.Track([direction])
-            for frame in still + attempt:
+            for frame in [render()] * 6 + attempt:
                 _, pose, problem = face_engine._head(
                     face_engine._faces(detector, frame)
                 )
@@ -260,87 +344,66 @@ def segments(detector, render, moves):
     return found
 
 
-def clip(start, parts, order=ASKED):
-    return [start] * 6 + [frame for d in order for frame in parts[d]]
+def clip(start, part):
+    return steady([start] * 6 + part)
 
 
-def check(detector, recognizer, frames, asked=ASKED, fourcc="VP80", threshold=0.45):
-    """``pass`` or the rejection code of the real server check."""
-    cfg = SimpleNamespace(face_threshold=threshold)
-    try:
-        face_engine._inspect_frames(
-            cfg,
-            Clip(frames, fourcc),
-            detector,
-            recognizer,
-            face_engine.WEBM_CODECS,
-            asked,
-        )
-    except face_engine.CaptureError as error:
-        return error.code
-    return "pass"
-
-
-def reencoded(frames, directory):
-    """A recording of the clip played again: lossy VP8 and back through FFmpeg."""
-    path = str(Path(directory) / "replay.webm")
-    writer = cv2.VideoWriter(
-        path, cv2.VideoWriter_fourcc(*"vp80"), 1000 / 160, (WIDTH, HEIGHT)
-    )
-    if not writer.isOpened():
-        raise RuntimeError("This OpenCV build cannot write VP8")
-    for frame in frames:
-        writer.write(frame)
-    writer.release()
-    cap = cv2.VideoCapture(path, cv2.CAP_FFMPEG)
-    decoded = []
-    while True:
-        ok, frame = cap.read()
-        if not ok:
-            cap.release()
-            return decoded
-        decoded.append(frame)
-
-
-def attacks(detector, recognizer, images, count, directory):
+def attacks(cfg, detector, images, count):
     subjects = [s for s in (Subject(detector, i) for i in images[: count * 2]) if s.ok]
     subjects = subjects[: count + 1]
     results = {}
-
-    def record(name, outcome):
-        results.setdefault(name, []).append(outcome)
-
-    parts = [segments(detector, s.head, HEAD_MOVES) for s in subjects]
+    parts = [parts_for(cfg, detector, s.head, HEAD_MOVES) for s in subjects]
     for i, (subject, other) in enumerate(zip(subjects, subjects[1:], strict=False)):
+        side = face.DIRECTIONS[i % 2]
+        opposite = face.DIRECTIONS[(i + 1) % 2]
 
-        def run(frames, asked=ASKED):
-            return check(detector, recognizer, frames, asked)
+        def record(name, frames, asked=(side,)):
+            for passive in (False, True):
+                results.setdefault((name, passive), []).append(
+                    check(cfg, frames, list(asked), passive)
+                )
 
-        genuine = clip(subject.head(), parts[i])
-        record("control: rendered 3D head / mask", run(genuine))
-        record("still photo", run([subject.flat] * 80))
-        printed = segments(detector, subject.photo, PHOTO_MOVES)
-        record("printed photo, tilted and rotated", run(clip(subject.photo(), printed)))
-        replay = reencoded(genuine, directory)
-        record("replayed recording, same order", run(replay))
-        record(
-            "replayed recording, another order",
-            run(replay, ["down", "left", "up", "right"]),
-        )
-        record("wrong order", run(clip(subject.head(), parts[i], ASKED[::-1])))
-        swapped = {**parts[i], **{d: parts[i + 1][d] for d in ASKED[2:]}}
-        record("other face takes over mid-session", run(clip(subject.head(), swapped)))
+        genuine = clip(subject.head(), parts[i][side])
+        record("control: rendered 3D head / mask", genuine)
+        record("control: same, hair over forehead", [
+            f if (g := main_face(detector, f)) is None else covered(f, g) for f in genuine
+        ])
+        record("still photo", steady([subject.flat] * 20))
+        printed = parts_for(cfg, detector, subject.photo, PHOTO_MOVES)
+        record("printed photo, tilted and rotated", clip(subject.photo(), printed[side]))
+        record("replayed recording, same side asked", genuine)
+        record("replayed recording, other side asked", genuine, (opposite,))
+        half = len(genuine) - 4
+        taken = genuine[:half] + clip(other.head(), parts[i + 1][side])[half:]
+        record("other face takes over mid-session", taken)
         both = [
             np.hstack([cv2.resize(a, (320, 480)), cv2.resize(b, (320, 480))])
-            for a, b in zip(genuine, clip(other.head(), parts[i + 1]), strict=True)
+            for a, b in zip(genuine, clip(other.head(), parts[i + 1][side]), strict=True)
         ]
-        record("two faces", run(both))
-    print(f"\nLIVENESS: {len(subjects) - 1} faces, threshold 0.45, order {ASKED}")
-    for name, outcomes in results.items():
+        record("two faces", both)
+    print(f"\nLIVENESS: {len(subjects) - 1} faces, one small turn")
+    for (name, passive), outcomes in sorted(results.items()):
         rejected = {o: outcomes.count(o) for o in sorted(set(outcomes)) if o != "pass"}
+        label = "all checks" if passive else "turn and identity only"
         print(
-            f"{name:<40} passed {outcomes.count('pass'):>3}/{len(outcomes)}  {rejected}"
+            f"{name:<38} {label:<24} passed {outcomes.count('pass'):>3}/{len(outcomes)}  {rejected}"
         )
+
+
+def live_on_real(cfg, detector, images):
+    """How often the anti-spoof models accept ordinary photographs of people."""
+    nets = face_engine._engine(cfg)[4]
+    scores = []
+    for image in images:
+        frame = portrait(image)
+        found = main_face(detector, frame)
+        if found is not None:
+            scores.append(face_engine._live_score(nets, frame, found[:4]))
+    scores = np.array(scores)
+    print(
+        f"\nANTI-SPOOF on {len(scores)} web photos: {(scores >= face_engine.MIN_LIVE).mean():.1%} "
+        "called live (press photos, not webcam captures)"
+    )
 
 
 def main():
@@ -349,17 +412,39 @@ def main():
     parser.add_argument("--faces", type=int, default=40, help="faces per attack")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
-        paths = []
-        for repo, name in (DETECTOR, RECOGNIZER):
-            data = fetch(ZOO.format(repo, name))
+
+        def save(name, data):
             path = Path(directory) / name
             path.write_bytes(data)
-            paths.append(str(path))
-            print(f"{name} sha256 {hashlib.sha256(data).hexdigest()}")
-        detector = cv2.FaceDetectorYN.create(paths[0], "", (320, 320), 0.85, 0.3, 5000)
-        recognizer = cv2.FaceRecognizerSF.create(paths[1], "")
+            digest = hashlib.sha256(data).hexdigest()
+            print(f"{name} sha256 {digest}")
+            return str(path), digest
+
+        (detector_path, a), (recognizer_path, b) = (
+            save(name, fetch(ZOO.format(repo, name)))
+            for repo, name in (DETECTOR, RECOGNIZER)
+        )
+        (small, c), (wide, d) = (save(name, fetch(SPOOF.format(name))) for name, _ in ANTISPOOF)
+        cfg = SimpleNamespace(
+            face_enabled=True,
+            face_threshold=BASE,
+            face_encryption_key="A" * 43 + "=",
+            face_detector=detector_path,
+            face_detector_sha256=a,
+            face_recognizer=recognizer_path,
+            face_recognizer_sha256=b,
+            face_antispoof=small,
+            face_antispoof_sha256=ANTISPOOF[0][1],
+            face_antispoof_wide=wide,
+            face_antispoof_wide_sha256=ANTISPOOF[1][1],
+        )
+        face_engine.initialize(cfg)
+        if not face_engine.available(cfg):
+            raise SystemExit("Face engine did not start (model digest?)")
+        _, detector, recognizer, _, _ = face_engine._engine(cfg)
         images = matching(detector, recognizer, lfw(args.images))
-        attacks(detector, recognizer, images, args.faces, directory)
+        live_on_real(cfg, detector, images[:200])
+        attacks(cfg, detector, images, args.faces)
 
 
 if __name__ == "__main__":

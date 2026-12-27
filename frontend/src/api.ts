@@ -64,7 +64,7 @@ export interface WebConfig {
 }
 
 export interface AuthStatus {
-  status: 'pending' | 'ready' | 'second_factor'
+  status: 'pending' | 'ready' | 'second_factor' | 'confirm' | 'rejected'
   id?: string
   demo_code?: string
 }

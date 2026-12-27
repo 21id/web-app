@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RequestError } from '../api'
-import { cameraProblem, faceProblem, secondFactorChallenge, segmentFill, submitFaceCode } from './face'
+import { cameraProblem, faceProblem, secondFactorChallenge, segmentFill, keyFrames, submitFaceCode } from './face'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -65,12 +65,23 @@ describe('face retry', () => {
 
 describe('face ring', () => {
   it('fills finished turns, follows the head on the asked one and leaves later ones empty', () => {
-    expect(segmentFill(['up', 'left', 'down', 'right'], 2, 0.4)).toEqual({ up: 1, left: 1, down: 0.4 })
+    expect(segmentFill(['right', 'left'], 1, 0.4)).toEqual({ right: 1, left: 0.4 })
   })
 
-  it('says which step a head turn stopped at', () => {
+  it('says how far a head turn got', () => {
     const note = (body: Record<string, unknown>) => faceProblem(new RequestError(422, 'no', 'movement_not_matched', body)).note
-    expect(note({ step: 3, reached: 60, wrong: 0 })?.values).toEqual({ step: 3, percent: 60 })
-    expect(note({ step: 0, reached: 0, wrong: 0 })?.values).toBeUndefined()
+    expect(note({ step: 1, reached: 60 })?.values).toEqual({ percent: 60 })
+    expect(note({ step: 0, reached: 0 })?.values).toBeUndefined()
+  })
+})
+
+describe('submitted photos', () => {
+  const shot = (image: number, centered: boolean, step: number, done = false) =>
+    ({ image, frame: { face: 'ok' as const, centered, step, progress: 0, done, failed: false } })
+
+  it('keeps the straight-ahead run and the end of each turn, in order', () => {
+    const shots = [...Array(8).keys()].map(i => shot(i, false, 0))
+      .concat(shot(8, true, 0), [...Array(6).keys()].map(i => shot(9 + i, true, 0)), shot(15, true, 1, true))
+    expect(keyFrames(shots)).toEqual([5, 6, 7, 8, 13, 14, 15])
   })
 })

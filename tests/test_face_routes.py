@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -29,7 +30,7 @@ def finish(visitor, challenge, payload):
     return visitor.post(
         "/api/face/finish",
         data={"id": challenge},
-        files={"video": ("a.webm", payload, "video/webm")},
+        files={"frames": ("a.jpg", payload, "image/jpeg")},
     )
 
 
@@ -152,7 +153,8 @@ def test_abandoned_starts_spend_a_budget(enrolled, monkeypatch):
     visitor = browser()
     for _ in range(face.START_BUDGETS[0][2]):
         challenge = start(visitor)
-        assert sorted(challenge.json()["directions"]) == sorted(face.DIRECTIONS)
+        assert challenge.json()["directions"][0] in face.DIRECTIONS
+        assert len(challenge.json()["directions"]) == 1
     assert start(visitor).json()["code"] == "too_many_failures"
     # Another nickname from the same address is not held back.
     assert start(visitor, "nobody").status_code == 200
@@ -166,7 +168,7 @@ def test_invalid_uploads_from_a_stranger_do_not_block_the_student(
     mismatch_key = "budget:web:" + key.format(nickname="student", ip="")
 
     def junk(*args):
-        raise face_engine.CaptureError("video_unreadable")
+        raise face_engine.CaptureError("capture_invalid")
 
     with monkeypatch.context() as patch:
         patch.setattr(face_engine, "inspect", junk)
@@ -219,10 +221,11 @@ def test_capture_digests_expire(enrolled):
 
 
 def test_one_ipv6_network_shares_a_budget(monkeypatch):
-    monkeypatch.setattr(face, "client_ip", lambda address: address)
+    monkeypatch.setattr(face, "client_ip", lambda request: request.address)
 
     def keys(address):
-        return face._budgets(address, "student", face.START_BUDGETS)
+        request = SimpleNamespace(address=address, cookies={})
+        return face._budgets(request, "student", face.START_BUDGETS)
 
     assert keys("2001:db8:1:2::1") == keys("2001:db8:1:2:ffff::9")
     assert keys("2001:db8:1:2::1") != keys("2001:db8:1:3::1")
@@ -256,3 +259,98 @@ def test_live_frames_need_the_browser_challenge_and_are_bounded(enrolled, monkey
     assert frame(visitor, challenge).status_code == 410
     # Progress is carried from one frame to the next.
     assert seen == [None, {"step": 1}]
+
+
+def search(visitor):
+    return visitor.post("/api/face/start", json={"consent": True, "enroll": False})
+
+
+def confirm(visitor, challenge, accept=True):
+    return visitor.post("/api/face/confirm", json={"id": challenge, "accept": accept})
+
+
+def test_search_asks_is_this_you_and_tells_the_student(enrolled):
+    visitor = browser()
+    challenge = search(visitor).json()
+    assert len(challenge["directions"]) == 1
+
+    found = finish(visitor, challenge["id"], b"search").json()
+
+    assert found == {"status": "confirm", "id": challenge["id"], "nickname": "student"}
+    assert visitor.get("/api/me").status_code == 401
+    db = app.state.db
+    subject = db.user.find_one()["_id"]
+    notice = db.web_delivery_outbox.find_one({"kind": "signin_notice"})
+    assert notice["subject"] == subject
+    assert db.security_events.find_one(
+        {"action": "face.identify", "outcome": "ok", "subject_id": subject}
+    )
+    # Only the browser that showed the face can answer.
+    assert confirm(browser(), challenge["id"]).status_code == 410
+    assert confirm(visitor, challenge["id"]).json() == {"status": "ready"}
+    assert visitor.get("/api/me").status_code == 200
+    assert confirm(visitor, challenge["id"]).status_code == 410
+
+
+def test_not_me_signs_nobody_in(enrolled):
+    visitor = browser()
+    challenge = search(visitor).json()["id"]
+    finish(visitor, challenge, b"search")
+
+    assert confirm(visitor, challenge, accept=False).json() == {"status": "rejected"}
+
+    assert confirm(visitor, challenge).status_code == 410
+    assert visitor.get("/api/me").status_code == 401
+
+
+@pytest.mark.parametrize(
+    "prepare",
+    [
+        lambda db: None,
+        # Enrolled before the consent text covered searching.
+        lambda db: db.web_profiles.update_one({}, {"$set": {"face_consent_version": 1}}),
+    ],
+    ids=["stranger", "old consent"],
+)
+def test_a_failed_search_says_nothing_about_anyone(enrolled, monkeypatch, prepare):
+    prepare(app.state.db)
+    if app.state.db.web_profiles.find_one()["face_consent_version"] != 1:
+        mismatch(monkeypatch)
+    visitor = browser()
+
+    response = finish(visitor, search(visitor).json()["id"], b"search")
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "not_recognised"
+    assert "student" not in response.text
+    assert set(response.json()) == {"code", "message", "detail", "retry"}
+    assert not app.state.db.web_delivery_outbox.find_one({"kind": "signin_notice"})
+
+
+def test_search_is_limited_per_browser(enrolled, monkeypatch):
+    live_budgets(monkeypatch)
+    mismatch(monkeypatch)
+    visitor = browser()
+    challenge = search(visitor).json()["id"]
+    for attempt in range(face.CAPTURE_ATTEMPTS):
+        finish(visitor, challenge, b"c%d" % attempt)
+    challenge = search(visitor).json()["id"]
+    finish(visitor, challenge, b"d")
+
+    assert search(visitor).json()["code"] == "too_many_failures"
+    # Another browser at the same address still has tries.
+    assert search(browser()).status_code == 200
+
+
+def test_the_search_threshold_rises_with_the_number_enrolled():
+    levels = [face.search_threshold(0.45, n) for n in (1, 100, 1800, 10_000)]
+
+    assert levels[0] == 0.45
+    assert levels == sorted(levels) and levels[2] >= 0.5
+
+
+def test_a_close_second_is_not_a_match():
+    near = [("a", [1.0, 0.0]), ("b", [0.999, 0.045])]
+
+    assert face_engine.best_match(near, [1.0, 0.0], 0.5, 0.05) is None
+    assert face_engine.best_match(near[:1], [1.0, 0.0], 0.5, 0.05) == "a"

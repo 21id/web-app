@@ -415,7 +415,7 @@ def test_face_requires_local_verifier_and_fresh_proof(demo, monkeypatch):
     assert start.status_code == 200
     capture = {
         "data": {"id": start.json()["id"]},
-        "files": {"video": ("a.webm", b"capture", "video/webm")},
+        "files": {"frames": ("a.jpg", b"capture", "image/jpeg")},
     }
     assert demo.post("/api/face/finish", **capture).status_code == 200
     assert demo.post("/api/face/finish", **capture).status_code == 410
@@ -428,7 +428,7 @@ def test_face_requires_local_verifier_and_fresh_proof(demo, monkeypatch):
     assert demo.post("/api/face/finish", **capture).status_code == 403
     login = demo.post("/api/face/start", json=body)
     capture["data"] = {"id": login.json()["id"]}
-    capture["files"] = {"video": ("a.webm", b"new capture", "video/webm")}
+    capture["files"] = {"frames": ("a.jpg", b"new capture", "image/jpeg")}
     assert demo.post("/api/face/finish", **capture).status_code == 200
     assert demo.delete("/api/face").is_success
 
@@ -468,7 +468,7 @@ def test_face_revocation_invalidates_inflight_enrollment(demo, monkeypatch):
     response = demo.post(
         "/api/face/finish",
         data={"id": start["id"]},
-        files={"video": ("face.webm", b"video", "video/webm")},
+        files={"frames": ("a.jpg", b"video", "image/jpeg")},
     )
     assert response.status_code == 410
     assert not app.state.db.web_profiles.find_one().get("face_reference")
@@ -653,7 +653,7 @@ def _enrolled_face(demo, monkeypatch):
     start = demo.post(
         "/api/face/start", json={"nickname": "student", "consent": True, "enroll": True}
     )
-    files = {"video": ("a.webm", b"enroll", "video/webm")}
+    files = {"frames": ("a.jpg", b"enroll", "image/jpeg")}
     assert (
         demo.post(
             "/api/face/finish", data={"id": start.json()["id"]}, files=files
@@ -671,7 +671,7 @@ def _face_login(browser, payload=b"login"):
     return browser.post(
         "/api/face/finish",
         data={"id": start.json()["id"]},
-        files={"video": ("a.webm", payload, "video/webm")},
+        files={"frames": ("a.jpg", payload, "image/jpeg")},
     )
 
 

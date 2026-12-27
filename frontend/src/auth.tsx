@@ -172,6 +172,8 @@ export function SignIn({ method, challenge, appName, signIn, complete, error, wa
   const [nickname, setNickname] = useState('')
   const [identified, setIdentified] = useState(false)
   const [faceConsent, setFaceConsent] = useState(false)
+  // Face ID starts without a nickname; typing one is the fallback.
+  const [byNickname, setByNickname] = useState(false)
   const miniApp = Boolean(window.Telegram?.WebApp?.initData)
   const methods = hostedSignIn(challenge)
 
@@ -184,14 +186,16 @@ export function SignIn({ method, challenge, appName, signIn, complete, error, wa
     </div> : method === 'passkey' || method === 'id_card' ? <div className="signin-methods">
       {hardware && <HardwareLogin cards={cards} complete={complete}/>}
     </div> : method === 'email' && identified ? <EmailSignIn nickname={nickname} complete={complete} />
-      : method === 'face' && identified && faceConsent ? <FaceCapture nickname={nickname} complete={complete} cancel={() => location.assign(methods)} />
+      : method === 'face' && faceConsent && !byNickname ? <FaceCapture key="search" complete={complete} cancel={() => location.assign(methods)} switchToNickname={() => setByNickname(true)} />
+      : method === 'face' && identified && faceConsent ? <FaceCapture key={nickname} nickname={nickname} complete={complete} cancel={() => location.assign(methods)} />
+      : method === 'face' && !byNickname ? <p>{t('Use the camera to verify your enrolled face.')}</p>
       : <form className="form signin-form" onSubmit={event => { event.preventDefault(); setIdentified(true) }}>
         <h2>{method === 'email' ? t('Sign in with school email') : t('Sign in with Face ID')}</h2>
-        {method === 'face' && <p>{t('Use the camera to verify your enrolled face.')}</p>}
+        {method === 'face' && <p>{t('Enter your nickname, then check your face.')}</p>}
         <label>{t('School 21 nickname')}<input required pattern={nicknamePattern} maxLength={8} autoComplete="username" autoCapitalize="none" spellCheck={false} value={nickname} onChange={event => setNickname(event.target.value)} /></label>
         <Button type="submit" variant="primary" icon={ArrowRight}>{t('Continue')}</Button>
       </form>}
-    {method === 'face' && identified && !faceConsent && <FaceIntro available={faceAvailable} signingIn start={() => setFaceConsent(true)} close={() => setIdentified(false)} />}
+    {method === 'face' && !faceConsent && <FaceIntro available={faceAvailable} signingIn start={() => setFaceConsent(true)} close={() => location.assign(methods)} />}
     {!waiting && <a className="button secondary signin-back" href={methods}><ArrowLeft size={17} aria-hidden />{t('Other ways to sign in')}</a>}
   </SignInPage>
 }

@@ -1,10 +1,8 @@
-"""Head-turn tracking and sequential decoding of browser clips.
+"""The small-turn check over a burst of photos.
 
-Synthetic landmarks and a scripted decoder only: no models, faces or video files.
+Synthetic landmarks and stand-in models only: no model files or faces.
 """
 
-import sys
-import types
 from types import SimpleNamespace
 
 import numpy as np
@@ -12,11 +10,11 @@ import pytest
 
 from web21 import face_engine
 
-DIRECTIONS = ["left", "right", "up", "down"]
+DIRECTIONS = ["left", "right"]
 CENTER = (320.0, 240.0)
 
 
-def landmarks(nose_dx=0.0, nose_dy=0.0):
+def landmarks(nose_dx=0.0, nose_dy=0.0, height=200.0):
     """A YuNet row for an unmirrored frame; the nose is offset in pixels.
 
     The person's right eye is on the left of the image. Eyes are 80 px apart and
@@ -25,7 +23,7 @@ def landmarks(nose_dx=0.0, nose_dy=0.0):
     cx, cy = CENTER
     return np.array(
         [
-            *(cx - 100, cy - 100, 200, 200),
+            *(cx - 100, cy - 100, 200, height),
             *(cx - 40, cy - 30),
             *(cx + 40, cy - 30),
             *(cx + nose_dx, cy + nose_dy),
@@ -38,73 +36,32 @@ def landmarks(nose_dx=0.0, nose_dy=0.0):
 
 
 # Turning to one's OWN left moves the nose to the right of an unmirrored image.
-# Modest turns: 0.10 of the eye distance, 0.07 of the eye-to-mouth height.
+# Small turns: 0.08 of the eye distance.
 TURNS = {
     "center": (0, 0),
-    "left": (8, 0),
-    "right": (-8, 0),
-    "up": (0, -5),
-    "down": (0, 5),
+    "left": (6.4, 0),
+    "right": (-6.4, 0),
+    "nod": (0, 6),
     # Too small to count.
-    "slight_left": (5, 0),
+    "slight_left": (3.2, 0),
 }
 
 
-def script(*turns, each=1.0):
-    """Look straight, then each turn, passing through straight ahead again."""
-    timeline = [("center", each)]
-    for turn in turns:
-        timeline += [(turn, each), ("center", 0.4)]
-    return timeline
-
-
-class Clip:
-    """A WebM-like capture: timestamps only, no frame count, FPS or seeking."""
-
-    def __init__(self, timeline, fps=24, start_ms=5000.0):
-        self.frames = [
-            list(TURNS).index(turn)
-            for turn, seconds in timeline
-            for _ in range(round(seconds * fps))
-        ]
-        self.fps = fps
-        self.start_ms = start_ms
-        self.index = -1
-
-    def get(self, prop):
-        if prop == "msec":
-            return self.start_ms + self.index * 1000 / self.fps
-        return {
-            "fourcc": float(int.from_bytes(b"VP90", "little")),
-            "width": 640.0,
-            "height": 480.0,
-        }.get(prop, -9.2e18)
-
-    def set(self, *args):
-        raise AssertionError("browser clips cannot be seeked")
-
-    def grab(self):
-        if self.index + 1 >= len(self.frames):
-            return False
-        self.index += 1
-        return True
-
-    def retrieve(self):
-        frame = np.zeros((480, 640, 3), dtype=np.uint8)
-        frame[0, 0, 0] = self.frames[self.index]
-        return True, frame
+def script(*turns):
+    """Four photos straight ahead, then three of each turn."""
+    return ["center"] * 4 + [name for turn in turns for name in [turn] * 3]
 
 
 class Detector:
-    def __init__(self, poses):
-        self.poses = poses
+    def __init__(self, extra=None):
+        self.extra = extra or []
 
     def setInputSize(self, size):
         pass
 
     def detect(self, frame):
         name = list(TURNS)[int(frame[0, 0, 0])]
-        return 1, np.array([landmarks(*self.poses[name])])
+        return 1, np.array([landmarks(*TURNS[name]), *self.extra])
 
 
 class Recognizer:
@@ -119,70 +76,67 @@ class Recognizer:
         return np.array([[0.0, 1.0] if stranger else [1.0, 0.0]], dtype=np.float32)
 
 
-@pytest.fixture(autouse=True)
-def fake_cv2(monkeypatch):
-    module = types.ModuleType("cv2")
-    module.CAP_PROP_POS_MSEC = "msec"
-    module.CAP_PROP_FOURCC = "fourcc"
-    module.CAP_PROP_FRAME_WIDTH = "width"
-    module.CAP_PROP_FRAME_HEIGHT = "height"
-    monkeypatch.setitem(sys.modules, "cv2", module)
+def frames(names):
+    """``inspect`` input: each "photo" carries the name of its pose."""
+    return [name.encode() for name in names]
 
 
-def inspect(timeline, asked=DIRECTIONS, poses=TURNS, recognizer=None):
-    return face_engine._inspect_frames(
-        SimpleNamespace(face_threshold=0.5),
-        Clip(timeline),
-        Detector(poses),
-        recognizer or Recognizer(),
-        face_engine.WEBM_CODECS,
-        asked,
-    )
+@pytest.fixture
+def engine(monkeypatch):
+    """Ready engine with stand-in models; the passive checks are tested apart."""
+    cfg = SimpleNamespace(face_enabled=True)
+
+    def ready(recognizer=None, detector=None):
+        monkeypatch.setattr(
+            face_engine,
+            "_ready",
+            (cfg, detector or Detector(), recognizer or Recognizer(), None, []),
+        )
+        return cfg
+
+    def decode(raw):
+        frame = np.zeros((480, 640, 3), dtype=np.uint8)
+        frame[0, 0, 0] = list(TURNS).index(raw.decode())
+        return frame
+
+    monkeypatch.setattr(face_engine, "_live_frame", decode)
+    monkeypatch.setattr(face_engine, "_check_live", lambda nets, seen: None)
+    return ready
 
 
-def rejected(*args, **kwargs):
+def rejected(cfg, names, asked=DIRECTIONS):
     with pytest.raises(face_engine.CaptureError) as error:
-        inspect(*args, **kwargs)
+        face_engine.inspect(cfg, frames(names), asked)
     return error.value
 
 
-@pytest.mark.parametrize("asked", [DIRECTIONS, ["up", "right", "down", "left"]])
-@pytest.mark.parametrize("each", [0.45, 3.0], ids=["quick", "slow"])
-def test_modest_turns_pass_at_any_speed(asked, each):
-    assert inspect(script(*asked, each=each), asked) == [1.0, 0.0]
+@pytest.mark.parametrize("asked", [["left"], ["right"], ["right", "left"]])
+def test_small_turns_pass(engine, asked):
+    cfg = engine()
+
+    assert face_engine.inspect(cfg, frames(script(*asked)), asked) == [1.0, 0.0]
 
 
 @pytest.mark.parametrize(
-    "turns, step, reached",
-    [
-        # Out of order: the second step never comes.
-        (["left", "up", "down"], 2, 0),
-        (["slight_left", "up", "down"], 1, 69),
-    ],
+    "turn, reached", [("right", 0), ("slight_left", 67), ("nod", 0)]
 )
-def test_rejection_says_which_step_and_how_far(turns, step, reached):
-    error = rejected(script(*turns))
+def test_rejection_says_how_far_the_turn_got(engine, turn, reached):
+    error = rejected(engine(), script(turn), ["left"])
 
     assert error.code == "movement_not_matched"
-    assert error.detail["step"] == step
-    assert error.detail["direction"] == DIRECTIONS[step - 1]
+    assert error.detail["step"] == 1
     assert error.detail["reached"] == pytest.approx(reached, abs=2)
 
 
-def test_waving_the_head_in_every_direction_does_not_pass():
-    sweep = ["left", "up", "right", "down"] * 3
+def test_turning_away_from_the_asked_side_counts_as_wrong(engine):
+    sweep = ["right", "center"] * 3
 
-    error = rejected(script(*sweep), ["down", "right", "up", "left"])
+    error = rejected(
+        engine(), ["center"] * 4 + [n for t in sweep for n in [t] * 2], ["left"]
+    )
 
     assert error.code == "movement_not_matched"
     assert error.detail["wrong"] > face_engine.MAX_WRONG
-
-
-@pytest.mark.parametrize("asked, performed", [("left", "right"), ("right", "left")])
-def test_turning_the_opposite_way_never_fills_the_asked_side(asked, performed):
-    error = rejected(script(performed), [asked])
-
-    assert (error.detail["step"], error.detail["reached"]) == (1, 0)
 
 
 def moved_picture(roll=0.0, yaw=0.0, pitch=0.0):
@@ -210,11 +164,18 @@ def test_a_tilted_picture_of_a_face_is_not_a_turn(tilt):
         assert track.state["reached"] < 0.05
 
 
-def test_every_turn_must_show_the_same_person():
-    error = rejected(script(*DIRECTIONS), recognizer=Recognizer(other_person_at="up"))
+def test_every_photo_must_show_the_same_person(engine):
+    cfg = engine(recognizer=Recognizer(other_person_at="right"))
 
-    assert error.code == "not_verified"
+    assert rejected(cfg, script(*DIRECTIONS)).code == "not_verified"
 
 
-def test_a_clip_that_is_cut_off_is_too_short():
-    assert rejected([("center", 1.0)]).code == "video_too_short"
+def test_a_small_face_in_the_background_is_ignored(engine):
+    cfg = engine(detector=Detector(extra=[landmarks(height=90)]))
+
+    assert face_engine.inspect(cfg, frames(script("left")), ["left"])
+
+
+@pytest.mark.parametrize("count", [0, 4, face_engine.MAX_FRAMES + 1])
+def test_the_burst_is_bounded(engine, count):
+    assert rejected(engine(), ["center"] * count).code == "capture_invalid"
