@@ -35,8 +35,11 @@ SLUG = r"[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])"
 MAX_SLUGS = 5
 RESERVED_SLUGS = frozenset(
     "21id admin api app auth cdn deploy docs host internal mail ns1 ns2 runner "
-    "static www".split()
+    "static www account accounts billing help id login logout oauth official pay "
+    "portal secure security signin signup sso support verify".split()
 )
+# Names that read as ours anywhere inside another name.
+RESERVED_PARTS = ("21id", "21-id", "school21", "school-21")
 
 
 async def indexes(db):
@@ -310,7 +313,11 @@ def check_config(state, payload: Config):
     def invalid(code, message):
         return Problem(422, code, message)
 
-    if not re.fullmatch(SLUG, payload.slug) or payload.slug in RESERVED_SLUGS:
+    if (
+        not re.fullmatch(SLUG, payload.slug)
+        or payload.slug in RESERVED_SLUGS
+        or any(part in payload.slug for part in RESERVED_PARTS)
+    ):
         raise invalid("invalid_slug", "Choose another short name")
     if payload.source == "external":
         try:
@@ -568,7 +575,16 @@ def launch(key: UUID, request: Request, payload: Launch | None = None):
             "expires_at": now() + timedelta(seconds=mini_launch.LIFETIME),
         }
     )
-    return {"url": app_url(state.settings, mini), "data": data}
+    from . import mini_runtime
+
+    url = app_url(state.settings, mini)
+    secret = state.settings.mini_runtime_token
+    if mode == "test" and mini["source"] == "hosted" and secret:
+        expires = issued + mini_runtime.PREVIEW_LIFETIME
+        url += "?21id_preview=" + mini_runtime.preview_token(
+            secret, row["_id"], expires
+        )
+    return {"url": url, "data": data}
 
 
 class Consent(BaseModel):

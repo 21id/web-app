@@ -4,6 +4,8 @@ A registered app may have one mini-app, either at its own HTTPS address or hoste
 `<slug>.21app.uz`. Settings and listing are separate from the OAuth client review:
 an app is listed only when the app and the mini-app are approved and it is not hidden.
 Until then only its owner, managers and accepted testers can open it (`sandbox: true`).
+For a hosted app that launch URL carries a one-hour `21id_preview` token (HMAC with
+`MINI_RUNTIME_TOKEN`); the host serves an unlisted app to nobody without it.
 Editing an approved mini-app does not take it offline: the edit waits as a pending
 change with its own revision. Approval swaps it in, rejection drops it. A special grant
 is removed only when an approved change alters the source or address.
@@ -29,6 +31,9 @@ removing the old one after 5 minutes.
 Before `docker compose up`, run `docker network create 21id-internal`. `web-api` and the
 app host share it (`MINI_HOST_URL=http://21id-host:8080`, `WEB_APP_URL=http://web-api:8000`);
 the host stays off the `21id` network, away from Mongo, Redis and Hydra.
+
+`/session` and `/call` are limited per app (300 and 600 a minute, 6 at once, 16 for all
+apps), and at most 120 calls a minute per app are logged.
 
 `/api/internal/mini/*` is for the app host only: `Authorization: Bearer
 MINI_RUNTIME_TOKEN`, reachable on the private network, answered with 404 by nginx.

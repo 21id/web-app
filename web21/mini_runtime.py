@@ -1,9 +1,13 @@
 """The API of the app host: /api/internal/mini. Never routed from outside."""
 
+import base64
+import hashlib
+import hmac
 import re
 import secrets
 import threading
 import time
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from uuid import UUID
@@ -38,6 +42,59 @@ FRESH_ACTIONS = frozenset({"deploy", "rollback", "secrets", "secrets.write"})
 # Gateway calls share the worker threads with the portal; a slow School 21 must not
 # take them all.
 SCHOOL_SLOTS = threading.BoundedSemaphore(6)
+# Runtime requests of one app per minute, and the part of them that is logged.
+CALLS_PER_MINUTE, SESSIONS_PER_MINUTE, LOGS_PER_MINUTE = 600, 300, 120
+# Threads one app, and all apps together, may hold at once: the portal needs the rest.
+APP_SLOTS, ALL_SLOTS = 6, 16
+PREVIEW_LIFETIME = 3600
+_busy: dict[str, int] = {}
+_busy_lock = threading.Lock()
+
+
+def too_many(retry_after):
+    return Problem(
+        429,
+        "rate_limited",
+        "Too many requests from this app",
+        headers={"Retry-After": str(retry_after)},
+        retry_after=retry_after,
+    )
+
+
+def spend(redis, key, limit):
+    """Count one use of `key` in the current minute; False once over `limit`."""
+    stamp = int(time.time() // 60)
+    name = f"mini:rate:{key}:{stamp}"
+    try:
+        used = redis.incr(name)
+        if used == 1:
+            redis.expire(name, 120)
+    except RedisError:
+        raise HTTPException(503, "Limits are unavailable") from None
+    return used <= limit
+
+
+@contextmanager
+def app_slot(app_id):
+    with _busy_lock:
+        if _busy.get(app_id, 0) >= APP_SLOTS or sum(_busy.values()) >= ALL_SLOTS:
+            raise too_many(1)
+        _busy[app_id] = _busy.get(app_id, 0) + 1
+    try:
+        yield
+    finally:
+        with _busy_lock:
+            _busy[app_id] -= 1
+            if not _busy[app_id]:
+                del _busy[app_id]
+
+
+def preview_token(secret: str, app_id: str, expires: int) -> str:
+    """Opens an unlisted app on the host; must match the host's `previewToken`."""
+    digest_ = hmac.new(
+        secret.encode(), f"21id-preview|{app_id}|{expires}".encode(), hashlib.sha256
+    ).digest()
+    return f"{expires}.{base64.urlsafe_b64encode(digest_).rstrip(b'=').decode()}"
 
 
 def runtime(request: Request):
@@ -119,6 +176,13 @@ def create_session(payload: SessionRequest, request: Request):
     row = mini_apps.mini_app(state.db, payload.app_id)
     if not row or row["status"] in ("suspended", "rejected"):
         raise Problem(403, "app_inactive", "This app is not active")
+    if not spend(state.redis, "session:" + row["_id"], SESSIONS_PER_MINUTE):
+        raise too_many(60)
+    with app_slot(row["_id"]):
+        return open_session(state, row, payload)
+
+
+def open_session(state, row, payload: SessionRequest):
     if payload.launch_data:
         via = "launch"
         user, scopes, lang = from_launch(state, row, payload.launch_data)
@@ -184,7 +248,9 @@ def resolve_session(state, row, raw):
 class Authorize(Strict):
     access_token: str = Field(min_length=1, max_length=8192)
     app_id: UUID
-    action: str = Field(min_length=1, max_length=64)
+    action: Literal[
+        "read", "deploy", "rollback", "secrets", "secrets.read", "secrets.write"
+    ]
 
 
 @router.post("/authorize")
@@ -247,6 +313,9 @@ def hosted_apps(request: Request):
         "items": [
             {
                 "id": row["_id"],
+                "owner": str(row.get("owner", "")),
+                # Anything else is served only to insiders, with a preview token.
+                "listed": mini_apps.listed(row),
                 "slug": row["mini"]["slug"],
                 "status": "suspended"
                 if row["status"] in ("suspended", "rejected")
@@ -504,6 +573,18 @@ def call(payload: Call, request: Request):
     row = mini_apps.mini_app(state.db, payload.app_id)
     if not row:
         raise Problem(404, "app_not_found", "Application not found")
+    if not spend(state.redis, "call:" + row["_id"], CALLS_PER_MINUTE):
+        raise too_many(60)
+    # Refused before anything is logged: made-up names cost no storage.
+    methods = ID_METHODS if payload.api == "21id" else OWN | ALL
+    if payload.method not in methods:
+        raise Problem(404, "unknown_method", "Unknown method")
+    with app_slot(row["_id"]):
+        return run_call(request, row, payload)
+
+
+def run_call(request: Request, row, payload: Call):
+    state = request.app.state
     ctx = Context(request, row)
     started = time.monotonic()
     status = 500
@@ -521,15 +602,20 @@ def call(payload: Call, request: Request):
         status = error.status_code
         raise
     finally:
-        state.db.mini_api_logs.insert_one(
-            {
-                "_id": str(ObjectId()),
-                "app_id": row["_id"],
-                "user_id": ctx.user["_id"] if ctx.user else None,
-                "api": payload.api,
-                "method": payload.method,
-                "status": status,
-                "ms": round((time.monotonic() - started) * 1000),
-                "at": now(),
-            }
-        )
+        if spend(state.redis, "log:" + row["_id"], LOGS_PER_MINUTE):
+            log_call(state, row, ctx, payload, status, started)
+
+
+def log_call(state, row, ctx, payload, status, started):
+    state.db.mini_api_logs.insert_one(
+        {
+            "_id": str(ObjectId()),
+            "app_id": row["_id"],
+            "user_id": ctx.user["_id"] if ctx.user else None,
+            "api": payload.api,
+            "method": payload.method,
+            "status": status,
+            "ms": round((time.monotonic() - started) * 1000),
+            "at": now(),
+        }
+    )

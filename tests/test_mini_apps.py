@@ -727,7 +727,7 @@ def test_cli_changes_need_a_recent_sign_in(world):
     for action in ("deploy", "rollback", "secrets.write"):
         assert ask(action, 60).json()["allowed"] is True
         assert ask(action, 3600).json()["code"] == "recent_sign_in_required"
-    for action in ("logs", "secrets.read"):
+    for action in ("read", "secrets.read"):
         assert ask(action, 3600).json()["allowed"] is True
     outcomes = [
         e["outcome"]
@@ -846,3 +846,56 @@ def test_school_call_without_data_returns_null(world, monkeypatch):
     session = world.session(key)
     response = world.call(key, "school21", "xpHistory", session, {"limit": 5})
     assert (response.status_code, response.json()) == (200, None)
+
+
+def test_runtime_limits_and_unknown_methods(world):
+    key = world.app()
+    logs = world.db.mini_api_logs
+
+    assert world.call(key, "21id", "nope").status_code == 404
+    assert logs.count_documents({"app_id": key}) == 0
+
+    world.redis.values.clear()
+    refused = [
+        world.call(key, "21id", "me", fresh=False).status_code
+        for _ in range(mini_runtime.CALLS_PER_MINUTE + 5)
+    ]
+    assert refused[-1] == 429
+    assert logs.count_documents({"app_id": key}) == mini_runtime.LOGS_PER_MINUTE
+
+    world.redis.values.clear()
+    with mini_runtime.app_slot(key):
+        mini_runtime._busy[key] = mini_runtime.APP_SLOTS
+        try:
+            assert world.call(key, "21id", "me").status_code == 429
+        finally:
+            mini_runtime._busy[key] = 1
+
+
+def test_unlisted_launch_carries_the_preview_token(world):
+    listed = world.app(owner=world.me)
+    draft = world.app(owner=world.me, mini={"status": "draft"})
+    assert "?" not in world.launch(listed).json()["url"]
+    url, token = world.launch(draft).json()["url"].split("?21id_preview=")
+    expires = int(token.split(".")[0])
+    assert url.endswith(".21app.uz/")
+    assert token == mini_runtime.preview_token("runtime-secret", draft, expires)
+    # The same vector is checked by the host (serverless limits.test.ts).
+    assert (
+        mini_runtime.preview_token("runtime-token", "a" * 8, 2000000000)
+        == "2000000000.8vwjWVVjVtVpCTdSK2w2ur7QCvWconVzTq9sl_mGxnY"
+    )
+    items = world.client.get("/api/internal/mini/apps", headers=RUNTIME).json()
+    flags = {i["id"]: (i["listed"], i["owner"]) for i in items["items"]}
+    assert flags[listed] == (True, str(world.me))
+    assert flags[draft] == (False, str(world.me))
+
+
+@pytest.mark.parametrize("slug", ["login", "my-21id", "school21-portal", "support"])
+def test_names_that_look_like_ours_are_reserved(world, slug):
+    key = world.app(owner=world.me)
+    response = world.client.put(
+        f"/api/apps/{key}/mini",
+        json={"source": "hosted", "slug": slug, "scopes": []},
+    )
+    assert response.json()["code"] == "invalid_slug"
