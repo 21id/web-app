@@ -55,6 +55,7 @@ from . import (
     room_identity,
     school,
     security_events,
+    signin,
     students,
     tribes,
     verification,
@@ -203,6 +204,7 @@ for module in (
     admin_activity,
     admin_manage,
     notices,
+    signin,
 ):
     app.include_router(module.router)
 app.post("/api/login")(login)

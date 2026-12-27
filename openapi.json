@@ -1850,6 +1850,43 @@
         }
       }
     },
+    "/api/face/frame": {
+      "post": {
+        "summary": "Frame",
+        "description": "Say how far the asked head turn got. Guidance only: ``/finish`` decides.",
+        "operationId": "frame_api_face_frame_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_frame_api_face_frame_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/face/finish": {
       "post": {
         "summary": "Finish",
@@ -15014,6 +15051,80 @@
         }
       }
     },
+    "/api/signin/start": {
+      "get": {
+        "summary": "Start",
+        "operationId": "start_api_signin_start_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/signin/callback": {
+      "get": {
+        "summary": "Callback",
+        "operationId": "callback_api_signin_callback_get",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Code"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "State"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Error"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/login": {
       "post": {
         "summary": "Login",
@@ -16753,6 +16864,27 @@
           "id"
         ],
         "title": "Body_finish_api_face_finish_post"
+      },
+      "Body_frame_api_face_frame_post": {
+        "properties": {
+          "image": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "Image"
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 36,
+            "title": "Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "image",
+          "id"
+        ],
+        "title": "Body_frame_api_face_frame_post"
       },
       "Body_icon_api_apps__key__icon_post": {
         "properties": {

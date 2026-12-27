@@ -1,0 +1,15 @@
+/* The portal's sign-in steps look like the hosted pages (auth-api static/app.css). */
+.signin-page .standalone-card { align-content: start; }
+.signin-top { display: flex; align-items: center; justify-content: space-between; justify-self: stretch; min-height: 44px; margin-bottom: 8px; }
+.signin-top .brand { margin: 0; }
+.signin-page h1 { font-weight: 800; letter-spacing: -.02em; }
+.signin-page .signin-back { min-height: 48px; justify-self: stretch; justify-content: center; }
+.theme-toggle { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; color: var(--muted); background: none; border: 1px solid var(--line); border-radius: var(--id21-radius-control); cursor: pointer; }
+.theme-toggle .sun { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .theme-toggle .sun { display: block; }
+  :root:not([data-theme="light"]) .theme-toggle .moon { display: none; }
+}
+:root[data-theme="dark"] .theme-toggle .sun { display: block; }
+:root[data-theme="dark"] .theme-toggle .moon { display: none; }
+@media (max-width: 599px) { .signin-page .standalone-card { padding: 0; } }

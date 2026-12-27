@@ -2,7 +2,8 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { api, RequestError } from './api'
 import type { Save, Student, WebConfig } from './api'
-import { SignIn, SignInHandoff } from './auth'
+import { hostedSignIn, SignIn, SignInHandoff, SignInPage, signInMethods } from './auth'
+import { rememberPage, takePage } from './signin-return'
 import { AccountNavigation, SectionTabs } from './components/navigation'
 import { AdminSearch } from './components/admin-search'
 import { Brand, ErrorMessage } from './components/ui'
@@ -41,7 +42,10 @@ if (route !== entry) history.replaceState(null, '', route + location.hash)
 const params = new URLSearchParams(location.search)
 const challenge = route === '/signin' ? params.get('challenge') || '' : ''
 const requested = params.get('method')
-const requestedMethod = requested === 'email' || requested === 'face' || requested === 'telegram' ? requested : undefined
+const requestedMethod = challenge ? signInMethods.find(method => method === requested) : undefined
+// The hosted pages could not sign the student in: offer to start again instead of looping.
+const signInFailed = params.get('signin') === 'failed'
+const startSignIn = '/api/signin/start'
 
 applyTheme(savedTheme())
 
@@ -53,9 +57,8 @@ function AccountApp() {
   const t = useT()
   const [student, setStudent] = useState<Student>()
   const [config, setConfig] = useState<WebConfig>()
-  const [appName, setAppName] = useState('')
-  const [choosingMethod, setChoosingMethod] = useState(Boolean(challenge && (requestedMethod || requested === 'passkey' || requested === 'id_card')))
-  const [usedMethodHint, setUsedMethodHint] = useState(false)
+  const [app, setApp] = useState<{ name: string; first_party?: boolean }>()
+  const [choosingMethod, setChoosingMethod] = useState(Boolean(requestedMethod))
   const [loginInfoError, setLoginInfoError] = useState('')
   const [starting, setStarting] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -93,7 +96,7 @@ function AccountApp() {
 
   useEffect(() => {
     void api<WebConfig>('/config').then(setConfig).catch(() => setConfig({bot_username:''}))
-    if (challenge) void api<{ name: string }>(`/login-info?challenge=${encodeURIComponent(challenge)}`).then(result => setAppName(result.name)).catch(error => setLoginInfoError(errorMessage(error)))
+    if (challenge) void api<{ name: string; first_party?: boolean }>(`/login-info?challenge=${encodeURIComponent(challenge)}`).then(setApp).catch(error => setLoginInfoError(errorMessage(error)))
   }, [])
 
   // Mini App sign-in is only offered automatically outside the app sign-in handoff page; the server verifies initData either way.
@@ -143,18 +146,41 @@ function AccountApp() {
     }
   }
 
-  if (starting || !config || (challenge && !appName && !loginInfoError)) return challenge || route === '/signin'
+  const miniApp = Boolean(window.Telegram?.WebApp?.initData)
+  const appReady = !starting && (!challenge || Boolean(app))
+  // Where to go without a click: the hosted sign-in, or back to the page that needed it.
+  const signedOut = appReady && !student && !challenge && !miniApp && !signInFailed && !error
+  const methodList = appReady && challenge && !student && !requestedMethod
+  const ownSignIn = appReady && app?.first_party && student && !choosingMethod
+  const ready = Boolean(student) && !challenge
+  useEffect(() => {
+    if (signedOut) {
+      rememberPage()
+      location.replace(startSignIn)
+    } else if (methodList) location.replace(hostedSignIn(challenge))
+    else if (ownSignIn) location.replace(takePage() ?? '/')
+    else if (ready && route === '/') {
+      const wanted = takePage()
+      if (wanted) location.replace(wanted)
+    }
+  }, [signedOut, methodList, ownSignIn, ready])
+
+  if (signedOut || methodList || ownSignIn || starting || !config || (challenge && !app && !loginInfoError)) return challenge || route === '/signin' || signedOut
     ? <main className="standalone"><div className="standalone-card"><Brand /><p role="status">{t('Loading your account…')}</p></div></main>
     : <div className="shell"><div className="sidebar"><span className="home-link"><Brand /></span></div>
       <main className="main-content"><Skeleton shape="panels" count={3} label={t('Loading your account…')} /></main></div>
   if (loginInfoError) return <main className="standalone"><div className="standalone-card"><Brand /><h1>{t('Sign-in request unavailable')}</h1><ErrorMessage>{t(loginInfoError)}</ErrorMessage><a className="button" href="/">{t('Open 21ID')}</a></div></main>
-  if (!student || choosingMethod) return <SignIn signIn={widgetLogin} complete={completeLogin} error={t(error)}
-    waiting={busy} retry={() => { void miniAppLogin() }} scan={route === '/scan'} appName={appName}
-    hardware={config?.hardware} cards={config?.hardware_cards} initialMethod={usedMethodHint ? undefined : requestedMethod} faceAvailable={config?.face_available} telegramAvailable={Boolean(config.telegram_bot_id)} />
-  if (challenge) return <SignInHandoff student={student} challenge={challenge} appName={appName} chooseAccount={params.get('switch') === '1' && !usedMethodHint} switchAccount={() => {
-    setUsedMethodHint(true)
-    setChoosingMethod(true)
-  }} />
+  if (choosingMethod && requestedMethod && app) return <SignIn method={requestedMethod} challenge={challenge} appName={app.name}
+    signIn={widgetLogin} complete={completeLogin} error={t(error)} waiting={busy} retry={() => { void miniAppLogin() }}
+    hardware={config.hardware} cards={config.hardware_cards} faceAvailable={config.face_available} />
+  // Reached without a session only when the Mini App sign-in failed or the hosted pages could not finish.
+  if (!student) return <SignInPage>
+    <h1>{t('Sign in with 21ID')}</h1>
+    <ErrorMessage>{t(error || 'Sign-in failed. Try again.')}</ErrorMessage>
+    <a className="button primary" href={startSignIn}>{t('Sign in with 21ID')}</a>
+  </SignInPage>
+  if (challenge) return <SignInHandoff student={student} challenge={challenge} appName={app?.name ?? ''} chooseAccount={params.get('switch') === '1'}
+    switchAccount={() => location.assign(hostedSignIn(challenge))} />
 
   const onboarding = !onboarded && (route === '/onboarding' || (route === '/' && !student.card))
   const finishOnboarding = () => {

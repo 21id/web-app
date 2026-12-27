@@ -310,9 +310,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--field); 
 .face-illustration > span { position: absolute; bottom: 6px; right: 9px; display: grid; place-items: center; width: 42px; aspect-ratio: 1; border-radius: 50%; border: 3px solid var(--surface); background: var(--accent); color: var(--accent-ink); }
 .face-preview { position: relative; display: grid; place-items: center; overflow: hidden; border-radius: 12px; }
 .face-preview video { display: block; min-height: 180px; max-height: 340px; height: min(70vw, 300px); object-fit: cover; transform: scaleX(-1); }
-.face-guide { position: absolute; height: 81%; max-width: 73%; aspect-ratio: 3/4; border: 2px solid var(--accent-text); border-radius: 50%; box-shadow: 0 0 0 200px #0005; pointer-events: none; }
-.face-direction { display: flex; min-height: 32px; align-items: center; gap: 9px; color: var(--accent-text); }
-.face-direction span { margin-left: auto; white-space: nowrap; font-size: .82rem; }
+.face-guide { position: absolute; height: 76%; max-width: 73%; aspect-ratio: 3/4; border: 1px solid #fff8; border-radius: 50%; box-shadow: 0 0 0 200px #0005; pointer-events: none; }
 .face-recording { position: absolute; top: 10px; left: 10px; border-radius: 99px; padding: 4px 8px; background: var(--glass); font-size: .75rem; }
 .face-recording::before { content: ''; display: inline-block; margin-inline-end: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--danger); }
 

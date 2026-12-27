@@ -394,7 +394,13 @@ def login_info(challenge: str, request: Request):
             .raise_for_status()
             .json()
         )
-        return {"name": result["client"]["client_name"]}
+        client = result["client"]
+        return {
+            "name": client["client_name"],
+            # The portal's own sign-in: no handoff, the session is all it needs.
+            "first_party": client.get("client_id")
+            == request.app.state.settings.portal_client_id,
+        }
     except httpx.HTTPError, KeyError, ValueError:
         raise HTTPException(410, "Login request expired") from None
 

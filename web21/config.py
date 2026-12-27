@@ -16,6 +16,12 @@ class Settings(BaseSettings):
     # Public numeric bot id (the part of the token before the colon).
     telegram_bot_id: int | None = Field(default=None, gt=0)
     hydra_admin: str = "http://hydra:4445"
+    # Portal sign-in is an OAuth client of Hydra: the browser-facing issuer, the address
+    # the API exchanges codes at, the portal's own origin and its client id.
+    hydra_public: str = "https://auth.21id.uz"
+    hydra_internal: str = "http://hydra:4444"
+    portal_origin: str = "https://app.21id.uz"
+    portal_client_id: str = "21id-portal"
     s3_endpoint: str
     s3_region: str
     s3_bucket: str
