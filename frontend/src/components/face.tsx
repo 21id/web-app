@@ -225,16 +225,14 @@ function FaceSlider({ activate, practice = false }: { activate: () => void; prac
   </div>
 }
 
-export function FaceIntro({ available, practice, signingIn, nickname, photo, close, start, tryCamera }: {
-  available?: boolean; practice?: boolean; signingIn?: boolean; nickname?: string; photo?: string; tryCamera?: () => void; close: () => void; start: () => void
+/** The one-time consent before setup. Signing in goes straight to the camera. */
+export function FaceIntro({ available, practice, nickname, photo, close, start, tryCamera }: {
+  available?: boolean; practice?: boolean; nickname?: string; photo?: string; tryCamera?: () => void; close: () => void; start: () => void
 }) {
   const t = useT()
-  return <Dialog title={available ? signingIn ? t('Sign in with 21ID Face ID') : t('Set up 21ID Face ID') : practice ? t('Face ID camera practice') : t('21ID Face ID')} close={close}>
+  return <Dialog title={available ? t('Set up 21ID Face ID') : practice ? t('Face ID camera practice') : t('21ID Face ID')} close={close}>
     <div className="face-illustration" aria-hidden><div className="face-orbit" /><div className="face-emblem"><Avatar url={photo} nickname={nickname ?? ''} /><ScanFace size={113} strokeWidth={1.1} /></div><span><ShieldCheck size={23} /></span></div>
-    {available && signingIn ? <div className="face-intro-actions">
-      <p className="muted" id="face-consent-note">{t('Slide to let 21ID compare your photos with saved face data.')}</p>
-      <FaceSlider activate={start} />
-    </div> : available ? <>
+    {available ? <>
       <ul className="face-benefits">
         <li><span className="tile-icon"><ScanFace size={21} aria-hidden /></span><div><strong>{t('Sign in with your face')}</strong><p>{t('We keep an encrypted face reference, not photos.')}</p></div></li>
         <li><span className="tile-icon"><ShieldCheck size={21} aria-hidden /></span><div><strong>{t('Confirm you’re present')}</strong><p>{t('A photo check and a small head turn. A good fake may still pass.')}</p></div></li>
@@ -374,15 +372,18 @@ async function guide(challenge: Challenge, video: HTMLVideoElement, account: str
 
 type Found = { id: string; nickname: string }
 
-export function FaceCapture({ nickname, enroll = false, account, consent = true, complete, cancel, reauthenticate, switchToNickname }: {
+/** The check starts by itself as soon as the camera does; a button appears only to try again. */
+export function FaceCapture({ nickname, enroll = false, account, complete, cancel, reauthenticate, typeNickname }: {
   /** Left out on sign-in: the face is searched for and the student confirms who they are. */
-  nickname?: string; enroll?: boolean; account?: string; consent?: boolean; complete: () => Promise<void>; cancel: () => void; reauthenticate?: () => void
-  switchToNickname?: () => void
+  nickname?: string; enroll?: boolean; account?: string; complete: () => Promise<void>; cancel?: () => void; reauthenticate?: () => void
+  typeNickname?: () => void
 }) {
   const t = useT()
   const video = useRef<HTMLVideoElement>(null)
   const operation = useRef<AbortController>(null)
   const saved = useRef<Challenge>(undefined)
+  // "canplay" also fires after a stall, which must not spend another try.
+  const started = useRef(false)
   const [phase, setPhase] = useState<'idle' | 'starting' | 'looking' | 'checking'>('idle')
   const [turns, setTurns] = useState<{ directions: Pose[]; frame?: LiveFrame; sent: number }>({ directions: [], sent: 0 })
   const [found, setFound] = useState<Found>()
@@ -418,7 +419,7 @@ export function FaceCapture({ nickname, enroll = false, account, consent = true,
       const retry = saved.current
       saved.current = undefined
       const challenge = retry && Date.parse(retry.expires_at) > Date.now() ? retry
-        : await api<Challenge>('/face/start', 'POST', { nickname, enroll, consent }, account)
+        : await api<Challenge>('/face/start', 'POST', { nickname, enroll, consent: true }, account)
       if (signal.aborted) return
       const { directions } = challenge
       if (!directions.length || directions.some(direction => !Object.hasOwn(poses, direction))) throw new Error('The camera instructions are unavailable. Try again.')
@@ -473,7 +474,7 @@ export function FaceCapture({ nickname, enroll = false, account, consent = true,
     setVerifying(true)
     try {
       const result = await api<AuthStatus>('/face/confirm', 'POST', { id: found.id, accept }, account)
-      if (!accept) switchToNickname?.()
+      if (!accept) typeNickname?.()
       else await proceed(result, found.id, controller.signal)
     } catch (error) {
       if (!controller.signal.aborted) setProblem(faceProblem(error))
@@ -501,15 +502,25 @@ export function FaceCapture({ nickname, enroll = false, account, consent = true,
     }
   }
 
+  function reopenCamera() {
+    started.current = false
+    camera.reopen()
+  }
+
+  function cameraReady() {
+    camera.onCanPlay()
+    if (started.current) return
+    started.current = true
+    void record()
+  }
+
   function restart() {
     setSecond(undefined)
     setFound(undefined)
     setProblem(undefined)
     setCode('')
-    camera.reopen()
+    reopenCamera()
   }
-
-  const leave = <Button onClick={cancel}>{enroll ? t('Cancel') : t('Use Telegram or email')}</Button>
 
   const who = found?.nickname ?? nickname ?? ''
   if (found && !second) return <div className="form face-capture face-confirm">
@@ -528,7 +539,7 @@ export function FaceCapture({ nickname, enroll = false, account, consent = true,
     {second.demo_code && <p>{t('Local demo code')} <strong>{second.demo_code}</strong></p>}
     <label>{t('Verification code')}<input value={code} onChange={e => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required maxLength={6} spellCheck={false} autoFocus /></label>
     {problem && <FaceHelp problem={problem} />}
-    <div className="dialog-actions">{leave}<Button onClick={restart} disabled={verifying}>{t('Start again')}</Button><Button variant="primary" type="submit" disabled={verifying}>{verifying ? t('Please wait…') : t('Verify code')}</Button></div>
+    <div className="dialog-actions"><Button onClick={restart} disabled={verifying}>{t('Start again')}</Button><Button variant="primary" type="submit" disabled={verifying}>{verifying ? t('Please wait…') : t('Verify code')}</Button></div>
   </form>
 
   const { directions, frame, sent } = turns
@@ -538,22 +549,25 @@ export function FaceCapture({ nickname, enroll = false, account, consent = true,
     ? frame?.face === 'none' ? 'We couldn’t see your face.' : frame?.face === 'many' ? 'Make sure nobody else is in the picture.' : frame?.face === 'small' ? 'Move closer, about half an arm away.' : 'Look straight ahead'
     : want ? poses[want] : 'Look straight ahead'
   return <div className="form face-capture">
-    <p className="muted face-guidance">{live ? t(guidance) : phase === 'checking' ? t('Checking your photos…') : enroll ? t('Put your face in the circle, then turn your head a little to each side.') : t('Put your face in the circle, then turn your head a little.')}</p>
+    <p className="muted face-guidance" hidden={Boolean(camera.problem)}>{live ? t(guidance) : !camera.ready ? t('Allow the camera if your browser asks.') : phase === 'checking' ? t('Checking your photos…') : enroll ? t('Put your face in the circle, then turn your head a little to each side.') : t('Put your face in the circle, then turn your head a little.')}</p>
     <p className="visually-hidden" aria-live="assertive" aria-atomic="true">{want && t(poses[want])}</p>
     {live && <progress className="visually-hidden" max={directions.length} value={frame?.step ?? 0} aria-label={t('Camera check progress')} />}
-    {camera.problem ? <CameraHelp problem={camera.problem} retry={camera.reopen} /> : <div className="face-preview">
-      <video ref={video} className="camera-preview" autoPlay muted playsInline aria-label={t('Your camera preview')} onCanPlay={camera.onCanPlay} />
+    {camera.problem ? <CameraHelp problem={camera.problem} retry={reopenCamera} /> : <div className="face-preview">
+      <video ref={video} className="camera-preview" autoPlay muted playsInline aria-label={t('Your camera preview')} onCanPlay={cameraReady} />
       {live && frame?.debug && <DebugOverlay debug={frame.debug} />}
       <FaceRing fill={phase === 'idle' || !frame ? {} : segmentFill(directions, frame.step, frame.progress)} want={want} />
       {live && <span className="face-recording">{t('Taking photos')}</span>}
     </div>}
     {developerMode() && frame?.debug && <DebugValues frame={frame} want={directions[frame.step]} sent={sent} />}
     {problem && <FaceHelp problem={problem} />}
-    {switchToNickname && !live && <button type="button" className="text-button" onClick={switchToNickname}>{t('Use my nickname instead')}</button>}
-    {enroll && <p className="muted face-consent-note">{t('You can always sign in with Telegram or school email.')}</p>}
-    <div className="dialog-actions">{leave}{problem?.reauth && reauthenticate
-      ? <Button variant="primary" onClick={reauthenticate}>{t('Sign in again')}</Button>
-      : !camera.problem && !problem?.blocked && <Button icon={Camera} variant="primary" disabled={!camera.ready || phase !== 'idle' || wait > 0} onClick={() => { void record() }}>{phase === 'starting' ? t('Starting…') : phase === 'checking' ? t('Checking…') : wait > 0 ? t('Try again in {seconds} s', { seconds: wait }) : problem ? t('Try again') : t('Start camera check')}</Button>}</div>
+    {(enroll || (!problem && !camera.problem)) && <p className="muted face-consent-note">{enroll ? t('You can always sign in with Telegram or school email.') : t('21ID compares your photos with saved face data and doesn’t keep them.')}</p>}
+    <div className="dialog-actions">
+      {cancel && <Button onClick={cancel}>{t('Cancel')}</Button>}
+      {problem?.reauth && reauthenticate
+        ? <Button variant="primary" onClick={reauthenticate}>{t('Sign in again')}</Button>
+        : problem && !camera.problem && !problem.blocked && <Button icon={Camera} variant="primary" disabled={!camera.ready || wait > 0} onClick={() => { void record() }}>{wait > 0 ? t('Try again in {seconds} s', { seconds: wait }) : t('Try again')}</Button>}
+    </div>
+    {typeNickname && <button type="button" className="text-button" onClick={typeNickname}>{nickname ? t('Use another nickname') : t('Use my nickname instead')}</button>}
   </div>
 }
 

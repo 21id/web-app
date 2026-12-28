@@ -8,7 +8,7 @@ import { loadTelegramLogin, openTelegramLogin } from './telegram-login'
 import type { TelegramLoginApi, TelegramUser } from './telegram-login'
 import { RecentSignIn } from './components/recent-sign-in'
 import { HardwareLogin } from './pages/hardware'
-import { FaceCapture, FaceIntro } from './components/face'
+import { FaceCapture } from './components/face'
 import { Brand, Button, ErrorMessage } from './components/ui'
 import { useT } from './i18n'
 import { applyTheme, effectiveTheme } from './theme'
@@ -32,7 +32,7 @@ declare global {
   }
 }
 
-export function TelegramLogin({ signIn }: { signIn: (user: TelegramUser) => Promise<void> }) {
+export function TelegramLogin({ signIn, primary = false }: { signIn: (user: TelegramUser) => Promise<void>; primary?: boolean }) {
   const t = useT()
   const [telegram, setTelegram] = useState<{ login: TelegramLoginApi; botId: number }>()
   const [error, setError] = useState('')
@@ -57,8 +57,14 @@ export function TelegramLogin({ signIn }: { signIn: (user: TelegramUser) => Prom
     })
     if (!opened) setError('Allow pop-ups for this site, then try again.')
   }
-  if (!configured) return null
-  return <><Button icon={Send} disabled={!telegram} onClick={open}>{t('Sign in with Telegram')}</Button><ErrorMessage>{t(error)}</ErrorMessage></>
+  // Where it is the only way on the page, say why there is no button.
+  if (!configured) return primary ? <Unavailable /> : null
+  return <><Button icon={Send} variant={primary ? 'primary' : 'secondary'} disabled={!telegram} onClick={open}>{t('Sign in with Telegram')}</Button><ErrorMessage>{t(error)}</ErrorMessage></>
+}
+
+function Unavailable() {
+  const t = useT()
+  return <ErrorMessage>{t('This way to sign in is unavailable right now.')}</ErrorMessage>
 }
 
 export const signInMethods = ['email', 'face', 'passkey', 'id_card', 'telegram'] as const
@@ -103,8 +109,21 @@ export function TelegramLink({ account }: { account: string }) {
   </div>
 }
 
-export function EmailSignIn({ nickname, complete }: { nickname: string; complete: () => Promise<void> }) {
+function NicknameField({ value, change }: { value: string; change: (nickname: string) => void }) {
   const t = useT()
+  return <label>{t('School 21 nickname')}<input required pattern={nicknamePattern} maxLength={8} autoComplete="username" autoCapitalize="none" spellCheck={false} value={value} onChange={event => change(event.target.value)} /></label>
+}
+
+/** The nickname typed on the hosted page, which passes it in the fragment. */
+export function carriedNickname(hash: string) {
+  const nickname = new URLSearchParams(hash.slice(1)).get('nickname') ?? ''
+  return new RegExp(`^${nicknamePattern}$`).test(nickname) ? nickname : ''
+}
+
+/** Without `editable` the code goes to the signed-in account's own address. */
+export function EmailSignIn({ nickname: initial, editable = false, complete }: { nickname: string; editable?: boolean; complete: () => Promise<void> }) {
+  const t = useT()
+  const [nickname, setNickname] = useState(initial)
   const [challenge, setChallenge] = useState<{ id: string; demo_code?: string }>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -141,7 +160,10 @@ export function EmailSignIn({ nickname, complete }: { nickname: string; complete
       <p>{t('Enter the code sent to')} <strong>{nickname}@student.21-school.ru</strong>.</p>
       {challenge.demo_code && <p>{t('Local demo code')} <strong>{challenge.demo_code}</strong></p>}
       <label>{t('Verification code')}<input name="code" className="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required autoFocus spellCheck={false} /></label>
-    </> : <p>{t('Get a verification code at')} <strong>{nickname}@student.21-school.ru</strong>.</p>}
+    </> : <>
+      {editable && <NicknameField value={nickname} change={setNickname} />}
+      <p>{t('We’ll send a 6-digit code to')} <strong>{nickname || '…'}@student.21-school.ru</strong></p>
+    </>}
     <ErrorMessage>{t(error)}</ErrorMessage>
     <Button variant="primary" type="submit" disabled={busy}>{busy ? t('Please wait…') : challenge ? t('Verify code') : t('Send code')}</Button>
     {challenge && <button className="text-button" type="button" disabled={busy} onClick={() => { setChallenge(undefined); setError('') }}>{t('Request a new code')}</button>}
@@ -162,6 +184,27 @@ export function SignInPage({ children }: { children: React.ReactNode }) {
   </div></main>
 }
 
+const methodTitles: Record<SignInMethod, string> = {
+  email: 'Sign in with school email',
+  face: 'Sign in with Face ID',
+  passkey: 'Sign in with a passkey',
+  id_card: 'Sign in with a 21ID card',
+  telegram: 'Sign in with Telegram',
+}
+
+/** Face ID starts without a nickname; typing one is the fallback. */
+function FaceSignIn({ nickname: initial, complete }: { nickname: string; complete: () => Promise<void> }) {
+  const t = useT()
+  const [nickname, setNickname] = useState(initial)
+  const [step, setStep] = useState<'search' | 'nickname' | 'check'>('search')
+  if (step === 'nickname') return <form className="form signin-form" onSubmit={event => { event.preventDefault(); setStep('check') }}>
+    <p>{t('Enter your nickname, then check your face.')}</p>
+    <NicknameField value={nickname} change={setNickname} />
+    <Button type="submit" variant="primary" icon={ArrowRight}>{t('Continue')}</Button>
+  </form>
+  return <FaceCapture key={step} nickname={step === 'check' ? nickname : undefined} complete={complete} typeNickname={() => setStep('nickname')} />
+}
+
 /** One method of the hosted method list that runs on the portal; the list itself is at /auth/login. */
 export function SignIn({ method, challenge, appName, signIn, complete, error, waiting, retry, cards, hardware, faceAvailable }: {
   method: SignInMethod; challenge: string; appName: string;
@@ -169,34 +212,23 @@ export function SignIn({ method, challenge, appName, signIn, complete, error, wa
   retry: () => void; hardware?: boolean; cards?: boolean; faceAvailable?: boolean
 }) {
   const t = useT()
-  const [nickname, setNickname] = useState('')
-  const [identified, setIdentified] = useState(false)
-  const [faceConsent, setFaceConsent] = useState(false)
-  // Face ID starts without a nickname; typing one is the fallback.
-  const [byNickname, setByNickname] = useState(false)
+  const [nickname] = useState(() => carriedNickname(location.hash))
   const miniApp = Boolean(window.Telegram?.WebApp?.initData)
-  const methods = hostedSignIn(challenge)
+  const available = method === 'face' ? faceAvailable : method === 'passkey' ? hardware : method === 'id_card' ? hardware && cards : true
 
   return <SignInPage>
-    <h1>{t('Sign in with 21ID')}</h1>
-    <p>{t('to continue to {app}', { app: appName })}</p>
+    <div><h1>{t(methodTitles[method])}</h1>
+      <p>{t('to continue to {app}', { app: appName })}</p></div>
     <ErrorMessage>{t(error)}</ErrorMessage>
-    {waiting ? <p role="status">{t('Signing in…')}</p> : method === 'telegram' ? <div className="signin-methods">
-      {miniApp ? <Button icon={LogIn} variant="primary" onClick={retry}>{t('Sign in with Telegram')}</Button> : <TelegramLogin signIn={signIn} />}
-    </div> : method === 'passkey' || method === 'id_card' ? <div className="signin-methods">
-      {hardware && <HardwareLogin cards={cards} complete={complete}/>}
-    </div> : method === 'email' && identified ? <EmailSignIn nickname={nickname} complete={complete} />
-      : method === 'face' && faceConsent && !byNickname ? <FaceCapture key="search" complete={complete} cancel={() => location.assign(methods)} switchToNickname={() => setByNickname(true)} />
-      : method === 'face' && identified && faceConsent ? <FaceCapture key={nickname} nickname={nickname} complete={complete} cancel={() => location.assign(methods)} />
-      : method === 'face' && !byNickname ? <p>{t('Use the camera to verify your enrolled face.')}</p>
-      : <form className="form signin-form" onSubmit={event => { event.preventDefault(); setIdentified(true) }}>
-        <h2>{method === 'email' ? t('Sign in with school email') : t('Sign in with Face ID')}</h2>
-        {method === 'face' && <p>{t('Enter your nickname, then check your face.')}</p>}
-        <label>{t('School 21 nickname')}<input required pattern={nicknamePattern} maxLength={8} autoComplete="username" autoCapitalize="none" spellCheck={false} value={nickname} onChange={event => setNickname(event.target.value)} /></label>
-        <Button type="submit" variant="primary" icon={ArrowRight}>{t('Continue')}</Button>
-      </form>}
-    {method === 'face' && !faceConsent && <FaceIntro available={faceAvailable} signingIn start={() => setFaceConsent(true)} close={() => location.assign(methods)} />}
-    {!waiting && <a className="button secondary signin-back" href={methods}><ArrowLeft size={17} aria-hidden />{t('Other ways to sign in')}</a>}
+    {waiting ? <p role="status">{t('Signing in…')}</p>
+      : !available ? <Unavailable />
+      : method === 'email' ? <EmailSignIn editable nickname={nickname} complete={complete} />
+      : method === 'face' ? <FaceSignIn nickname={nickname} complete={complete} />
+      : <div className="signin-methods">
+        {method !== 'telegram' ? <HardwareLogin card={method === 'id_card'} complete={complete} />
+          : miniApp ? <Button icon={LogIn} variant="primary" onClick={retry}>{t('Sign in with Telegram')}</Button> : <TelegramLogin primary signIn={signIn} />}
+      </div>}
+    {!waiting && <a className="button secondary signin-back" href={hostedSignIn(challenge)}><ArrowLeft size={17} aria-hidden />{t('Other ways to sign in')}</a>}
   </SignInPage>
 }
 
@@ -225,7 +257,7 @@ export function SignInHandoff({ student, challenge, appName, chooseAccount, swit
   }
 
   return <SignInPage>
-    <h1>{t('Continue to {app}', { app: appName })}</h1>{chooseAccount ? <fieldset className="signin-account-picker"><legend>{t('Choose a 21ID account')}</legend>
+    <h1>{t('Continue to {app}', { app: appName })}</h1>{chooseAccount && student.accounts.length > 1 ? <fieldset className="signin-account-picker"><legend>{t('Choose a 21ID account')}</legend>
       {student.accounts.map(account => <label key={account.id}><input type="radio" name="account" value={account.id} checked={selected === account.id} onChange={() => setSelected(account.id)} />{account.nickname}</label>)}
     </fieldset> : <p>{t('You’re signed in as')} <strong>{student.nickname}</strong>.</p>}
     {student.telegram_linked === false && selected === student.id && <TelegramLink account={student.id} />}

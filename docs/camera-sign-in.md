@@ -24,7 +24,7 @@ No new login or linking endpoint is needed. Applications receive **no captures, 
 
 ## Current check (photos, no video)
 
-This section replaces older statements here about recorded clips, four head turns, FFmpeg and tmpfs. Sign-in submits up to 16 JPEG photos with one small turn (two at setup). Also required: `FACE_ANTISPOOF`, `FACE_ANTISPOOF_SHA256`, `FACE_ANTISPOOF_WIDE`, `FACE_ANTISPOOF_WIDE_SHA256` (MiniFASNet V2 and V1SE, see `.env.example`). Without a nickname `/api/face/start` searches consenting students and `/api/face/confirm` asks "Is this you?".
+This section replaces older statements here about recorded clips, four head turns, FFmpeg and tmpfs. Sign-in submits up to 16 JPEG photos with one small turn (two at setup). Also required: `FACE_ANTISPOOF`, `FACE_ANTISPOOF_SHA256`, `FACE_ANTISPOOF_WIDE`, `FACE_ANTISPOOF_WIDE_SHA256` (MiniFASNet V2 and V1SE, see `.env.example`). The portal asks for consent once, before setup; choosing Face ID at sign-in opens the camera and starts the check without another question. Without a nickname `/api/face/start` searches consenting students and `/api/face/confirm` asks "Is this you?".
 
 ## Preparing the local runtime without activating production
 

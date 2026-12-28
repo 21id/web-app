@@ -1,8 +1,16 @@
 /* The portal's sign-in steps look like the hosted pages (auth-api static/app.css). */
 .signin-page .standalone-card { align-content: start; }
 .signin-top { display: flex; align-items: center; justify-content: space-between; justify-self: stretch; min-height: 44px; margin-bottom: 8px; }
-.signin-top .brand { margin: 0; }
+.signin-page .signin-top .brand { margin: 0; }
 .signin-page h1 { font-weight: 800; letter-spacing: -.02em; }
+.signin-page h1 + p { margin-top: 4px; }
+.signin-page .dialog-actions { width: 100%; }
+.signin-page .dialog-actions:empty { display: none; }
+.signin-page .dialog-actions .button { flex: 1 1 140px; min-height: 48px; justify-content: center; }
+.signin-page .standalone-card .face-capture { text-align: center; }
+.signin-page .face-guidance { min-height: 1.5em; color: var(--text); font-weight: 600; }
+.signin-page .form input:not([type=checkbox]) { min-height: 52px; padding: 12px 16px; border-color: var(--muted); border-radius: var(--id21-radius-control); font-size: 1rem; }
+.signin-page .form input.code { font: 500 1.3rem var(--id21-font-mono); letter-spacing: .3em; text-align: center; }
 .signin-page .signin-back { min-height: 48px; justify-self: stretch; justify-content: center; }
 .theme-toggle { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; color: var(--muted); background: none; border: 1px solid var(--line); border-radius: var(--id21-radius-control); cursor: pointer; }
 .theme-toggle .sun { display: none; }
@@ -12,4 +20,7 @@
 }
 :root[data-theme="dark"] .theme-toggle .sun { display: block; }
 :root[data-theme="dark"] .theme-toggle .moon { display: none; }
-@media (max-width: 599px) { .signin-page .standalone-card { padding: 0; } }
+@media (max-width: 599px) {
+  .standalone.signin-page { padding-top: 16px; }
+  .signin-page .standalone-card { padding: 0; }
+}

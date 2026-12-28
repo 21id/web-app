@@ -44,7 +44,7 @@ export async function authorize(kind: 'register' | 'login', account?: string, la
   )
 }
 
-export function HardwareLogin({ complete, cards = true }: { complete: () => Promise<void>; cards?: boolean }) {
+export function HardwareLogin({ complete, card }: { complete: () => Promise<void>; card: boolean }) {
   const t = useT()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -95,7 +95,7 @@ export function HardwareLogin({ complete, cards = true }: { complete: () => Prom
     catch (e) { setError((e as Error).message) }
     finally { setBusy(false) }
   }
-  async function start(card: boolean) {
+  async function start() {
     setError('')
     setBusy(true)
     try {
@@ -112,14 +112,11 @@ export function HardwareLogin({ complete, cards = true }: { complete: () => Prom
   }
   return (
     <>
-      <Button icon={Fingerprint} disabled={busy} onClick={() => void start(false)}>
-        {t('Sign in with a passkey')}
+      <Button variant="primary" icon={card ? IdCard : Fingerprint} disabled={busy} onClick={() => void start()}>
+        {card ? t('Sign in with a 21ID card') : t('Sign in with a passkey')}
       </Button>
-      <Button icon={Fingerprint} disabled={busy} onClick={() => void startPhone()}>
+      {!card && <Button icon={Fingerprint} disabled={busy} onClick={() => void startPhone()}>
         {t('Sign in with a passkey on your phone')}
-      </Button>
-      {cards && <Button icon={IdCard} disabled={busy} onClick={() => void start(true)}>
-        {t('Sign in with a 21ID card')}
       </Button>}
       <ErrorMessage>{error && t(error)}</ErrorMessage>
       {phone && <Dialog title={t('Use your phone passkey')} close={() => setPhone(undefined)}>

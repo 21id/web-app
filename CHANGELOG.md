@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- The Face ID camera check starts by itself, both at sign-in and setup. Consent is asked once, before setup.
+- Each portal sign-in step is titled by its method, has one main action and leads back to the other methods; the school email code is sent in one step.
 - Face ID signs you in without typing a nickname and asks "Is this you?"; one small head turn replaces four, with an anti-spoofing check. Set up Face ID again to use it without a nickname.
 - Sign in to the portal on the same hosted pages as other apps, including Telegram confirmation by nickname and QR. Needs the `21id-portal` OAuth client (`python -m app.register_cli` in auth-api).
 - Face ID now asks for four head turns shown as a ring around the face, which fills as you turn and moves on when the turn is seen. Smaller turns are enough, at your own pace.
