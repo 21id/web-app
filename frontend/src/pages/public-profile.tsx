@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, PointerEvent } from 'react'
-import { ArrowDown, ArrowUp, ArrowUpRight, BadgeCheck, BriefcaseBusiness, ChevronRight, CircleUserRound, ExternalLink, FileText, GripVertical, Link2, MapPin, Plus, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpRight, BadgeCheck, BriefcaseBusiness, CircleUserRound, ExternalLink, FileText, GripVertical, Link2, LockKeyhole, MapPin, Plus, Trash2 } from 'lucide-react'
 import { api } from '../api'
 import { useT } from '../i18n'
 import type { Student } from '../api'
-import { Avatar, Brand, Button, Checkbox, ErrorMessage, Heading, Panel } from '../components/ui'
+import { Avatar, Brand, Button, Checkbox, ErrorMessage, Panel, Row, useTitle } from '../components/ui'
 import './public-profile.css'
 
 type Link = { title: string; url: string }
@@ -86,6 +86,7 @@ export function PublicProfile({ id }: { id: string }) {
   const t = useT()
   const [profile, setProfile] = useState<PublicData>()
   const [error, setError] = useState(id ? '' : t('This profile link is invalid.'))
+  useTitle(profile ? profile.name?.trim() || profile.nickname : error ? t('Profile unavailable') : '')
   useEffect(() => {
     if (!id) return
     let active = true
@@ -137,7 +138,7 @@ function ModuleFields({ module, update, stats }: { module: Module; update: (modu
   </>
 }
 
-function ProfileEditor({ student, data }: { student: Student; data: ManagerData }) {
+function ProfileEditor({ student, data, published }: { student: Student; data: ManagerData; published: (value: boolean) => void }) {
   const t = useT()
   const [draft, setDraft] = useState(data.settings)
   const [saved, setSaved] = useState(data.settings)
@@ -149,12 +150,10 @@ function ProfileEditor({ student, data }: { student: Student; data: ManagerData 
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved)
   const preview: PublicData = {
     nickname: student.nickname,
-    ...(draft.enabled && {
-      name: draft.show_name ? [student.name, student.surname].filter(Boolean).join(' ') : '',
-      photo_url: draft.show_photo ? student.photo_url : '',
-      modules: draft.modules,
-      stats: data.stats,
-    }),
+    name: draft.show_name ? [student.name, student.surname].filter(Boolean).join(' ') : '',
+    photo_url: draft.show_photo ? student.photo_url : '',
+    modules: draft.modules,
+    stats: data.stats,
   }
 
   function change(update: Partial<ProfileSettings>) {
@@ -196,6 +195,7 @@ function ProfileEditor({ student, data }: { student: Student; data: ManagerData 
       const result = await api<ProfileSettings>('/public-profile', 'PATCH', settings, student.id)
       setSaved(result)
       setDraft(result)
+      published(result.enabled)
       setStatus(t('Public profile saved.'))
     } catch (error) {
       setError(error instanceof Error ? error.message : t('Could not save your public profile.'))
@@ -208,8 +208,8 @@ function ProfileEditor({ student, data }: { student: Student; data: ManagerData 
     <form className="public-editor form" onSubmit={submit}>
       <Panel title={t('Visibility')}>
         <div className="public-visibility">
-          <Checkbox checked={draft.enabled} disabled={busy} onChange={event => change({ enabled: event.target.checked })}>{t('Show my full public profile')}</Checkbox>
-          <p className="muted">{t('Turn this off to show only your nickname. Your layout is kept for later.')}</p>
+          <Checkbox checked={draft.enabled} disabled={busy} onChange={event => change({ enabled: event.target.checked })}>{t('Publish my profile')}</Checkbox>
+          <p className="muted">{t('While this is off, your link and the QR on your card open nothing. Your layout is kept for later.')}</p>
           {draft.enabled && <div className="public-identity-settings">
             <Checkbox checked={draft.show_name} disabled={busy} onChange={event => change({ show_name: event.target.checked })}>{t('Show my name')}</Checkbox>
             <Checkbox checked={draft.show_photo} disabled={busy} onChange={event => change({ show_photo: event.target.checked })}>{t('Show my profile photo')}</Checkbox>
@@ -263,8 +263,9 @@ function ProfileEditor({ student, data }: { student: Student; data: ManagerData 
       <ErrorMessage>{error}</ErrorMessage>
       <div className="public-save"><Button type="submit" variant="primary" disabled={busy || !dirty}>{busy ? t('Saving…') : t('Save changes')}</Button><p className="muted" role="status">{status}</p></div>
     </form>
-    <section className="public-live" aria-label={t('Live preview')}><header><h2>{t('Live preview')}</h2><span className="muted">{dirty ? t('Unsaved changes') : t('Published')}</span></header>
-      <ProfileContent profile={preview} preview />
+    <section className="public-live" aria-label={t('Live preview')}><header><h2>{t('Live preview')}</h2><span className="muted">{dirty ? t('Unsaved changes') : saved.enabled ? t('Published') : t('Not published')}</span></header>
+      {draft.enabled ? <ProfileContent profile={preview} preview />
+        : <div className="public-profile"><div className="public-identity public-closed"><LockKeyhole size={26} aria-hidden /><strong>{t('Nobody can open this page yet.')}</strong><p>{t('People see “Profile not found” until you publish it.')}</p></div></div>}
     </section>
   </div>
 }
@@ -275,6 +276,7 @@ export function PublicProfileManager({ student }: { student: Student }) {
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const url = publicProfileUrl(student.nickname)
+  const [published, setPublished] = useState<boolean>()
   useEffect(() => {
     let active = true
     void api<ManagerData>('/public-profile', 'GET', undefined, student.id).then(value => {
@@ -284,10 +286,14 @@ export function PublicProfileManager({ student }: { student: Student }) {
     })
     return () => { active = false }
   }, [student.id, attempt])
+  const isOpen = published ?? data?.settings.enabled ?? false
   return <>
-    <Heading title={t('Public profile')} subtitle={t('Choose what people see when you share your 21ID.')} action={<a className="button secondary" href={'/@' + encodeURIComponent(student.nickname)} rel="noopener noreferrer" target="_blank"><ExternalLink size={17} aria-hidden />{t('Open profile')}</a>} />
-    <Panel className="public-address"><span className="tile-icon"><CircleUserRound size={22} aria-hidden /></span><a href={url} target="_blank" rel="noopener noreferrer">{url.replace('https://', '')}<ChevronRight size={16} aria-hidden /></a></Panel>
-    {data ? <ProfileEditor student={student} data={data} /> : error ? <Panel><ErrorMessage>{error}</ErrorMessage><Button onClick={() => { setError(''); setAttempt(value => value + 1) }}>{t('Try again')}</Button></Panel> : <p role="status">{t('Loading your public profile…')}</p>}
-
+    <Panel><ul className="item-list">
+      <Row icon={CircleUserRound} title={t('Public profile')} detail={isOpen ? <a href={url} target="_blank" rel="noopener noreferrer">{url.replace('https://', '')}</a> : url.replace('https://', '')}>
+        {isOpen ? <a className="button secondary" href={'/@' + encodeURIComponent(student.nickname)} rel="noopener noreferrer" target="_blank"><ExternalLink size={17} aria-hidden />{t('Open profile')}</a>
+          : data && <span className="chip">{t('Not published')}</span>}
+      </Row>
+    </ul></Panel>
+    {data ? <ProfileEditor student={student} data={data} published={setPublished} /> : error ? <Panel><ErrorMessage>{error}</ErrorMessage><Button onClick={() => { setError(''); setAttempt(value => value + 1) }}>{t('Try again')}</Button></Panel> : <p role="status">{t('Loading your public profile…')}</p>}
   </>
 }

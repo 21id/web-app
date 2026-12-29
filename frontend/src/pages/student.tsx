@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Ban, Bell, MessageCircle, Phone, Send, UserPlus } from 'lucide-react'
 import { api, RequestError } from '../api'
 import { useT } from '../i18n'
-import { Avatar, Button, Dialog, ErrorMessage, Panel } from '../components/ui'
+import { Avatar, Button, Dialog, ErrorMessage, Panel, useTitle } from '../components/ui'
+import { settingsHref } from '../settings-routes'
 import { PublicModule } from './public-profile'
 import type { Module } from './public-profile'
 import { parallelNames } from './directory'
@@ -54,16 +55,27 @@ export function StudentCard({ student }: { student: StudentDetails }) {
   </>
 }
 
+/** Above the buttons: on a phone anything below them is behind the navigation bar. */
+export function ActionFeedback({ status, error, code }: { status: string; error: string; code?: string }) {
+  const t = useT()
+  return <div className="student-feedback">
+    <p role="status" className="student-status">{status && t(status)}</p>
+    {error && <div className="notice" role="alert"><p>{t(error)}</p>{code === 'nothing_to_share' && <p><a href={settingsHref('profile') + '#contacts'}>{t('Open contacts')}</a></p>}</div>}
+  </div>
+}
+
 export function StudentPage({ account, nickname }: { account: string; nickname: string }) {
   const t = useT()
   const [student, setStudent] = useState<StudentDetails>()
   const [missing, setMissing] = useState(false)
   const [error, setError] = useState('')
+  const [code, setCode] = useState<string>()
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const operation = useRef(false)
+  useTitle(student?.name || nickname)
   const own = `/students/${encodeURIComponent(nickname)}`
 
   useEffect(() => {
@@ -89,6 +101,7 @@ export function StudentPage({ account, nickname }: { account: string; nickname: 
       setStatus(done)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Request failed. Please try again.')
+      setCode(reason instanceof RequestError ? reason.code : undefined)
     } finally {
       operation.current = false
       setBusy(false)
@@ -101,6 +114,8 @@ export function StudentPage({ account, nickname }: { account: string; nickname: 
       {!student && !error && <p role="status" className="muted">{t('Loading profile…')}</p>}
       {student && <>
         <StudentCard student={student} />
+        {(student.can_notify || student.can_request_contact) && <p className="muted">{t('Each button sends {nickname} one Telegram message from the bot with your nickname, wave and campus.', { nickname })}</p>}
+        <ActionFeedback status={status} error={error} code={code} />
         <div className="student-actions">
           {actions.filter(action => action.allowed(student)).map((action, index) => <Button key={action.kind} icon={action.icon} variant={index === 0 ? 'primary' : 'secondary'} disabled={busy}
             onClick={() => { void run(() => api(`${own}/actions`, 'POST', { kind: action.kind }, account), action.done) }}>{t(action.label)}</Button>)}
@@ -108,8 +123,7 @@ export function StudentPage({ account, nickname }: { account: string; nickname: 
         </div>
         {!student.can_notify && !student.can_request_contact && <p className="muted">{t('You can’t send messages to this student.')}</p>}
       </>}
-      <p role="status" className="student-status">{status && t(status)}</p>
-      <ErrorMessage>{t(error)}</ErrorMessage>
+      {!student && <ErrorMessage>{error}</ErrorMessage>}
       {!student && error && <Button onClick={() => setAttempt(value => value + 1)}>{t('Retry')}</Button>}
       {student?.profile_modules?.filter(module => module.type !== 'stats').map(module => <PublicModule key={module.type} module={module} preview={false} />)}
     </>}

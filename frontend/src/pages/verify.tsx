@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { BadgeCheck, ScanLine, Timer } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { api } from '../api'
-import { Brand, Button, ErrorMessage } from '../components/ui'
+import { Brand, Button, ErrorMessage, useTitle } from '../components/ui'
 import { useT } from '../i18n'
 
 type Verification = { url: string; expires_at: string }
@@ -49,6 +49,7 @@ export function VerificationCode({ account }: { account: string }) {
 
 export function VerifyStudent() {
   const t = useT()
+  useTitle(t('Verify a student card'))
   const [token] = useState(() => location.hash.slice(1))
   const [profile, setProfile] = useState<VerifiedStudent>()
   const [busy, setBusy] = useState(false)

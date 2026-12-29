@@ -20,9 +20,8 @@
 .public-stats > div { display: grid; align-content: start; gap: 4px; padding: 10px; border: 1px solid var(--line); background: var(--raised); border-radius: 10px; }
 .public-stats dt { font-size: .76rem; color: var(--muted); }
 .public-stats dd { margin: 0; font-weight: 760; overflow-wrap: anywhere; }
-.public-address { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
-.public-address a { display: flex; align-items: center; gap: 6px; min-height: 44px; color: var(--accent-text); overflow-wrap: anywhere; }
-.public-address a:hover { text-decoration: underline; }
+.public-closed { border-style: dashed; color: var(--muted); }
+.public-closed strong { color: var(--text); }
 .public-editor-layout { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(270px, 1fr); gap: clamp(13px, 2vw, 24px); align-items: start; }
 .public-visibility { display: grid; gap: 8px; }
 .public-identity-settings { display: grid; gap: 5px; }

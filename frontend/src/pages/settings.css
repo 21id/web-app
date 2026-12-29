@@ -1,0 +1,26 @@
+/* One column, so neighbouring panels never end at different heights. */
+.settings { max-width: 860px; margin-inline: auto; }
+.settings .page-heading { align-items: center; margin-bottom: 8px; }
+.settings-sections { display: grid; gap: 14px; }
+.settings-sections .panel { display: grid; gap: 14px; }
+.settings-sections .panel-heading { flex-wrap: wrap; min-height: 44px; margin-bottom: 0; }
+.settings-sections .panel-heading h2 { overflow-wrap: normal; }
+.settings-sections .panel > .notice { margin: 0; }
+.settings-sections .panel > .button { justify-self: start; }
+.settings-sections .list-row { min-height: 74px; padding-block: 14px; }
+.settings-sections .item-list > .list-row:first-child { padding-top: 0; min-height: 60px; }
+.settings-sections .item-list > .list-row:last-child { padding-bottom: 0; min-height: 60px; }
+.settings-sections .list-row select { width: auto; max-width: 100%; min-height: 44px; padding: 8px 12px; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: var(--id21-radius-control); font: inherit; font-size: .9rem; font-weight: 600; }
+.settings-sections .telegram-link { justify-items: end; }
+.settings-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.settings-identity { display: flex; align-items: center; gap: 16px; }
+.settings-identity > div:nth-child(2) { flex: 1; min-width: 0; display: grid; justify-items: start; gap: 5px; overflow-wrap: anywhere; }
+@media (max-width: 580px) {
+  /* The control sits under its text, in line with it. */
+  .settings-sections .row-actions { flex: 1 1 100%; padding-inline-start: 55px; }
+  .settings-sections .row-actions:has(> :is(.chip, .switch):only-child) { flex: none; padding: 0; }
+  .settings-sections .telegram-link { justify-items: start; }
+  .settings-sections .row-copy { flex-basis: 110px; }
+  .settings-identity { flex-wrap: wrap; }
+  .settings-identity > div:nth-child(2) { flex-basis: 160px; }
+}

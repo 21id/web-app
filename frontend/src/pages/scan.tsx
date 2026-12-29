@@ -44,7 +44,7 @@ export function QrOutcome({ outcome, passkey, reset }: { outcome: QrClosed | 'ap
   }[outcome]
   return <Panel className="scan-panel" title={t(title)}>
     <p className="muted" role="status" tabIndex={-1} ref={focus}>{t(text)}</p>
-    {outcome === 'used' && <a className="button secondary" href="/devices">{t('Open Devices')}</a>}
+    {outcome === 'used' && <a className="button secondary" href="/settings/security">{t('Open Security')}</a>}
     <Button onClick={reset}>{t('Scan another code')}</Button>
   </Panel>
 }

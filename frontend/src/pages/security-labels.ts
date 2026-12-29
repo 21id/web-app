@@ -1,6 +1,8 @@
 /** Plain labels for the action and method names stored in `security_events` by web and auth-api. */
 const actions: Record<string, string> = {
   'auth.signin': 'Sign-in',
+  'auth.signout': 'Signed out',
+  'auth.reauth': 'Identity confirmed',
   'auth.handoff': 'Sign-in passed to an app',
   'auth.qr.approve': 'QR sign-in approved',
   'auth.qr.deny': 'QR sign-in declined',

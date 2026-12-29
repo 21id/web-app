@@ -1,74 +1,78 @@
-import { useCallback, useEffect, useState } from 'react'
-import type { ChangeEvent, FormEvent } from 'react'
-import { BadgeCheck, Camera, CreditCard, MapPin, Pencil, ScanFace, Send, Users, Waves } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import type { FormEvent, ReactNode } from 'react'
+import { ArrowLeft, BadgeCheck, Camera, ChevronRight, Fingerprint, Globe, Link2, MessageCircle, Pencil, Phone, ScanFace, Send, Settings, Smartphone } from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 import { api } from '../api'
 import type { Save, Student } from '../api'
-import { EmailSignIn, TelegramLink, TelegramLogin } from '../auth'
 import { ContactsForm } from '../components/contacts-form'
-import { FaceCapture, FaceIntro, FacePractice, RoomFaceSetting } from '../components/face'
+import type { Contacts, Visibility } from '../components/contacts-form'
 import { PhotoPicker } from '../components/photo-picker'
-import { Avatar, Button, Dialog, ErrorMessage, Heading, Jump, Panel } from '../components/ui'
-import { AppInvitationPreference } from './app-notification-settings'
-import { BlockedList } from './profile-security'
+import { Avatar, Button, Dialog, ErrorMessage, Heading, Panel, Row } from '../components/ui'
+import { useT } from '../i18n'
+import { settingsHref } from '../settings-routes'
+import { PublicProfileManager } from './public-profile'
 import './profile.css'
-import { isLocale, localeNames, locales, useLocale, useT } from '../i18n'
+import './settings.css'
 
-const sections = [['overview', 'Overview'], ['details', 'Details'], ['security', 'Security']] as const
-type Section = typeof sections[number][0]
-
-function initialSection(): Section {
-  const wanted = new URLSearchParams(globalThis.location?.search).get('section')
-  return sections.find(([key]) => key === wanted)?.[0] ?? 'overview'
+/** A row that leads somewhere, saying what is there now. */
+function LinkRow({ href, icon: Icon, title, detail }: { href: string; icon: LucideIcon; title: string; detail: ReactNode }) {
+  return <li><a href={href}>
+    <span className="tile-icon"><Icon size={18} aria-hidden /></span><span><strong>{title}</strong><small>{detail}</small></span><ChevronRight size={17} aria-hidden />
+  </a></li>
 }
 
-function facePromptSeen(id: string) {
-  try {
-    return localStorage.getItem(`21id:face-prompt:${id}`) === 'seen'
-  } catch {
-    return false
+function ContactsPanel({ student, reload }: { student: Student; reload: () => Promise<void> }) {
+  const t = useT()
+  const [contacts, setContacts] = useState<Contacts>()
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  // Other pages link here to add a contact.
+  const [editing, setEditing] = useState(() => window.location.hash === '#contacts')
+  useEffect(() => {
+    let active = true
+    setError('')
+    void api<Contacts>('/me/contacts', 'GET', undefined, student.id)
+      .then(value => { if (active) setContacts(value) })
+      .catch((reason: Error) => { if (active) setError(reason.message) })
+    return () => { active = false }
+  }, [student.id, attempt])
+  const close = () => {
+    setEditing(false)
+    setAttempt(value => value + 1)
   }
+  const seen = (value: Visibility) => <span className={value === 'students' ? 'chip verified' : 'chip'}>{value === 'students' ? t('Visible to students') : t('Private')}</span>
+  return <Panel title={t('Contacts')} action={<Button icon={Pencil} onClick={() => setEditing(true)}>{t('Edit contacts')}</Button>}>
+    {contacts?.sharing ? <ul className="item-list">
+      <Row icon={Send} title="Telegram" detail={contacts.telegram ? `@${contacts.telegram}` : t('Not set')}>{contacts.telegram && seen(contacts.sharing.telegram)}</Row>
+      <Row icon={Phone} title={t('Phone number')} detail={contacts.phone || t('Not set')}>{contacts.phone && seen(contacts.sharing.phone)}</Row>
+      {contacts.other.map((contact, index) => <Row key={index} icon={Link2} title={contact.label} detail={contact.value}>{seen(contacts.sharing.other)}</Row>)}
+    </ul> : error ? <><ErrorMessage>{error}</ErrorMessage><Button onClick={() => setAttempt(value => value + 1)}>{t('Try again')}</Button></>
+      : <p role="status" className="muted">{t('Loading your contacts…')}</p>}
+    {editing && <Dialog title={t('Contacts')} close={close}>
+      <p className="muted">{t('Choose what other students can see. You can change this any time.')}</p>
+      <ContactsForm account={student.id} submitLabel={t('Save contacts')} saved={async () => { await reload(); close() }} />
+    </Dialog>}
+  </Panel>
 }
 
-export function Profile({ student, save, reload, faceAvailable, facePractice, busy, error }: {
-  student: Student; save: Save; reload: () => Promise<void>; faceAvailable?: boolean; facePractice?: boolean; hardware?: boolean; busy: boolean; error: string
+/** Who the student is, what others see of them, and how their sign-in is protected. */
+export function ProfilePage({ student, save, reload, busy, error, faceAvailable, hardware }: {
+  student: Student; save: Save; reload: () => Promise<void>; busy: boolean; error: string; faceAvailable?: boolean; hardware?: boolean
 }) {
   const t = useT()
-  const { locale, setLocale } = useLocale()
-  const [section, setSection] = useState<Section>(initialSection)
   const [editing, setEditing] = useState(false)
   const [photoOpen, setPhotoOpen] = useState(false)
-  const [faceDialog, setFaceDialog] = useState<'intro' | 'capture' | 'reauthenticate' | 'practice' | 'remove' | ''>(() => student.face_enrolled || !faceAvailable || facePromptSeen(student.id) ? '' : 'intro')
-  const [reauthError, setReauthError] = useState('')
   const fullName = [student.name, student.surname].filter(Boolean).join(' ')
-  const [tribe, setTribe] = useState<{ account: string; name: string | null }>()
-  const tribeName = tribe?.account === student.id ? tribe.name : student.tribe_name
+  const [tribe, setTribe] = useState<{ name: string | null }>()
+  const tribeName = tribe ? tribe.name : student.tribe_name
 
   useEffect(() => {
     let active = true
     void api<{ membership: { id: string; name: string } | null }>('/school/tribes', 'GET', undefined, student.id)
-      .then(result => { if (active) setTribe({ account: student.id, name: result.membership?.name ?? null }) })
+      .then(result => { if (active) setTribe({ name: result.membership?.name ?? null }) })
       .catch(() => { /* Tribe lookup must not block the profile. */ })
     return () => { active = false }
   }, [student.id])
-
-  function choose(next: Section) {
-    setSection(next)
-    history.replaceState(history.state, '', (next === 'overview' ? location.pathname : `${location.pathname}?section=${next}`) + location.hash)
-  }
-
-  function photoSaved() {
-    setPhotoOpen(false)
-    if ((faceAvailable || facePractice) && !student.face_enrolled && !facePromptSeen(student.id)) setFaceDialog('intro')
-  }
-
-  function closeFace() {
-    try {
-      localStorage.setItem(`21id:face-prompt:${student.id}`, 'seen')
-    } catch {
-      // The current visit can still continue when browser storage is unavailable.
-    }
-    setFaceDialog('')
-  }
 
   async function update(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -77,89 +81,58 @@ export function Profile({ student, save, reload, faceAvailable, facePractice, bu
     if (await save('/me', 'PATCH', body)) setEditing(false)
   }
 
-  const reauthenticate = useCallback(async (data: { init_data: string } | { telegram: Record<string, unknown> }) => {
-    setReauthError('')
-    try {
-      await api('/login', 'POST', data)
-      setFaceDialog('capture')
-    } catch (reason) {
-      setReauthError((reason as Error).message)
-    }
-  }, [])
-  const widgetReauthenticate = useCallback((user: Record<string, unknown>) => reauthenticate({ telegram: user }), [reauthenticate])
+  const { enabled, url } = student.public_profile
+  const passkeys = student.passkeys ?? 0
 
-  async function changeLanguage(event: ChangeEvent<HTMLSelectElement>) {
-    const language = event.currentTarget.value
-    if (!isLocale(language)) return
-    if (await save('/me/language', 'PATCH', { language })) setLocale(language)
-  }
-
-  return <>
-    <Heading title={t("My profile")} subtitle={t("Your School 21 identity and personal details.")} action={<Button icon={Pencil} onClick={() => setEditing(true)}>{t('Edit profile')}</Button>} />
-    <div className="section-tabs" role="group" aria-label={t('Profile sections')}>
-      {sections.map(([key, title]) => <button key={key} type="button" aria-pressed={section === key} onClick={() => choose(key)}>{t(title)}</button>)}
-    </div>
-    {/* Sections stay mounted so typed contacts survive switching. */}
-    <div className="profile-grid" hidden={section !== 'overview'}>
-      <Panel className="identity-panel">
-        <div className="identity-decoration" aria-hidden />
-        <div className="identity-portrait"><Avatar url={student.photo_url} nickname={student.nickname} /><button className="icon-button photo-button" onClick={() => setPhotoOpen(true)} aria-label={t("Change profile photo")}><Camera size={17} /></button></div>
-        <span className="chip verified"><BadgeCheck size={15} aria-hidden /> {t('Verified student')}</span>
-        <h2>{fullName || student.nickname}</h2><p className="handle">{student.nickname}</p>
-        <div className="identity-tags">{student.campus && <span><MapPin size={15} aria-hidden />{student.campus}</span>}{student.wave && <span><Waves size={16} aria-hidden />{student.wave}</span>}</div>
-      </Panel>
-      <Panel className="profile-card-summary">
-        <div className="tile-icon"><CreditCard size={23} aria-hidden /></div><h2>{t('Student card')}</h2>
-        <p>{student.card ? t('Access your digital Intercampus Student Identity Card.') : t('Issue your digital Intercampus Student Identity Card.')}</p>
-        <Jump href="/card">{student.card ? t('View student card') : t('Open student card')}</Jump>
-      </Panel>
-      <Panel title={t("Communities")} className="profile-wide">
-        {student.communities.length ? <ul className="community-list">{student.communities.map((community, index) => <li key={`${community}-${index}`}><Users size={17} aria-hidden />{community}</li>)}</ul> : <p className="muted">{t('No communities to display.')}</p>}
-      </Panel>
-    </div>
-    <div className="profile-grid" hidden={section !== 'details'}>
-      <Panel title={t("Personal information")}>
-        <dl className="facts">
-          <div><dt>{t('Given name')}</dt><dd>{student.name || '—'}</dd></div>
-          <div><dt>{t('Surname')}</dt><dd>{student.surname || '—'}</dd></div>
-          <div><dt>{t('Tribe')}</dt><dd>{tribeName || '—'}</dd></div>
-          <div><dt>{t('ISIC number')}</dt><dd>{student.isic || '—'}</dd></div>
-        </dl>
-        <div className="form" style={{ marginTop: 20 }}><label>{t('Language')}<select name="language" value={student.language && isLocale(student.language) ? student.language : locale} onChange={changeLanguage} disabled={busy}>{locales.map(code => <option key={code} value={code} lang={code}>{localeNames[code]}</option>)}</select></label></div>
-      </Panel>
-      <Panel title={t('Contacts')}>
-        <ContactsForm key={student.id} account={student.id} submitLabel={t('Save contacts')} saved={reload} />
-      </Panel>
-    </div>
-    <div className="profile-grid" hidden={section !== 'security'}>
-      <Panel title={t("Sign-in methods")} className="profile-signin">
-        <div className="list-row"><span className="tile-icon"><ScanFace size={19} aria-hidden /></span>
-          <div className="row-copy"><strong>{t('21ID Face ID')}</strong><span>{student.face_enrolled ? (faceAvailable ? t('Enabled for sign-in') : t('Enrolled; sign-in unavailable')) : faceAvailable ? t('Camera-based sign-in') : facePractice ? t('Camera practice') : t('Unavailable')}</span></div>
-          {student.face_enrolled ? <Button onClick={() => setFaceDialog('remove')} disabled={busy}>{t('Remove')}</Button> : <Button onClick={() => setFaceDialog('intro')}>{faceAvailable ? t('Set up') : facePractice ? t('Try practice') : t('View options')}</Button>}
+  return <div className="settings">
+    <Heading title={t('Profile')} />
+    <div className="settings-sections">
+      <Panel>
+        <div className="profile-identity">
+          <button type="button" className="profile-photo" aria-label={t('Change photo')} onClick={() => setPhotoOpen(true)}>
+            <Avatar url={student.photo_url} nickname={student.nickname} /><span aria-hidden><Camera size={15} /></span>
+          </button>
+          <div><h2>{fullName || student.nickname}</h2><span className="muted">{student.nickname}</span><span className="chip verified"><BadgeCheck size={15} aria-hidden />{t('Verified student')}</span></div>
+          <Button icon={Pencil} onClick={() => setEditing(true)}>{t('Edit')}</Button>
         </div>
-        {student.face_enrolled && <RoomFaceSetting />}
-        {student.telegram_linked === false && <div className="list-row"><span className="tile-icon"><Send size={19} aria-hidden /></span><div className="row-copy"><strong>Telegram</strong><span>{t('Link your Telegram account to sign in with the bot.')}</span></div><TelegramLink account={student.id} /></div>}
+        <dl className="facts">
+          <div><dt>{t('Campus')}</dt><dd>{student.campus || '—'}</dd></div>
+          <div><dt>{t('Wave')}</dt><dd>{student.wave || '—'}</dd></div>
+          <div><dt>{t('Tribe')}</dt><dd>{tribeName || '—'}</dd></div>
+          <div><dt>{t('ISIC number')}</dt><dd>{student.isic || t('Not set')}</dd></div>
+        </dl>
       </Panel>
-      <BlockedList key={`blocks-${student.id}`} account={student.id} />
-      <AppInvitationPreference key={`invites-${student.id}`} account={student.id} />
+      <ContactsPanel student={student} reload={reload} />
+      <Panel title={t('Public profile')}>
+        <ul className="todo"><LinkRow href={settingsHref('public-profile')} icon={Globe} title={enabled ? t('Published') : t('Not published')}
+          detail={enabled && url ? url.replace('https://', '') : t('Nobody can open this page yet.')} /></ul>
+      </Panel>
+      <Panel title={t('Sign-in and security')}>
+        <ul className="todo">
+          {(faceAvailable || student.face_enrolled) && <LinkRow href={settingsHref('security')} icon={ScanFace} title={t('21ID Face ID')} detail={!student.face_enrolled ? t('Not set up') : faceAvailable ? t('Set up. You can sign in with your face.') : t('Enrolled; sign-in unavailable')} />}
+          {(hardware || passkeys > 0) && <LinkRow href={settingsHref('security')} icon={Fingerprint} title={t('Device passkeys')} detail={passkeys ? t('Added: {count}', { count: passkeys }) : t('Not set up')} />}
+          <LinkRow href={settingsHref('security')} icon={MessageCircle} title="Telegram" detail={student.telegram_linked === false ? t('Not linked') : t('Linked')} />
+          <LinkRow href={settingsHref('security')} icon={Smartphone} title={t('Devices')} detail={t('Signed in: {count}', { count: student.devices.length })} />
+        </ul>
+      </Panel>
+      <Panel><ul className="todo"><LinkRow href={settingsHref('preferences')} icon={Settings} title={t('Settings')} detail={t('Language, theme, accounts and apps')} /></ul></Panel>
     </div>
-    {faceDialog === 'intro' && <FaceIntro available={faceAvailable} practice={facePractice} tryCamera={()=>setFaceDialog('practice')} nickname={student.nickname} photo={student.photo_url} start={() => setFaceDialog(faceAvailable ? 'capture' : 'practice')} close={closeFace} />}
-    {faceDialog === 'practice' && facePractice && <FacePractice close={closeFace} />}
-    {faceDialog === 'capture' && faceAvailable && <Dialog title={t("Set up Face ID")} close={closeFace}><FaceCapture nickname={student.nickname} enroll account={student.id} cancel={closeFace} reauthenticate={() => setFaceDialog('reauthenticate')} complete={async () => { await reload(); closeFace() }} /></Dialog>}
-    {faceDialog === 'reauthenticate' && faceAvailable && <Dialog title={t('Confirm it’s you')} close={closeFace}>
-      <ErrorMessage>{t(reauthError)}</ErrorMessage>
-      {window.Telegram?.WebApp?.initData
-        ? <Button icon={Send} onClick={() => { void reauthenticate({ init_data: window.Telegram!.WebApp!.initData }) }}>{t('Confirm with Telegram')}</Button>
-        : <TelegramLogin signIn={widgetReauthenticate} />}
-      <EmailSignIn nickname={student.nickname} complete={async () => setFaceDialog('capture')} />
-    </Dialog>}
-    {faceDialog === 'remove' && <Dialog title={t("Remove Face ID?")} close={closeFace}><p className="muted">{t('You’ll need to set up Face ID again before you can sign in with your camera.')}</p><ErrorMessage>{error}</ErrorMessage><div className="dialog-actions"><Button onClick={closeFace}>{t('Cancel')}</Button><Button variant="danger" disabled={busy} onClick={async () => { if (await save('/face', 'DELETE')) closeFace() }}>{busy ? t('Removing…') : t('Remove Face ID')}</Button></div></Dialog>}
-    {editing && <Dialog title={t("Edit profile")} close={() => setEditing(false)}><form className="form" onSubmit={update}>
+    {editing && <Dialog title={t('Personal information')} close={() => setEditing(false)}><form className="form" onSubmit={update}>
       <div className="field-grid"><label>{t('Given name')}<input name="name" autoComplete="given-name" maxLength={80} defaultValue={student.name} /></label><label>{t('Surname')}<input name="surname" autoComplete="family-name" maxLength={80} defaultValue={student.surname} /></label></div>
       <label>{t('ISIC number')}<input name="isic" pattern="[A-Za-z0-9 \-]{1,32}" title={t('Letters, digits, spaces or hyphens')} maxLength={32} defaultValue={student.isic} /></label>
+      <p className="muted">{t('Campus, wave and tribe come from School 21 and cannot be changed here.')}</p>
       <ErrorMessage>{error}</ErrorMessage>
       <Button type="submit" variant="primary" disabled={busy}>{busy ? t('Saving…') : t('Save changes')}</Button>
     </form></Dialog>}
-    {photoOpen && <Dialog title={t('Change profile photo')} close={() => setPhotoOpen(false)}><PhotoPicker save={save} busy={busy} error={error} done={photoSaved} /></Dialog>}
+    {photoOpen && <Dialog title={t('Change profile photo')} close={() => setPhotoOpen(false)}><PhotoPicker save={save} busy={busy} error={error} done={() => setPhotoOpen(false)} /></Dialog>}
+  </div>
+}
+
+export function PublicProfilePage({ student }: { student: Student }) {
+  const t = useT()
+  return <>
+    <a className="back-link" href={settingsHref('profile')}><ArrowLeft size={17} aria-hidden />{t('Profile')}</a>
+    <Heading title={t('Public profile')} />
+    <div className="settings-sections"><PublicProfileManager student={student} /></div>
   </>
 }
