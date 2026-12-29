@@ -53,12 +53,10 @@ describe('face retry', () => {
     expect(problem.retry).toEqual(retry)
     expect(problem.tips.length).toBeGreaterThan(0)
     expect(problem.blocked).toBe(false)
-    expect(problem.reauth).toBe(false)
   })
 
   it('honours the server wait, asks to sign in again and stops after too many failures', () => {
     expect(faceProblem(new RequestError(429, 'slow', 'rate_limited', { retry_after: 12 })).waitSeconds).toBe(12)
-    expect(faceProblem(new RequestError(428, 'again', 'reauth_required')).reauth).toBe(true)
     expect(faceProblem(new RequestError(429, 'no', 'too_many_failures')).blocked).toBe(true)
   })
 })

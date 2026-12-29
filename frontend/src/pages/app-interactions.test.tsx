@@ -48,9 +48,10 @@ describe('student app request controls', () => {
 
 describe('Face ID consent controls', () => {
   const callbacks = { start: vi.fn(), close: vi.fn() }
+  const terminals = { on: true, change: vi.fn(), error: '', retry: vi.fn() }
 
   it('exposes separate accessible controls for consenting and starting practice', () => {
-    const consent = renderToStaticMarkup(<FaceIntro {...callbacks} available />)
+    const consent = renderToStaticMarkup(<FaceIntro {...callbacks} available terminals={terminals} />)
     const practice = renderToStaticMarkup(<FaceIntro {...callbacks} practice />)
 
     expect(consent).toContain('aria-label="Agree to use Face ID" aria-describedby="face-consent-note"')
@@ -59,12 +60,14 @@ describe('Face ID consent controls', () => {
     expect(practice).toContain('aria-label="Start camera practice" aria-describedby="face-consent-note"')
     expect(practice).not.toContain('Agree to use Face ID')
     expect(callbacks.start).not.toHaveBeenCalled()
+    // No consent before the student can see the switch it covers.
+    expect(renderToStaticMarkup(<FaceIntro {...callbacks} available terminals={{ ...terminals, on: undefined }} />)).not.toContain('Agree to use Face ID')
   })
 
-  it('links to Devices when Face ID and practice are unavailable', () => {
+  it('links to Security when Face ID and practice are unavailable', () => {
     const html = renderToStaticMarkup(<FaceIntro {...callbacks} />)
 
-    expect(html).toContain('href="/devices"')
+    expect(html).toContain('href="/settings/security"')
     expect(html).not.toContain('face-slide-knob')
   })
 })

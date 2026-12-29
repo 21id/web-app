@@ -13,6 +13,8 @@ describe('student deep links', () => {
     expect(startPath('/', '', 'student_../admin')).toBe('/')
     expect(startPath('/', '', 'student_toolongname')).toBe('/')
     expect(startPath('/card', '', 'student_sample')).toBe('/card')
+    expect(startPath('/signin', '')).toBe('/')
+    expect(startPath('/signin', '?challenge=abc')).toBe('/signin')
     expect(studentNickname('/students/sample/extra')).toBeUndefined()
   })
 

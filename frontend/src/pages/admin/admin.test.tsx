@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RequestError } from '../../api'
+import { errorCodes } from '../../locales/errors'
 import { apiPath, auditPath, decision, followSync, readQuery, studentFilterKeys, writeQuery } from '../../api-admin'
 import type { StudentDetails, SyncJob } from '../../api-admin'
 import { AppChanges, Permissions, ReviewActions } from './apps'
@@ -131,9 +132,9 @@ describe('focus after a confirmed action', () => {
 })
 
 describe('denied and stale sessions', () => {
-  it('asks to sign in again when the server wants a recent sign-in', () => {
-    const html = renderToStaticMarkup(<Failure error={new RequestError(428, 'x', 'recent_sign_in_required')} />)
-    expect(html).toContain('Sign in again')
+  it('says that nothing was changed when the admin did not confirm who they are', () => {
+    const html = renderToStaticMarkup(<Failure error={new RequestError(428, errorCodes.recent_sign_in_required, 'recent_sign_in_required')} />)
+    expect(html).toContain('Nothing was changed. To do this, confirm it’s you.')
   })
 
   it('shows a permission state instead of a retry for a refused page', () => {

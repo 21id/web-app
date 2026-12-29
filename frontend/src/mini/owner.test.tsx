@@ -38,9 +38,21 @@ afterEach(async () => {
   calls = []
 })
 
+describe('CLI quick start', () => {
+  it('installs from source: no command may fetch a package from a registry', async () => {
+    await act(async () => root.render(<MiniOwner id="a1" account="me" />))
+    await settle()
+    const commands = [...host.querySelectorAll('pre')].map(node => node.textContent).find(text => text!.includes('21id login'))!
+    expect(commands).toContain('git clone https://github.com/21id/serverless\ncd serverless && bun install\ncd packages/cli && bun link')
+    expect(commands).toContain('21id init my-app --app a1')
+    expect(commands).not.toMatch(/(add|i|install|x) (-\S+ )*(21id|@21id)|bunx|npx|brew|curl/)
+    expect(host.querySelector('a[href="https://docs.21id.uz/en/cli-sdk/cli#install"]')).toBeTruthy()
+  })
+})
+
 describe('pending change of a live app', () => {
   it('shows both states to the owner and rolls back only after confirmation', async () => {
-    await act(async () => root.render(<MiniOwner id="a1" name="Demo" account="me" />))
+    await act(async () => root.render(<MiniOwner id="a1" account="me" />))
     await settle()
     expect(host.textContent).toContain('Live')
     expect(host.textContent).toContain('Changes waiting for review')
@@ -56,6 +68,8 @@ describe('pending change of a live app', () => {
     await settle()
     expect(host.textContent).toContain('next-name')
     await press('Approve')
+    expect(calls.some(call => call.method === 'POST')).toBe(false)
+    await press('Confirm')
     expect(calls.find(call => call.method === 'POST')?.body).toMatchObject({ decision: 'approve', revision: 'r2' })
   })
 })

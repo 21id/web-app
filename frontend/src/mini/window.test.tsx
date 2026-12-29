@@ -63,6 +63,9 @@ describe('consent', () => {
   it('shows what is asked and frames nothing until the student allows it', async () => {
     await open('/mini/demo')
     expect(host.textContent).toContain('Why the app needs it: Sends receipts')
+    // Opening an app has one list; only adding a widget splits it.
+    expect(host.querySelector('.consent-box legend')?.textContent).toBe('Optional')
+    expect(host.querySelector('.consent-group')).toBeNull()
     expect(frame()).toBeNull()
     await press('Allow and open')
     // An optional permission starts unchecked, so allowing straight away declines it.
@@ -118,6 +121,49 @@ describe('app window', () => {
     expect(location.pathname).toBe('/mini/demo')
     await act(async () => back!())
     await settle()
+    expect(frame()).toBeNull()
+  })
+})
+
+describe('a page asked for by a widget', () => {
+  it('launches at that page once, and refuses an answer for another origin', async () => {
+    granted = true
+    sessionStorage.setItem('21id:open-path', JSON.stringify({ slug: 'demo', path: '/peers' }))
+    await open('/mini/demo')
+    expect(calls.find(call => call.path.endsWith('/launch'))?.body).toEqual({ lang: 'en', path: '/peers' })
+    expect(sessionStorage.getItem('21id:open-path')).toBeNull()
+    expect(frame()).not.toBeNull()
+  })
+
+  it('launches as before without one, and drops an address in its place', async () => {
+    granted = true
+    sessionStorage.setItem('21id:open-path', JSON.stringify({ slug: 'demo', path: '//evil.example' }))
+    await open('/mini/demo')
+    expect(calls.find(call => call.path.endsWith('/launch'))?.body).toEqual({ lang: 'en' })
+  })
+
+  it('opens the start page when the server refuses the path', async () => {
+    const bodies: unknown[] = []
+    sessionStorage.setItem('21id:open-path', JSON.stringify({ slug: 'demo', path: '/peers' }))
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (url.startsWith('/api/mini-apps?')) return json(200, { items: [app] })
+      const body = JSON.parse(init.body as string) as { path?: string }
+      bodies.push(body)
+      return body.path ? json(422, { message: 'x' }) : json(200, { url: app.url, data: 'signed' })
+    })
+    await open('/mini/demo')
+    expect(bodies).toEqual([{ lang: 'en', path: '/peers' }, { lang: 'en' }])
+    expect(frame()?.getAttribute('src')).toBe(app.url)
+  })
+
+  it('does not frame another origin than the app has', async () => {
+    granted = true
+    const answer = app.url
+    sessionStorage.setItem('21id:open-path', JSON.stringify({ slug: 'demo', path: '/peers' }))
+    app.url = 'https://evil.example/peers'
+    vi.stubGlobal('fetch', async (url: string) => json(200, url.startsWith('/api/mini-apps?') ? { items: [{ ...app, url: answer }] } : { url: 'https://evil.example/peers', data: 'signed' }))
+    await open('/mini/demo')
+    app.url = answer
     expect(frame()).toBeNull()
   })
 })
