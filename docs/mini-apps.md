@@ -10,6 +10,15 @@ Editing an approved mini-app does not take it offline: the edit waits as a pendi
 change with its own revision. Approval swaps it in, rejection drops it. A special grant
 is removed only when an approved change alters the source or address.
 
+A hosted app signs direct visitors in from `https://<slug>.21app.uz/` and its verified
+custom domains; these are registered in Hydra
+[automatically](operations.md#sign-in-addresses-of-apps). Approval of the mini-app also
+adds its ordinary scopes to the app's OAuth client.
+
+`messages.send` in the runtime API can answer `409 recipient_refused` (the student
+turned app messages off) or `429 rate_limited`; see
+[app messages](issuance-and-apps.md#applications-templates-and-identifiers).
+
 The docs console and the `21id` CLI (`CLI_CLIENT_ID`) manage apps with `apps:manage`
 under `/api/v1/apps`, including `/{id}/mini` (read) and `/{id}/domains`.
 
@@ -52,12 +61,47 @@ app under `/api/apps/{id}/mini/`, and can roll back after a recent sign-in. web-
 access and then calls the host (`MINI_HOST_URL`, `HOST_INTERNAL_TOKEN`); if the host does
 not answer the route returns `503 hosting_unavailable`.
 
+## Widgets
+
+An app can add up to six widgets to the student's main screen. They are listed under `widgets` in
+`21id.json`; `serverless/examples/widget` is a working example, and `21id dev` shows them at `/widgets`.
+
+- Each new or changed widget needs a review. Students keep the last approved version meanwhile.
+  A deploy that does not touch a widget needs no new review for it.
+- A widget runs in a closed frame: no storage, cookies or access to the portal, and requests to other
+  servers are refused. It gets its data as messages through `@21id/app/widget`.
+- A widget folder may hold pages, `.js`, `.mjs`, `.css`, `.json`, `.map`, `.txt`, images and fonts. A page
+  may not have frames, links other than stylesheets, or `<meta http-equiv>`. `21id deploy` refuses the rest
+  and names the file.
+- `innerHTML` works; `outerHTML`, `insertAdjacentHTML`, `document.write`, frames and customized built-in
+  elements do not. In Safari, a link to `#part` of the page closes the widget: use a button.
+
+How strong the isolation is: the browser enforces the policy headers, and a script of ours adds
+further limits where a browser has none. It is not a guarantee, so a reviewer still reads the code of
+every widget. After a change to the frame, run `bun run test:browser` in the serverless repository.
+
+- A widget without its own colours follows the student's theme. In Safari this needs
+  `connectWidget` from the SDK. Your own CSS or `color-scheme` meta wins. If you set a text colour,
+  set a background too.
+- 21ID asks the app's server for the data, with a one-minute session limited to the widget's scopes. The
+  answer is JSON up to 64 KB within 5 seconds, and is kept for `refresh_seconds` (60 at least).
+- An app on its own server deploys only the widget files. Its address must answer over HTTPS on port 443
+  without redirects.
+- The marketplace shows `demo` from the manifest and never calls the app.
+- Suspending or hiding the app hides its widgets at once.
+
+Deploy web-app before the apps host: the host reports widgets to `/api/internal/mini/widgets`.
+
+`21app.uz` shows our own directory app. Run `python -m web21.manage directory <APP_ID>`, then set
+`DIRECTORY_SLUG=directory` for both web-app and the host.
+
 ## Custom domains
 
 The developer adds `TXT _21id.<domain> = 21id-verify=<token>` and points the domain to
 `<slug>.21app.uz`. Several apps may claim a name; only the one DNS proves holds it, and a
-new proof replaces a holder whose token is gone. 21ID re-checks daily and removes a domain
-that fails for 7 days. `21id.uz`, `21app.uz`, `21-school.*` and country public suffixes are
+new proof replaces a holder whose token is gone. 21ID re-checks daily, and a failing domain every
+hour. After 24 hours of confirmed missing TXT proof the domain is no longer a sign-in address; DNS
+that does not answer does not count. A domain that fails for 7 days is removed. `21id.uz`, `21app.uz`, `21-school.*` and country public suffixes are
 refused.
 
 ## Short names and the CLI

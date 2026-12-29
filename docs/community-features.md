@@ -11,16 +11,13 @@
   has `name` (1–100 characters), `kind` (`project`, `campus`, `tribe`, `other`)
   and up to 1,000 unique, existing `community_ids`. These are administrative
   labels, not Telegram groups, memberships or grants of access.
-- Useful-chat listing is explicit opt-in through community settings:
-  `listed=true`. Missing `listed` is hidden, even for global operators;
-  `is_public` and administrative group membership do not substitute for listing
-  consent. `GET /api/peers/useful` requires sign-in and lists opted-in communities
-  globally, under each assigned administrative group's nonblank name, or under
-  the community's nonblank fallback `category` (at most 80 characters) when no
-  named group applies. Without either label, the community is omitted.
-  Each chat contains community ID, title and a nullable/omitted `url`: only a
-  validated public `https://t.me/<username>` permalink is returned, never an
-  invitation URL, Telegram ID or member list.
+- `visibility` (`public` or `private`) is the only publication switch; see
+  [visibility, links and logos](#visibility-links-and-logos). `GET /api/peers/useful`
+  requires sign-in and lists the communities the student may see under each assigned
+  administrative group's nonblank name, or under the community's nonblank fallback
+  `category` (at most 80 characters) when no named group applies. Without either
+  label, the community is listed under "Other communities". Lists never carry a
+  private link, Telegram ID or member list.
 - Signed-in students can search each other; every verified student is listed. Sharing
   settings and blocks govern contacts only. `GET /api/directory` matches a nickname
   prefix, an exact Telegram ID or `@username` (not offered to OAuth apps) or a published name, filters by campus, wave, tribe and `parallel`
@@ -37,14 +34,57 @@
   in total per 24 hours. Paused senders are refused.
 - `/api/me/contacts`, `/api/me/blocks` and `/api/me/security-events` manage the
   student's own sharing, blocks and history.
-- `GET /api/communities/search` searches listed communities by title, category and
-  description. `POST /api/communities/suggestions` stores a suggestion for admin
+- `GET /api/communities/search` searches the communities the student may see by title,
+  category and description. `POST /api/communities/suggestions` stores a suggestion for admin
   review, at most 5 per 24 hours.
 - `GET /api/peers/chats` returns only the caller's recorded current memberships:
   community ID, title and optional recorded join time. Telegram delivers new
   membership events, not an importable full roster. Old/unobserved memberships
   and join dates cannot be reconstructed; this is not an authoritative Telegram
   roster. Administrative group labels never manufacture membership.
+
+## Visibility, links and logos
+
+| | Public | Private |
+| --- | --- | --- |
+| In the lists (portal, bot, search) | Everyone signed in | Current members, owner, managers and global operators |
+| Campus counts | Counted | Not counted |
+| Telegram link | Everyone signed in | Current members, owner and managers |
+
+A community without `visibility` is private. A community the student may not see
+answers `404 community_not_found`, the same as an unknown one.
+
+List entries carry `visibility`, `logo_url`, `link` and `url`. `link` is `open` (this
+student may read it), `request` (a link exists, but this viewer may not read it) or
+`none`. `url` is set only for a public community. A private link is returned by one
+endpoint and never appears in lists, search, public pages or audit entries:
+
+| Endpoint | Who | Body |
+| --- | --- | --- |
+| `GET /api/communities/{id}/link` | Public: any signed-in student. Private: members, owner, managers | |
+| `POST /api/communities/{id}/visibility` | Owner or global operator | `{visibility, revision}` |
+| `PUT /api/communities/{id}/telegram-link` | Owner or global operator | `{url, revision}`; `url: null` removes it |
+| `PUT` / `DELETE /api/communities/{id}/logo` | Owner, manager or global operator | multipart `file` |
+
+`GET .../link` answers `403 community_link_restricted` to a student who sees the
+community but may not read its link. A global operator who is not a member or manager
+gets the same answer for a private link. The other three answer
+`403 community_permission_required` to anyone else. `revision` comes from the
+community's detail or the previous change; a stale one answers `409 stale_revision`.
+
+A link is `https://t.me/<username>` or an invite (`https://t.me/+<INVITE>` or
+`https://t.me/joinchat/<INVITE>`), otherwise `422 invalid_telegram_link`. A public
+community accepts only the username form: an invite there, or making a community with
+an invite public, answers `422 private_link_on_public`. Anyone who gets an invite can
+join, so give non-members a [21ID join link](#owner-private-join-links), which checks
+each student. Making a community private does not revoke a link that was public.
+
+A logo is a JPEG, PNG or WebP up to 5 MB. It is re-encoded as JPEG (transparent areas
+become white), stored under `profiles/icons/communities/` and served to signed-in
+students who may see the community, at `/api/icons/communities/{name}`.
+
+In Telegram, `/set_join_link` applies the same link rules. Existing communities get
+`visibility` from the [community migration](operations.md#community-visibility-and-preferences).
 
 ## Owner-private join links
 
@@ -122,7 +162,7 @@ are incremental privileges in addition to existing application permissions:
 | `web_school_tribe_memberships` | `find`, `insert`, `update` | `find` |
 | `web_tribes` | `find`, `insert`, `update` | None for these features |
 
-Existing portal `chat` read/update permissions cover listing settings; `user`
+Existing portal `chat` read/update permissions cover visibility, links and logos; `user`
 and `community_membership` reads cover peer and membership projections. Existing
 `admin_audit` insert permission records operator mutations. The bot also needs
 `chat` `update` permission to persist the first-attempt managed-link marker, in
@@ -141,7 +181,7 @@ runs `cards.indexes`: for these release features, the portal identity needs
 - `user_blocks`: unique `(user_id, blocked_kind, blocked_id)`;
 - `community_suggestions`: `(user_id, created_at descending)`;
 - `community_membership`: `(user_id, is_current)`;
-- `chat`: `(listed, category)`;
+- `chat`: `visibility`;
 - `web_tribes`: unique `(campus, name)`;
 - `web_school_tribe_memberships`: TTL `expires_at` (zero seconds);
 - `web_community_join_link_jobs`: `(community_id ascending, created_at descending)`.

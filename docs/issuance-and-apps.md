@@ -2,15 +2,31 @@
 
 This guide describes the local implementation. It does not authorize deployment, real payments, Telegram delivery, production data changes or credential exports. API shapes come from the FastAPI response models; `/api/openapi.json` is the generated contract.
 
-## Student checkout and pickup
+## Student order and pickup
 
-1. Open **Physical card**, update the profile photograph and full name, then explicitly approve the current print details. A changed profile version requires approval again. Digital-card activation is independent of purchasing a physical card.
-2. Choose an announced, open series and one of its configured pickup campuses. A verified linked account and a submitted or approved physical application with photograph, name and surname are required. The series controls capacity, price and the timezone-aware photo/name deadline.
-3. Read the externally supplied offer and accept its exact version. Operators must supply their own approved legal document; this guide supplies no offer text. The URL must be HTTPS, without credentials or fragment, and contain the immutable version as a complete path segment. Series terms have no update route. Orders retain their accepted URL and version.
-4. Checkout reserves capacity transactionally. `price_tiyin` is an integer taken from the series, not the browser or merchant item configuration; divide by 100 for UZS. A fiscal receipt item uses that same price and quantity 1.
+Ordering is not open to students: no offer document exists yet and live payments are off. Digital-card activation is independent of a physical card.
+
+1. The series link, `/physical?series=<SERIES_ID>`, shows the series, price, places left, deadline and offer link before sign-in (`GET /api/issuance/series/{id}`; a draft answers `404 series_not_found`). States are `draft`, `open`, `full` and `closed`.
+2. The student adds a card photo, separate from the profile photo, cropped to 3:4 and at least 600×800 (`PUT /api/issuance/photo`; `422 photo_too_small` or `photo_wrong_shape`), and sees a preview. The document number is assigned after payment.
+3. One button sends `POST /api/issuance/orders` with the pickup campus and the accepted offer version. It creates the application, reserves a place and opens the payment; an open order of the same series is returned instead of a new one. A verified linked account is required. Read the externally supplied offer and accept its exact version. Operators must supply their own approved legal document; this guide supplies no offer text. The URL must be HTTPS, without credentials or fragment, and contain the immutable version as a complete path segment. Series terms have no update route. Orders retain their accepted URL and version.
+4. The order reserves capacity transactionally. `price_tiyin` is an integer taken from the series, not the browser or merchant item configuration; divide by 100 for UZS. A fiscal receipt item uses that same price and quantity 1.
 5. Complete payment at the returned HTTPS checkout link. Returning to the page or selecting **Refresh** verifies payment with the provider; a browser redirect alone is not proof of payment. After confirmed payment, the order exposes the provider payment/receipt page at `https://checkout.multicard.uz/check/<PAYMENT_UUID>`.
 
 If creation is uncertain, the order remains reserved with an unknown payment state. Do not create a second payment: reconciliation must resolve the original request. Receipt links and payment identifiers are not authentication credentials.
+
+An unpaid order can be cancelled, which returns its place in the series. `can_cancel` says whether the student may do it, `expires_at` when a still unpaid order is cancelled, and `needs_refund` that money arrived after cancellation. See [card orders](operations.md#card-orders).
+
+The order page shows a timeline: ordered, paid, photo, printed, handed over.
+
+### Photo review
+
+A new order has `photo_status: "pending"`, and every change of the details sets it back. An operator approves or rejects a paid, unprinted card with `POST /api/admin/issuance/orders/{id}/photo`. A rejection needs a reason, keeps the order and payment, tells the student, and lets them replace the photo even after the deadline. Printing and the export need `approved`. An order without a status (made by the removed `POST /api/issuance/checkout`) counts as `pending`: it is printed only after an operator approves it. Cards already printed or handed over are not changed.
+
+### Series and fulfillment
+
+`POST /api/admin/issuance/series/{id}/open` opens the link without a message and `.../close` stops new orders. `announce` also opens a series and messages the audience once; `GET .../audience` counts it first, and `announce` with another `expected` number answers `409 audience_changed`. Messages about orders and announcements carry only identifiers: the bot words them when it sends and links to the order page.
+
+`POST /api/admin/issuance/orders/bulk` moves up to 100 orders to one status, each in its own transaction. `POST /api/admin/issuance/series/{id}/print-export` returns a zip of `cards.csv` and photos, 100 approved paid cards at a time (`X-Next-After` continues). It needs a recent sign-in and a passed details deadline, and is audited.
 
 Approve photo/name changes before the series deadline. Fulfillment proceeds `paid → bought → printed → delivered`. An operator prepares the physical UID while the order is bought and completes Vault binding before printing. Printing is blocked until the deadline has passed and provisioning is complete. The UID is published in order responses only at printed/delivered; preparation is not publication. Delivery does not activate a credential or change digital-card state. Pickup is restricted to the campuses offered by that series, not arbitrary delivery addresses.
 
@@ -27,9 +43,7 @@ For a separately authorized merchant environment, configure:
 
 Use disposable local Mongo with transaction support and synthetic users, orders, portraits and payment responses. Keep bot/outbox delivery workers disconnected from real Telegram credentials. Existing synthetic coverage lives in `tests/test_issuance.py`, `tests/test_issuance_keys.py`, `tests/test_physical_applications.py` and `tests/test_app_notifications.py`; frontend interaction coverage is under `frontend/src/pages/`. Running a live checkout is not a local smoke test.
 
-## Artwork and announcement preview
-
-The announcement image is the fixed public asset `frontend/public/issuance-preview.png`, served at `/issuance-preview.png`. The operator confirmation preview uses the same path. Replace it with a deliberately synthetic banner, preserving the path; never put a real student's portrait, name, number or UID in this public asset.
+## Artwork
 
 Card artwork is editable SVG source: `frontend/public/card-front.svg` and `card-back.svg` are public assets; the live card renderer imports `frontend/src/assets/isic-front.svg` and `isic-back.svg`. Preserve renderer field hooks when customizing live templates. Keep SVGs self-contained, without scripts or external tracking/resources. A changed public SVG does not automatically update a separately imported live-card template.
 
@@ -49,9 +63,9 @@ Use the app's sandbox token to obtain synthetic `/api/test/userinfo` data. Token
 
 An approved application owner can submit and list notification templates at `/api/apps/{app_id}/notification-templates`. Templates start pending; operators approve, reject or revoke them. Only literal `{{identifier}}` substitutions are accepted, not expressions, loops or markup execution. Declared fields must exactly match placeholders. Each send must supply exactly those fields with the approved scalar types, string lengths and finite numeric bounds; extra fields, missing values and invalid types fail validation.
 
-Sending uses `POST /api/app-notifications/send` with an active bearer issued to the approved production client **and its owner subject**. A portal session, arbitrary client token or tester token is insufficient. Supply `template_id`, recipient nickname, `values` and a UUID `idempotency_key`. Reuse the key only for an identical request; changing its payload returns a conflict. Accepted means accepted for processing, not delivered. Unknown, unverified, opted-out or quota-limited recipients deliberately receive the same accepted response. Current limits are 100 notices per app/day and 3 per app/recipient/day.
+Sending uses `POST /api/app-notifications/send` with an active bearer issued to the approved production client **and its owner subject**. A portal session, arbitrary client token or tester token is insufficient. Supply `template_id`, recipient nickname, `values` and a UUID `idempotency_key`. Reuse the key only for an identical request; changing its payload returns a conflict. Accepted means accepted for processing, not delivered. Unknown, unverified, blocking or quota-limited recipients deliberately receive the same accepted response. Current limits are 100 notices per app/day and 3 per app/recipient/day.
 
-Contact invitations default off: the student explicitly changes `app_invites_opt_in` through `/api/app-notifications/preference`. This preference does not affect the student directory, which has no opt-in: signed-in students see nickname, campus, wave, core/intensive, tribe and photo of verified searchable students, and contacts only as the owner shares them (see [community features](community-features.md)). It never exposes email, Telegram ID or internal user IDs; revoking verification removes a student from it. Never scrape rosters or use accepted notification responses to infer membership.
+App messages are on by default. The student turns them off in the portal or the bot (`app_messages: false` through `PATCH /api/app-notifications/preference`); an earlier `app_invites_opt_in: false` still counts as off. Sending to such a student answers `409 recipient_refused`, also for `/api/v1/messages` and mini-app `messages.send`: do not retry, and offer another way to reach them. The refusal uses no quota, but after 60 refused sends in an hour the app gets `429 rate_limited` with `retry_after`. This preference does not affect the student directory, which has no opt-in: signed-in students see nickname, campus, wave, core/intensive, tribe and photo of verified searchable students, and contacts only as the owner shares them (see [community features](community-features.md)). It never exposes email, Telegram ID or internal user IDs; revoking verification removes a student from it. Never scrape rosters or use accepted notification responses to infer membership.
 
 ## Narrow access and key handling
 

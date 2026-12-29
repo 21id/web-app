@@ -26,6 +26,35 @@ No new login or linking endpoint is needed. Applications receive **no captures, 
 
 This section replaces older statements here about recorded clips, four head turns, FFmpeg and tmpfs. Sign-in submits up to 16 JPEG photos with one small turn (two at setup). Also required: `FACE_ANTISPOOF`, `FACE_ANTISPOOF_SHA256`, `FACE_ANTISPOOF_WIDE`, `FACE_ANTISPOOF_WIDE_SHA256` (MiniFASNet V2 and V1SE, see `.env.example`). The portal asks for consent once, before setup; choosing Face ID at sign-in opens the camera and starts the check without another question. Without a nickname `/api/face/start` searches consenting students and `/api/face/confirm` asks "Is this you?".
 
+## Terminals and door cameras
+
+Recognition at terminals is **on by default for a new Face ID setup**. The setup screen has a switch, and the portal sends what the student saw as `room` in `POST /api/face/start` with `enroll`. Without `room` (a page without the switch) recognition stays off and the older consent version is recorded. The student turns it off there or later under Settings → Security (`DELETE /api/face/room`; `PUT` turns it on). The explicit choice is stored: the portal starts the switch off after an earlier "off", also after removing Face ID, and replacing the reference does not change the switch. `GET /api/face/room` answers `enabled`, `enrolled` and `choice` (`on`, `off` or `null`).
+
+Students enrolled earlier **without** the switch stay off, because "never turned on" and "turned off" cannot be told apart. The consent version is now 3; enrollments made under version 2 stay valid for sign-in. The default alone opens no door: the operator switch `FACE_ROOM_STANDALONE`, the caller's roster and the head-turn check are unchanged. Default-on recognition uses biometric data, so releasing it is part of the acceptance decision.
+
+### Door cameras that approve on their own
+
+`FACE_ROOM_STANDALONE` is off by default. When on, a door camera that sends frames to `POST /api/room-identity/frame` can approve without a phone. One attempt starts from a face that looks ahead, asks for three head turns in a random order with both sides, expects the face to look ahead again between them (the answer is `idle` meanwhile), and applies the same passive liveness checks as face sign-in to all its frames. The match threshold grows with the size of the roster. A missing model or a failing check denies. An attempt is limited to 25 seconds and 100 frames. Every attempt that is not approved starts a 5-second cooldown for the camera and the matched student. A wrong turn, a replayed frame or a failed liveness check doubles the student's wait each time, up to 5 minutes; an attempt that was only abandoned never does. A blocked student's attempts on other cameras end too. Cooldowns are held in memory and end with an API restart.
+
+**Before you turn it on, test it with the real door camera** against presentation attacks and with real students, and check which way `left` and `right` go on that camera. These checks are not certified presentation-attack detection. Keep the switch off unless the test passes.
+
+A terminal that asks about one named student calls `POST /api/room-identity/resolve` with `Authorization: Bearer <TERMINAL_TOKEN>` (no `X-21ID` header) and `{"nickname": "<NICKNAME>", "purpose": "face", "app_id": "<CLIENT_ID>"}`; `app_id` is optional. Success returns `{subject, nickname}`.
+
+| Answer | When |
+| --- | --- |
+| `404 student_not_found` | No verified student with this nickname |
+| `403 student_blocked` | The student blocked this app (needs `app_id`) |
+| `409 face_not_enrolled` | Face ID is not set up |
+| `409 face_recognition_refused` | The student turned recognition off |
+| `429 rate_limited` | Over 10 checks a minute for one student or 120 in total; wait `retry_after` seconds |
+
+Do not show the reason on a shared or public screen: the person there is not identified, so
+it would tell a stranger about another student. The 21ID terminal service answers one neutral
+note for every refusal ("Camera check-in is not available for this booking. Scan the QR.");
+terminal developers should do the same. The device firmware that displays it is not released.
+
+A group scan (`POST /api/room-identity/frame` over a roster) never says why someone was not recognised: it answers `idle` or `denied` as before. Naming the reason there would identify a passer-by who refused.
+
 ## Preparing the local runtime without activating production
 
 The configuration is declared in `web21/config.py`; readiness and decoding are in `web21/face_engine.py`. Leave `FACE_ENABLED=false` until the applicable acceptance decision. Provision these prerequisites in the isolated candidate environment:

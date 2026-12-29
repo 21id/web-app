@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+- Deploy authorization answers 403 (`insufficient_scope`, `client_not_allowed`) to a valid token without the right, and 401 only to an invalid one.
+- Door cameras that approve on their own (`FACE_ROOM_STANDALONE`, off by default) require a face that looks ahead, three turns and a return to the front between them, run the liveness check, use a roster-sized threshold and cool down after every unfinished attempt. Test it against presentation attacks before turning it on.
+- `POST /api/issuance/checkout` is removed; use `POST /api/issuance/orders`. A card order is printed and exported only after its photo is approved, including older orders that have no review.
+- CSV exports keep names and other values from being read as formulas, also in `;` locales.
+- First sign-in opens a full-screen setup with one optional task per step. Profile is its own page (`/profile`), Settings holds preferences, security, accounts and apps, and earlier addresses redirect. `GET /api/me` answers `onboarding` and `passkeys`, `POST /api/onboarding/finish` closes it.
+- Adding an account that cannot be added (8 are linked, the sign-in expired, was cancelled or failed) returns to Settings, Accounts with a message instead of a raw error.
+- A custom domain that lost its TXT proof stops being a sign-in address after 24 hours instead of 7 days. A client created again after a suspension or a changed request no longer keeps a lost domain.
+- Apps can add widgets to the main screen. New: `GET/PUT/DELETE /api/me/dashboard`, `GET /api/public/widgets` with demo data, `POST /api/widgets/{id}/data`, and review for owners and administrators. Needs rights on `web_widgets`, `web_widget_data` and `web_dashboards`.
+- All settings are in one place, sign-out is always visible, an expired session opens a dialog instead of losing the page, and the card shows whether its public page is on.
+- A hosted app's address and its verified domains are registered for sign-in by themselves. Existing apps: `python -m web21.sync_clients`, then `--apply`.
+- Confirm your account again by email, passkey or Telegram without signing in again or losing linked accounts.
+- "End all sessions" and signing out this device now sign the browser out of every linked account; `POST /api/logout`.
+- Email codes say how many tries are left. `CAMPUS_NETWORKS` raises per-address limits on campus.
+- After a suspension is lifted, a confidential app is asked to create a new secret.
+- Communities are public or private, can have a logo, and a private Telegram link is shown only to its members and staff. Existing ones: `python -m web21.migrate_communities`, then `--apply`.
+- Terminals and door cameras recognise students by default after a new Face ID setup; earlier enrollments without the switch stay off.
+- Messages from apps are on by default and a refusal answers `recipient_refused`. Existing choices: `python -m web21.migrate_preferences`, then `--apply`.
+- Terminals can ask why one named student cannot be recognised (`POST /api/room-identity/resolve`).
+- Unpaid card orders can be cancelled and expire after 24 hours; a late payment is marked for refund.
 - The Face ID camera check starts by itself, both at sign-in and setup. Consent is asked once, before setup.
 - Each portal sign-in step is titled by its method, has one main action and leads back to the other methods; the school email code is sent in one step.
 - Face ID signs you in without typing a nickname and asks "Is this you?"; one small head turn replaces four, with an anti-spoofing check. Set up Face ID again to use it without a nickname.
