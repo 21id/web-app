@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { StudentCard } from './student'
+import { ActionFeedback, StudentCard } from './student'
 import type { StudentDetails } from './student'
 import { filterQuery, readFilters, StudentRows } from './directory'
 
@@ -22,6 +22,15 @@ describe('contact visibility', () => {
     expect(html).toContain('href="https://t.me/test_user"')
     expect(html).not.toContain('tel:')
     expect(html).not.toContain('href="javascript:')
+  })
+})
+
+describe('action feedback', () => {
+  it('links to the contacts when there is nothing to share yet', () => {
+    const html = renderToStaticMarkup(<ActionFeedback status="" error="Add a contact first." code="nothing_to_share" />)
+    expect(html).toContain('role="alert"')
+    expect(html).toContain('href="/profile#contacts"')
+    expect(renderToStaticMarkup(<ActionFeedback status="" error="Daily limit reached. Try again tomorrow." code="limit_reached" />)).not.toContain('href')
   })
 })
 

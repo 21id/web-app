@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { appBlock, createKey, disconnectApp, errorText, needsRecentSignIn, submitAction, validateAction } from '../api-platform'
+import { appBlock, createKey, disconnectApp, errorText, fetchScopes, submitAction, validateAction } from '../api-platform'
 import type { ActionInput, AppAction, ScopeInfo } from '../api-platform'
 import { ConnectedAppCard, connectedApps } from './connected-apps'
 import { ActionCard } from './developer-actions'
@@ -33,6 +33,14 @@ describe('consent preview and picker', () => {
   })
 })
 
+describe('permission list', () => {
+  it('leaves out what only an administrator or 21ID itself can have', async () => {
+    const row = { titles: {}, descriptions: {}, sensitive: false, locked: false, provider: null }
+    stubFetch(200, [{ ...row, id: 'email', admin_granted: false }, { ...row, id: 'school:students:read', admin_granted: true }, { ...row, id: 'apps:manage' }])
+    expect((await fetchScopes()).map(scope => scope.id)).toEqual(['email'])
+  })
+})
+
 describe('one-time secrets', () => {
   it('shows a new key once; the list only ever has the prefix', async () => {
     stubFetch(201, { id: 'k1', mode: 'test', prefix: '21key_test_ab', key: '21key_test_ab_full_value', created_at: '2026-01-01T00:00:00Z', last_used_at: null, revoked_at: null })
@@ -53,11 +61,6 @@ describe('protected and limited operations', () => {
     stubFetch(status, { code, message: 'server text' })
     return createKey('app-id', 'live', 'student').catch((error: unknown) => error)
   }
-
-  it('recognises a required fresh sign-in', async () => {
-    expect(needsRecentSignIn(await failure(428, 'recent_sign_in_required'))).toBe(true)
-    expect(needsRecentSignIn(await failure(429, 'too_many_keys'))).toBe(false)
-  })
 
   it('words a failed client secret for translation', async () => {
     expect(errorText(await failure(503, 'secret_unavailable'))).toContain('Could not set the client secret')

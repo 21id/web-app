@@ -34,7 +34,7 @@ describe('QR sign-in review', () => {
     const expired = renderToStaticMarkup(<QrOutcome outcome="expired" reset={vi.fn()} />)
     expect(expired).toContain('Code expired')
     expect(expired).not.toContain('Approve sign-in')
-    expect(renderToStaticMarkup(<QrOutcome outcome="used" reset={vi.fn()} />)).toContain('href="/devices"')
+    expect(renderToStaticMarkup(<QrOutcome outcome="used" reset={vi.fn()} />)).toContain('href="/settings/security"')
   })
 
   it('confirms that a denied device was not signed in', () => {

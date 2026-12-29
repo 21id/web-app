@@ -4,7 +4,8 @@ import type { Student } from '../api'
 import { ContactsFields, contactsPayload } from '../components/contacts-form'
 import type { Contacts } from '../components/contacts-form'
 import { CardIssueState, issueCard } from './card'
-import { CardSummary, PhotoStep } from './onboarding'
+import { CardPortrait } from './card-front'
+import { CardSummary } from './onboarding'
 import { EndSessionsDialog } from './profile-security'
 
 const buttons = vi.hoisted(() => new Map<string, () => unknown>())
@@ -21,20 +22,10 @@ const student = { id: 'student-id', nickname: 'sample', photo_url: '', card: nul
 const contacts: Contacts = { telegram: 'sample', phone: null, other: [], sharing: { telegram: 'students', phone: 'nobody', other: 'nobody' } }
 const respond = (body: unknown) => vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(body))))
 
-describe('skipped photo', () => {
-  it('offers to skip and moves on without saving anything', () => {
-    const save = vi.fn()
-    const next = vi.fn()
-    renderToStaticMarkup(<PhotoStep student={student} save={save} busy={false} error="" next={next} />)
-    buttons.get('Skip for now')!()
-    expect(next).toHaveBeenCalledOnce()
-    expect(save).not.toHaveBeenCalled()
-  })
-
+describe('card without a photo', () => {
   it('shows the issued card with initials', () => {
-    const html = renderToStaticMarkup(<CardSummary student={student} />)
-    expect(html).toContain('>SA<')
-    expect(html).toContain('It shows your initials until you add a photo.')
+    expect(renderToStaticMarkup(<svg><CardPortrait id="portrait" student={student} /></svg>)).toContain('>SA<')
+    expect(renderToStaticMarkup(<CardSummary student={student} />)).toContain('It shows your initials until you add a photo.')
   })
 })
 
@@ -43,7 +34,15 @@ describe('hiding Telegram', () => {
     const hidden: Contacts = { ...contacts, sharing: { ...contacts.sharing, telegram: 'nobody' } }
     expect(contactsPayload(hidden).sharing).toEqual({ telegram: 'nobody', phone: 'nobody', other: 'nobody' })
     const html = renderToStaticMarkup(<ContactsFields contacts={hidden} change={vi.fn()} />)
-    expect(html.slice(0, html.indexOf('</fieldset>'))).toContain('<option value="nobody" selected="">Private</option>')
+    expect(html.match(/<button[^>]*role="switch"[^>]*>/)?.[0]).toContain('aria-checked="false"')
+  })
+})
+
+describe('no Telegram username', () => {
+  it('offers no switch for what does not exist', () => {
+    const html = renderToStaticMarkup(<ContactsFields contacts={{ ...contacts, telegram: null }} change={vi.fn()} />)
+    expect(html).not.toContain('Who can see Telegram')
+    expect(html).toContain('Who can see your phone')
   })
 })
 
