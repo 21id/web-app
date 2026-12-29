@@ -49,10 +49,10 @@ export function SecurityHistory({ account }: { account: string }) {
   useEffect(() => { void load() }, [load])
   const section = useRef<HTMLDivElement>(null)
   const loaded = events !== undefined
-  // The bot links to /security: bring the history into view once it has its height.
-  useEffect(() => { if (loaded && window.location.pathname === '/security') section.current?.scrollIntoView() }, [loaded])
+  // The bot links to the history: bring the history into view once it has its height.
+  useEffect(() => { if (loaded && window.location.hash === '#history') section.current?.scrollIntoView() }, [loaded])
 
-  return <div ref={section} className="profile-wide"><Panel title={t('Security history')}>
+  return <div ref={section}><Panel title={t('Security history')}>
     <ErrorMessage>{t(error)}</ErrorMessage>
     {events ? <EventList events={events} /> : !error && <p role="status" className="muted">{t('Loading history…')}</p>}
     {error && <Button onClick={() => { void load(events && next || undefined) }} disabled={busy}>{t('Try again')}</Button>}
@@ -69,7 +69,7 @@ export function EndSessionsDialog({ save, busy, error, close }: { save: Save; bu
   </Dialog>
 }
 
-export function BlockedList({ account }: { account: string }) {
+export function BlockedList({ account, changed }: { account: string; changed: () => void }) {
   const t = useT()
   const [blocks, setBlocks] = useState<Block[]>()
   const [error, setError] = useState('')
@@ -91,6 +91,7 @@ export function BlockedList({ account }: { account: string }) {
     try {
       await api(`/me/blocks/${encodeURIComponent(id)}`, 'DELETE', undefined, account)
       setBlocks(previous => previous?.filter(block => block.id !== id))
+      changed()
     } catch (reason) {
       setError((reason as Error).message)
     } finally {
@@ -98,7 +99,7 @@ export function BlockedList({ account }: { account: string }) {
     }
   }
 
-  return <Panel title={t('Blocked')} className="profile-wide">
+  return <Panel title={t('Blocked students and apps')}>
     <ErrorMessage>{t(error)}</ErrorMessage>
     {!blocks ? error ? <Button onClick={() => setAttempt(value => value + 1)}>{t('Try again')}</Button> : <p role="status" className="muted">{t('Loading blocked list…')}</p>
       : blocks.length ? <ul className="item-list">{blocks.map(block => <Row key={block.id} icon={Ban} title={block.name} detail={block.kind === 'app' ? t('App') : t('Student')}>

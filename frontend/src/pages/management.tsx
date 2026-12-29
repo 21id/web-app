@@ -21,6 +21,7 @@ import { Messages } from './admin/messages'
 import { AdminOverview } from './admin/overview'
 import { SignInLog } from './admin/sign-ins'
 import { Tools } from './admin/tools'
+import { WidgetReview } from './admin/widgets'
 import './management.css'
 import './admin/console.css'
 
@@ -36,7 +37,7 @@ const sections = [
 
 const subsections: Record<'students' | 'apps' | 'cards' | 'settings', [ManagementRoute['page'], string, string][]> = {
   students: [['students', '/admin/students', 'Students'], ['sign-ins', '/admin/sign-ins', 'Sign-in log']],
-  apps: [['apps', '/admin/apps', 'Applications'], ['mini-apps', '/admin/apps/mini', 'Mini-apps']],
+  apps: [['apps', '/admin/apps', 'Applications'], ['mini-apps', '/admin/apps/mini', 'Mini-apps'], ['widgets', '/admin/apps/widgets', 'Widgets']],
   cards: [['cards', '/admin/cards', 'Review'], ['card-registry', '/admin/cards/registry', 'Registry'], ['card-series', '/admin/cards/series', 'Series'], ['card-setup', '/admin/cards/setup', 'Setup']],
   settings: [['settings', '/admin/settings', 'Notification review'], ['reports', '/admin/settings/reports', 'Reports'], ['audit', '/admin/settings/audit', 'Audit'], ['tribes', '/admin/settings/tribes', 'Tribes'], ['tools', '/admin/settings/tools', 'All tools']],
 }
@@ -44,7 +45,7 @@ const subsections: Record<'students' | 'apps' | 'cards' | 'settings', [Managemen
 function sectionOf(page: ManagementRoute['page']) {
   if (page === 'student' || page === 'sign-ins') return 'students'
   if (page === 'message') return 'messages'
-  if (page === 'mini-apps') return 'apps'
+  if (page === 'mini-apps' || page === 'widgets') return 'apps'
   if (page.startsWith('card-')) return 'cards'
   if (page === 'reports' || page === 'audit' || page === 'tribes' || page === 'tools') return 'settings'
   return page
@@ -74,6 +75,7 @@ export function Management({ student, route }: { student: Student; route: Manage
     communities: admin ? t('Communities') : t('My communities'),
     apps: admin ? t('Applications') : t('My applications'),
     'mini-apps': t('Applications'),
+    widgets: t('Applications'),
     students: t('Students'),
     student: t('Student'),
     cards: t('Cards'),
@@ -112,6 +114,7 @@ export function Management({ student, route }: { student: Student; route: Manage
       {page === 'sign-ins' && <SignInLog account={account} />}
       {page === 'tools' && <Tools account={account} />}
       {page === 'mini-apps' && <MiniAdmin account={account} />}
+      {page === 'widgets' && <WidgetReview account={account} />}
       {page === 'students' && <Students account={account} />}
       {page === 'student' && id && <StudentPage key={id} account={account} id={id} />}
       {page === 'cards' && <CardReview account={account} />}

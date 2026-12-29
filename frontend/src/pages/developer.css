@@ -1,8 +1,16 @@
 .developer-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 15px; align-items: start; }
 .developer-layout .application-form { max-width: none; }
-.wizard-steps { display: grid; grid-template-columns: repeat(4, minmax(0, auto)); gap: 6px; list-style: none; padding: 0; margin: 0 0 20px; }
+.wizard-steps { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; list-style: none; padding: 0; margin: 0 0 20px; }
 .wizard-steps li { display: grid; gap: 6px; border-top: 3px solid var(--line); padding-top: 8px; color: var(--muted); font-size: .78rem; font-weight: 730; overflow-wrap: anywhere; }
 .wizard-steps li[aria-current], .wizard-steps li[data-done] { border-color: var(--accent); color: var(--text); }
+.wizard-restored { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-bottom: 12px; color: var(--muted); font-size: .88rem; }
+.wizard-restored .text-button { width: auto; }
+.settings > .table-tools { margin-top: 16px; }
+/* One line per app; the name's link covers the row. */
+.app-row { position: relative; }
+.app-row strong a::after { content: ''; position: absolute; inset: 0; }
+.app-row .row-actions { position: relative; }
+.app-addresses { list-style: none; margin: 0; padding: 0; }
 .scope-group { display: grid; gap: 10px; }
 .scope-item { display: grid; gap: 8px; }
 .form .scope-item .check-row { align-items: flex-start; }
@@ -41,6 +49,11 @@
   .consent-preview { position: static; }
 }
 @media (max-width: 580px) {
+  /* Only the open step is named; the others keep their number. */
+  .wizard-steps { display: flex; }
+  .wizard-steps li { flex: 1; }
+  .wizard-steps li[aria-current] { flex: 3; }
+  .wizard-steps li:not([aria-current]) .wizard-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .scope-reason { padding-inline-start: 0; }
   .developer-layout .button { white-space: normal; }
 }

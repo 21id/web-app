@@ -1,16 +1,20 @@
 import { useEffect, useState } from 'react'
-import { ExternalLink, MessageCircle, Search, Settings } from 'lucide-react'
+import { ExternalLink, Search, Settings } from 'lucide-react'
 import { api } from '../api'
 import { Button, ErrorMessage } from '../components/ui'
 import { FilterSelect } from '../components/filter-select'
 import { useLocale, useT } from '../i18n'
 import type { Locale } from '../i18n'
 import { useCursorList, useDebounced } from '../use-cursor-list'
+import { linkKind, PrivateLink } from './communities-link'
+import { CommunityLogo } from './communities-logo'
+import { VisibilityChip } from './communities-publication'
+import type { Publication } from './communities-publication'
 import { SuggestCommunity } from './suggest-community'
 import './communities-hub.css'
 
 type Names = Partial<Record<Locale, string>> | null
-export interface Community { id: string; title: string; description?: string; category?: string | null; names?: Names; url?: string | null; campuses?: string[] | null }
+export interface Community extends Pick<Publication, 'visibility' | 'link' | 'url' | 'logo_url'> { id: string; title: string; description?: string; category?: string | null; names?: Names; campuses?: string[] | null }
 /** A row of /peers/useful, the source of the filter options. */
 export interface Group { category: string; names?: Names; kind?: string | null; chats: { campuses?: string[] | null }[] }
 interface Chat { id: string; title: string }
@@ -43,17 +47,17 @@ export function filterOptions(groups: Group[], locale: Locale) {
   }
 }
 
-const safeUrl = (url?: string | null) => !!url && /^https:\/\/t\.me\/[A-Za-z][A-Za-z0-9_]{4,31}$/.test(url) && url.slice(url.lastIndexOf('/') + 1).toLowerCase() !== 'joinchat'
-
-export function CommunityRows({ communities, mine }: { communities: Community[]; mine: ReadonlySet<string> }) {
+export function CommunityRows({ communities, mine, account }: { communities: Community[]; mine: ReadonlySet<string>; account: string }) {
   const t = useT()
   const { locale } = useLocale()
   return <ul className="hub-list">{communities.map(chat => {
     const tags = [chat.category && categoryName(chat.category, chat.names, locale), ...(chat.campuses ?? [])].filter(Boolean)
     return <li className="hub-row" key={chat.id}>
-      <span className="hub-icon"><MessageCircle size={18} aria-hidden /></span>
-      <span className="hub-text"><strong>{chat.title}</strong>{chat.description && <span className="hub-description">{chat.description}</span>}{tags.length > 0 && <small>{tags.join(' · ')}</small>}{mine.has(chat.id) && <span className="chip hub-mine">{t('Your chat')}</span>}</span>
-      {safeUrl(chat.url) && <a className="button" href={chat.url!} target="_blank" rel="noopener noreferrer" aria-label={t('Open {title}', { title: chat.title })}>{t('Open')} <ExternalLink size={13} aria-hidden /></a>}
+      <CommunityLogo title={chat.title} url={chat.logo_url} category={chat.category} />
+      <span className="hub-text"><strong>{chat.title}</strong>{chat.description && <span className="hub-description">{chat.description}</span>}{tags.length > 0 && <small>{tags.join(' · ')}</small>}{(mine.has(chat.id) || chat.visibility === 'private') && <span className="hub-chips">{mine.has(chat.id) && <span className="chip hub-mine">{t('Your chat')}</span>}{chat.visibility === 'private' && <VisibilityChip visibility="private" />}</span>}</span>
+      {linkKind(chat.url) === 'username' ? <a className="button" href={chat.url!} target="_blank" rel="noopener noreferrer" aria-label={t('Open {title}', { title: chat.title })}>{t('Open')} <ExternalLink size={13} aria-hidden /></a>
+        : chat.link === 'open' ? <PrivateLink community={chat.id} title={chat.title} account={account} />
+          : chat.link === 'request' && <small className="hub-restricted">{t('Link for members only')}</small>}
     </li>
   })}</ul>
 }
@@ -96,7 +100,7 @@ export function CommunitiesHub({ account }: { account: string }) {
     {mine.length > 0 && <details className="hub-own"><summary>{t('My chats')} ({mine.length})</summary><ul>{mine.map(chat => <li key={chat.id}>{chat.title}</li>)}</ul></details>}
     <ErrorMessage>{t(list.error)}</ErrorMessage>
     {list.error ? <Button onClick={list.retry}>{t('Retry')}</Button> : !list.items && <p role="status" className="muted">{t('Searching…')}</p>}
-    {list.items && (list.items.length ? <CommunityRows communities={list.items} mine={own} /> : <p className="hub-empty">{query ? t('No chats match.') : t('No useful chats available yet.')}</p>)}
+    {list.items && (list.items.length ? <CommunityRows communities={list.items} mine={own} account={account} /> : <p className="hub-empty">{query ? t('No chats match.') : t('No useful chats available yet.')}</p>)}
     {list.next && <Button className="directory-more" disabled={list.loadingMore} onClick={list.more}>{t('Show more')}</Button>}
     <div className="hub-actions">
       <SuggestCommunity account={account} />

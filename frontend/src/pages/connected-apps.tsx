@@ -1,13 +1,15 @@
 import { useCallback, useState } from 'react'
-import { KeyRound, Link2, Shield } from 'lucide-react'
+import { Link2, Shield } from 'lucide-react'
 import { errorText, appBlock, blockApp, disconnectApp, fetchScopes, listBlocks, localized, unblockApp } from '../api-platform'
 import type { AppBlock, ConnectedGrant, ScopeInfo } from '../api-platform'
 import { api } from '../api'
 import type { Student } from '../api'
-import { Button, Dialog, Empty, ErrorMessage, Heading, Panel } from '../components/ui'
+import { Button, Dialog, Empty, ErrorMessage, Panel } from '../components/ui'
 import { useLocale, useT } from '../i18n'
 import { formatDate, LoadState, useResource } from './developer-ui'
 import { MiniConsents } from '../mini/consents'
+import { AppMessagesPreference } from './app-notification-settings'
+import { BlockedList } from './profile-security'
 
 interface ConnectedApp extends ConnectedGrant {
   /** Holds live permissions; otherwise the student only signed in with it. */
@@ -56,6 +58,7 @@ export function ConnectedApps({ account }: { account: string }) {
   const [confirm, setConfirm] = useState<ConnectedApp>()
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState('')
+  const [blocksChanged, setBlocksChanged] = useState(0)
   const appBlocks = blocks.data?.items.filter(row => row.kind === 'app') ?? []
 
   async function run(operation: () => Promise<unknown>, reload: () => void) {
@@ -72,28 +75,23 @@ export function ConnectedApps({ account }: { account: string }) {
     }
   }
 
-  const heading = <Heading title={t('Connected apps')} subtitle={t('See what each app can see and do in your name.')} />
   if (!me.data || !blocks.data || !catalog.data) {
-    return <>{heading}<Panel><LoadState error={me.error || blocks.error || catalog.error} loading={t('Loading your apps…')} retry={() => { me.reload(); blocks.reload(); catalog.reload() }} /></Panel></>
+    return <Panel title={t('Connected apps')}><LoadState error={me.error || blocks.error || catalog.error} loading={t('Loading your apps…')} retry={() => { me.reload(); blocks.reload(); catalog.reload() }} /></Panel>
   }
   const apps = connectedApps(me.data.grants, me.data.signed_in ?? [])
-  const others = appBlocks.filter(row => !apps.some(app => appBlock([row], app.client_id)))
-  return <>{heading}<div className="stack">
+  return <>
     <ErrorMessage>{t(failure || me.error || blocks.error)}</ErrorMessage>
     {me.data.grants_available === false && <Panel><Empty icon={Shield} title={t('Permissions are unavailable')}>{t('Try again in a moment.')}</Empty><Button onClick={me.reload}>{t('Try again')}</Button></Panel>}
-    {apps.length === 0 ? me.data.grants_available !== false && <Panel><Empty icon={Link2} title={t('No connected apps')}>{t('Apps you sign into with 21ID will appear here.')}</Empty></Panel>
+    {apps.length === 0 ? me.data.grants_available !== false && <Panel title={t('Connected apps')}><Empty icon={Link2} title={t('No connected apps')}>{t('Apps you sign into with 21ID will appear here.')}</Empty></Panel>
       : apps.map(app => {
         const block = appBlock(appBlocks, app.client_id)
         return <ConnectedAppCard key={app.client_id} app={app} catalog={catalog.data!} block={block} busy={busy}
           disconnect={() => { setFailure(''); setConfirm(app) }}
-          toggleBlock={() => { void run(() => block ? unblockApp(block.id, account) : blockApp(app.client_id, account), blocks.reload) }} />
+          toggleBlock={() => { void run(() => block ? unblockApp(block.id, account) : blockApp(app.client_id, account), () => { blocks.reload(); setBlocksChanged(value => value + 1) }) }} />
       })}
-    {others.length > 0 && <Panel title={t('Blocked apps')}><ul className="item-list">{others.map(row => <li className="list-row" key={row.id}>
-      <KeyRound size={18} aria-hidden /><strong className="row-copy">{row.name}</strong>
-      <Button disabled={busy} onClick={() => { void run(() => unblockApp(row.id, account), blocks.reload) }}>{t('Allow messages')}</Button>
-    </li>)}    </ul></Panel>}
     <MiniConsents account={account} />
-  </div>
+    <AppMessagesPreference account={account} />
+    <BlockedList key={blocksChanged} account={account} changed={blocks.reload} />
   {confirm && <Dialog title={t('Disconnect {name}?', { name: confirm.name })} close={() => setConfirm(undefined)}>
     <p className="muted">{t('The app will need your permission again to access your account.')}</p><ErrorMessage>{t(failure)}</ErrorMessage>
     <div className="dialog-actions"><Button onClick={() => setConfirm(undefined)}>{t('Cancel')}</Button>

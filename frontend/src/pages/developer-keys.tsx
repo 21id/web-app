@@ -1,8 +1,7 @@
 import { useCallback, useState } from 'react'
 import { KeyRound, Plus } from 'lucide-react'
-import { errorText, createKey, listKeys, needsRecentSignIn, revokeKey, rotateClientSecret } from '../api-platform'
+import { errorText, createKey, listKeys, revokeKey, rotateClientSecret } from '../api-platform'
 import type { ApiKey, DeveloperApp, Environment, KeyMode } from '../api-platform'
-import { RecentSignIn } from '../components/recent-sign-in'
 import { Button, Dialog, Empty, ErrorMessage, Panel, Row } from '../components/ui'
 import { useT } from '../i18n'
 import { formatDate, LoadState, Outcome, SecretReveal, useResource } from './developer-ui'
@@ -25,21 +24,18 @@ export function ApiKeys({ appId, account }: { appId: string; account: string }) 
   const [revoking, setRevoking] = useState<ApiKey>()
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState('')
-  const [reauth, setReauth] = useState(false)
   const [mode, setMode] = useState<KeyMode>('test')
   const [revoked, setRevoked] = useState('')
 
   async function run(operation: () => Promise<void>) {
     setBusy(true)
     setFailure('')
-    setReauth(false)
     setRevoked('')
     try {
       await operation()
       reload()
     } catch (problem) {
-      if (needsRecentSignIn(problem)) setReauth(true)
-      else setFailure(errorText(problem))
+      setFailure(errorText(problem))
     } finally {
       setBusy(false)
     }
@@ -51,7 +47,6 @@ export function ApiKeys({ appId, account }: { appId: string; account: string }) 
     </fieldset>
     <p className="muted">{t('Test keys work only with sandbox sign-ins. Live keys work with real students.')}</p>
     {failure && <Outcome><ErrorMessage>{t(failure)}</ErrorMessage></Outcome>}
-    {reauth && <Outcome><RecentSignIn /></Outcome>}
     {revoked && <Outcome><p className="muted" role="status">{t('Key {prefix}… revoked.', { prefix: revoked })}</p></Outcome>}
     {secret && <SecretReveal title={t('New API key')} value={secret} done={() => setSecret('')} />}
     {!data ? <LoadState error={error} loading={t('Loading keys…')} retry={reload} />
@@ -71,33 +66,32 @@ export function ClientSecrets({ app, account }: { app: DeveloperApp; account: st
   const [confirm, setConfirm] = useState<Environment>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [reauth, setReauth] = useState(false)
+  const [missing, setMissing] = useState(Boolean(app.secret_rotation_required))
   async function rotate(environment: Environment) {
     setConfirm(undefined)
     setBusy(true)
     setError('')
-    setReauth(false)
     setSecret(undefined)
     try {
       setSecret(await rotateClientSecret(app.id, environment, account))
+      if (environment === 'production') setMissing(false)
     } catch (problem) {
-      if (needsRecentSignIn(problem)) setReauth(true)
-      else setError(errorText(problem))
+      setError(errorText(problem))
     } finally {
       setBusy(false)
     }
   }
   return <Panel title={t('Client secret')}>
+    {missing && <p className="notice" role="status">{t('Students cannot sign in yet. This app was restored with a new client that has no secret. Create a live secret and put it on your server.')}</p>}
     <p className="muted">{t('For your server only. A new secret replaces the old one.')}</p>
     <div className="actions-row">
       <Button disabled={busy} onClick={() => setConfirm('test')}>{t('New sandbox secret')}</Button>
-      {app.status === 'approved' && <Button disabled={busy} onClick={() => setConfirm('production')}>{t('New live secret')}</Button>}
+      {app.status === 'approved' && <Button variant={missing ? 'primary' : 'secondary'} disabled={busy} onClick={() => setConfirm('production')}>{t('New live secret')}</Button>}
     </div>
     {error && <Outcome><ErrorMessage>{t(error)}</ErrorMessage></Outcome>}
-    {reauth && <Outcome><RecentSignIn /></Outcome>}
     {secret && <><p className="muted">{t('Client ID')}: <code>{secret.client_id}</code></p><SecretReveal title={t('Client secret')} value={secret.client_secret} done={() => setSecret(undefined)} /></>}
     {confirm && <Dialog title={t('Create a new secret?')} close={() => setConfirm(undefined)}>
-      <p className="muted">{t('The current secret stops working right away.')}</p>
+      <p className="muted">{t(missing && confirm === 'production' ? 'It is shown once. Put it on your server together with the client ID.' : 'The current secret stops working right away.')}</p>
       <div className="dialog-actions"><Button onClick={() => setConfirm(undefined)}>{t('Cancel')}</Button><Button variant="primary" onClick={() => { void rotate(confirm) }}>{t('Create secret')}</Button></div>
     </Dialog>}
   </Panel>

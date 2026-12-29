@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { api } from '../api'
 import type { Method } from '../api'
 import { locales, useLocale, useT } from '../i18n'
+import { useConfirm } from '../components/use-confirm'
 import type { Locale } from '../i18n'
 import { Button, Checkbox, ErrorMessage, Panel } from '../components/ui'
 
@@ -47,6 +48,7 @@ function values(event: FormEvent<HTMLFormElement>) { event.preventDefault(); ret
 
 export function GroupEditor({ row, communities, busy, save }: { row?: Grouping; communities: { id: string; title: string }[]; busy: boolean; save: (path: string, method: Method, body?: unknown) => Promise<void> }) {
   const t = useT()
+  const confirm = useConfirm()
   const path = '/admin/community-groups'
   const editor = <form className={row ? 'form manage-block' : 'form'} onSubmit={(event) => {
     const form = values(event)
@@ -58,7 +60,8 @@ export function GroupEditor({ row, communities, busy, save }: { row?: Grouping; 
     {locales.map((locale) => <label key={locale}>{t(nameLabels[locale])}<input name={'name_' + locale} maxLength={100} defaultValue={row?.names?.[locale]} /></label>)}
     <label>{t('Type')}<select name="kind" defaultValue={row?.kind || 'project'}>{['project', 'campus', 'tribe', 'other'].map((kind) => <option key={kind} value={kind}>{t(kind)}</option>)}</select></label>
     <fieldset className="manage-community-options"><legend>{t('Communities')}</legend>{communities.length ? communities.map((community) => <Checkbox key={community.id} name="community_ids" value={community.id} defaultChecked={row?.community_ids.includes(community.id)}>{community.title}</Checkbox>) : <p className="muted">{t('No communities available.')}</p>}</fieldset>
-    <div className="manage-actions"><Button type="submit" disabled={busy}>{t('Save grouping')}</Button>{row && <Button disabled={busy} onClick={() => { if (window.confirm(t('Delete grouping “{name}”? Communities will not be deleted.', { name: row.name }))) void save(path + '/' + encodeURIComponent(row.id), 'DELETE') }}>{t('Delete grouping')}</Button>}</div>
+    <div className="manage-actions"><Button type="submit" disabled={busy}>{t('Save grouping')}</Button>{row && <Button disabled={busy} onClick={() => { confirm.ask(t('Delete grouping “{name}”? Communities will not be deleted.', { name: row.name }), () => { void save(path + '/' + encodeURIComponent(row.id), 'DELETE') }) }}>{t('Delete grouping')}</Button>}</div>
+    {confirm.dialog}
   </form>
   return row ? editor : <details className="manage-block"><summary>{t('New grouping')}</summary>{editor}</details>
 }
@@ -132,6 +135,7 @@ function linkState(link: Link) {
 }
 export function CommunityJoinLinks({ account, community }: { account: string; community: string }) {
   const t = useT()
+  const confirm = useConfirm()
   const path = '/admin/communities/' + encodeURIComponent(community) + '/join-links'
   const state = useSection<{ links: Link[]; jobs: Job[] }>(path, account)
   const [copied, setCopied] = useState('')
@@ -152,7 +156,7 @@ export function CommunityJoinLinks({ account, community }: { account: string; co
         </p>
         <div className="manage-actions">
           {link.url && link.enabled && <Button onClick={() => void navigator.clipboard.writeText(link.url!).then(() => setCopied(link.id))}>{copied === link.id ? t('Copied') : t('Copy')}</Button>}
-          {link.enabled && <Button variant="danger" disabled={state.busy} onClick={() => { if (window.confirm(t('Revoke this link?'))) void state.save(path + '/' + encodeURIComponent(link.id), 'PATCH', { enabled: false }) }}>{t('Revoke link')}</Button>}
+          {link.enabled && <Button variant="danger" disabled={state.busy} onClick={() => { confirm.ask(t('Revoke this link?'), () => { void state.save(path + '/' + encodeURIComponent(link.id), 'PATCH', { enabled: false }) }) }}>{t('Revoke link')}</Button>}
         </div>
         {link.enabled && <details><summary>{t('Who may join')}</summary>
           <form className="form" onSubmit={(event) => { const form = values(event); void state.save(path + '/' + encodeURIComponent(link.id), 'PATCH', { rules: readRules(form) }) }}>
@@ -173,6 +177,7 @@ export function CommunityJoinLinks({ account, community }: { account: string; co
       </form>
       {waiting.length > 0 && <><h3>{t('Creation requests')}</h3>{waiting.map((job) => <div className="manage-block" key={job.id}><strong>{job.label}</strong><span>{t(jobStates[job.status] || job.status)}</span><small>{new Date(job.created_at).toLocaleString()}</small></div>)}</>}
     </>}
+    {confirm.dialog}
   </Panel>
 }
 export function TribeEditor({ row, campuses, busy, save }: { row?: Tribe; campuses: string[]; busy: boolean; save: (path: string, method: Method, body?: unknown) => Promise<void> }) {
