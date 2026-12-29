@@ -36,7 +36,7 @@ class Counts(BaseModel):
     )
     new_30d: int | None = Field(description="New users in 30 days; `null` if few")
     apps: int = Field(description="Listed mini-apps by local owners")
-    communities: int = Field(description="Listed communities")
+    communities: int = Field(description="Public communities")
     tribes: int = Field(description="Tribes")
 
 
@@ -176,16 +176,13 @@ def collect(db) -> Campuses:
             {"owner": 1},
         )
     ]
-    # The same rule as the signed-in community directory.
+    # Private communities are not counted: these totals are anonymous.
     community_owners = [
         row.get("owner_id")
         for row in db.chat.find(
             {
                 "community_id": {"$type": "string", "$ne": ""},
-                "$or": [
-                    {"listed": True},
-                    {"listed": None, "public_url": {"$nin": [None, ""]}},
-                ],
+                "visibility": "public",
             },
             {"owner_id": 1},
         )

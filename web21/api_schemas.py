@@ -135,46 +135,31 @@ class PublicMiniApps(Shape):
     items: list[PublicMiniApp] = Field(description="Listed mini-apps")
 
 
+class PublicApp(Shape):
+    id: str = Field(description="App id")
+    name: str = Field(description="App name")
+    description: str = Field(description="What the app does")
+    icon_url: str = Field(description="Icon address, empty without an icon")
+    author: str | None = Field(description="Owner with a public profile")
+    has_mini: bool = Field(description="Has a listed mini-app")
+    mini_slug: str | None = Field(description="Short name of the mini-app")
+    open_url: str = Field(description="Address that opens the app")
+    sign_in: Literal["direct", "site"] = Field(
+        description="`direct` starts sign-in; `site` opens the home page"
+    )
+    widgets: int = Field(description="Widgets students can add")
+
+
+class PublicApps(Shape):
+    items: list[PublicApp] = Field(description="Approved apps, by name")
+
+
 # App management
-
-
-class AppMini(Shape):
-    source: str | None = Field(description="`external` or `hosted`")
-    url: str | None = Field(description="Address of an external app")
-    slug: str | None = Field(description="Short name")
-    status: str | None = Field(description="Review state")
 
 
 class Tester(Shape):
     nickname: str = Field(description="Invited student")
     status: str = Field(description="`pending`, `accepted`, `expired` or other")
-
-
-class App(Shape):
-    id: str = Field(description="App id")
-    name: str = Field(description="App name")
-    description: str | None = Field(None, description="What the app does")
-    url: str | None = Field(None, description="Home page")
-    domain: str | None = Field(None, description="Domain of the callback")
-    redirect_uri: str | None = Field(None, description="OAuth callback")
-    scopes: list[str] = Field(description="Requested permissions")
-    privacy_url: str | None = Field(None, description="Privacy policy")
-    tos_url: str | None = Field(None, description="Terms of service")
-    scope_reasons: dict[str, str] | None = Field(
-        None, description="Why each permission is needed"
-    )
-    client_type: str | None = Field(None, description="`public` or `confidential`")
-    device_flow: bool | None = Field(None, description="Device sign-in enabled")
-    slug: str | None = Field(None, description="Prefix of the app's actions")
-    review_reason: str | None = Field(None, description="Reviewer's note")
-    hosting: bool | None = Field(None, description="Hosting requested")
-    subdomain: str | None = Field(None, description="Requested subdomain")
-    status: str = Field(description="Review state")
-    client_id: str | None = Field(None, description="Production client, empty at first")
-    test_client_id: str | None = Field(None, description="Sandbox client")
-    mini: AppMini | None = Field(None, description="Mini-app summary")
-    icon_url: str = Field(description="Icon path, empty without an icon")
-    testers: list[Tester] = Field(description="Sandbox testers")
 
 
 class ClientSecret(Shape):
@@ -237,6 +222,39 @@ class Mini(MiniContent):
     hidden_reason: str = Field(description="Why it was removed")
     position: int | None = Field(description="Place in the catalogue")
     revision: str = Field(description="Names the live content")
+
+
+class App(Shape):
+    id: str = Field(description="App id")
+    name: str = Field(description="App name")
+    description: str | None = Field(None, description="What the app does")
+    url: str | None = Field(None, description="Home page")
+    domain: str | None = Field(None, description="Domain of the callback")
+    redirect_uri: str | None = Field(None, description="OAuth callback")
+    scopes: list[str] = Field(description="Requested permissions")
+    privacy_url: str | None = Field(None, description="Privacy policy")
+    tos_url: str | None = Field(None, description="Terms of service")
+    scope_reasons: dict[str, str] | None = Field(
+        None, description="Why each permission is needed"
+    )
+    client_type: str | None = Field(None, description="`public` or `confidential`")
+    device_flow: bool | None = Field(None, description="Device sign-in enabled")
+    slug: str | None = Field(None, description="Prefix of the app's actions")
+    review_reason: str | None = Field(None, description="Reviewer's note")
+    hosting: bool | None = Field(None, description="Hosting requested")
+    subdomain: str | None = Field(None, description="Requested subdomain")
+    status: str = Field(description="Review state")
+    client_id: str | None = Field(None, description="Production client, empty at first")
+    test_client_id: str | None = Field(None, description="Sandbox client")
+    secret_rotation_required: bool = Field(
+        False, description="The production secret was lost; create a new one"
+    )
+    mini: Mini | None = Field(None, description="Mini-app settings and review")
+    login_url: str | None = Field(None, description="Page that starts sign-in")
+    redirect_uris: list[str] = Field(description="Addresses the app signs in from")
+    directory_hidden: bool = Field(description="Kept out of the public app list")
+    icon_url: str = Field(description="Icon path, empty without an icon")
+    testers: list[Tester] = Field(description="Sandbox testers")
 
 
 class ScopeChoice(Shape):
@@ -380,6 +398,10 @@ _APP = {
     "client_id": "",
     "test_client_id": CLIENT_ID,
     "icon_url": "",
+    "mini": None,
+    "login_url": None,
+    "redirect_uris": ["https://rooms.example.org/callback"],
+    "directory_hidden": False,
     "testers": [{"nickname": "testbek", "status": "pending"}],
 }
 _MINI = {
@@ -501,6 +523,22 @@ EXAMPLES: dict[type[Shape], dict] = {
                 "description": "Books study rooms.",
                 "url": "https://rooms.apps.example.org/",
                 "author": "testanna",
+            }
+        ]
+    },
+    PublicApps: {
+        "items": [
+            {
+                "id": APP_ID,
+                "name": "Room Planner",
+                "description": "Books study rooms.",
+                "icon_url": "",
+                "author": "testanna",
+                "has_mini": True,
+                "mini_slug": "rooms",
+                "open_url": "https://rooms.apps.example.org/",
+                "sign_in": "direct",
+                "widgets": 1,
             }
         ]
     },

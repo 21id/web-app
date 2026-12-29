@@ -16,6 +16,7 @@ from .apps import grants
 from .cards import display_card, parallel_kind, parallel_query
 from .security_events import _clean
 from .sessions import now
+from .spreadsheet import cell
 
 router = APIRouter(prefix="/api/admin")
 From = Query(None, alias="from")
@@ -671,18 +672,13 @@ def export_students(
     writer = csv.writer(out)
     writer.writerow(["nickname", "campus", "wave", "parallel", "registered_at"])
 
-    def safe(value):
-        # A spreadsheet must not read a cell as a formula.
-        text = str(value or "")
-        return "'" + text if text[:1] in ("=", "+", "-", "@") else text
-
     for user in state.db.user.find(query).sort("nickname", 1).limit(CSV_ROWS):
         registered = user.get("verified_at")
         writer.writerow(
             [
-                safe(user.get("nickname")),
-                safe((user.get("campus") or {}).get("short_name")),
-                safe(user.get("wave_name")),
+                cell(user.get("nickname")),
+                cell((user.get("campus") or {}).get("short_name")),
+                cell(user.get("wave_name")),
                 parallel_kind(user.get("parallel")) or "",
                 registered.date().isoformat() if registered else "",
             ]

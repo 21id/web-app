@@ -9,10 +9,11 @@ import httpx
 from bson import ObjectId
 from pymongo import MongoClient
 
-from . import physical
+from . import physical, sync_clients
 from .apps import approve, set_security_review
 from .cards import configure, indexes
 from .config import Settings
+from .mini_apps import reserve_slug
 
 
 def _reviewed_object_id(value):
@@ -35,6 +36,10 @@ def main():
     security = commands.add_parser("security-review")
     security.add_argument("id", type=UUID)
     security.add_argument("state", choices=("passed", "revoke"))
+    directory = commands.add_parser(
+        "directory", help="give our own app the reserved short name `directory`"
+    )
+    directory.add_argument("id", type=UUID)
     tribe = commands.add_parser("tribe")
     tribe.add_argument("campus")
     tribe.add_argument("name")
@@ -118,6 +123,16 @@ def main():
                     },
                     upsert=True,
                 )
+            case "directory":
+                row = db.web_apps.find_one({"_id": str(args.id), "status": "approved"})
+                if not row or (row.get("mini") or {}).get("source") != "hosted":
+                    parser.error("Expected an approved app that is hosted here")
+                if not reserve_slug(db, "directory", str(args.id)):
+                    parser.error("Another app holds this name")
+                db.web_apps.update_one(
+                    {"_id": str(args.id)}, {"$set": {"mini.slug": "directory"}}
+                )
+                sync_clients.mark(db, str(args.id))
             case "requests":
                 for row in db.web_apps.find(
                     {"status": {"$in": ["pending", "approving"]}}
@@ -125,7 +140,7 @@ def main():
                     print(row)
             case "approve":
                 with httpx.Client(base_url=cfg.hydra_admin) as hydra:
-                    approve(db, hydra, str(args.id))
+                    approve(db, hydra, str(args.id), settings=cfg)
             case "security-review":
                 with httpx.Client(base_url=cfg.hydra_admin) as hydra:
                     set_security_review(hydra, str(args.id), args.state == "passed")

@@ -442,7 +442,9 @@ def applications(
     if reviewer and scope != "assigned":
         audit(state, actor, "apps.list", "apps")
     return dict(
-        items=[present_application(db, actor, row, reviewer) for row in rows[:limit]],
+        items=[
+            present_application(state, actor, row, reviewer) for row in rows[:limit]
+        ],
         next=next_offset(start, limit, rows),
         total=db.web_apps.count_documents(query),
     )
@@ -480,8 +482,9 @@ def review_actions(row):
     return result
 
 
-def present_application(db, actor, row, reviewer):
-    item = developers.present(db, row)
+def present_application(state, actor, row, reviewer):
+    db = state.db
+    item = developers.present(state, row)
     change = row.get("change")
     item.update(
         managers=names(db, row.get("manager_ids", [])),
@@ -490,7 +493,8 @@ def present_application(db, actor, row, reviewer):
         changes=[
             dict(field=field, old=row.get(field), new=value)
             for field, value in (change or {}).items()
-            if row.get(field) != value
+            # A field older records lack is not a change to empty.
+            if row.get(field) != value and (row.get(field), value) != (None, "")
         ],
         actions=review_actions(row) if reviewer else [],
         revision=revision(row, REVIEWED),
@@ -517,7 +521,7 @@ def application(
     row = app_row(state, actor, key, assigned=scope == "assigned")
     reviewer = global_role(state, actor)
     audit(state, actor, "app.view", key)
-    return present_application(state.db, actor, row, reviewer)
+    return present_application(state, actor, row, reviewer)
 
 
 def app_row(state, actor, key, owner=False, *, assigned=False):
@@ -548,7 +552,13 @@ def request_change(key: UUID, payload: apps.Application, request: Request):
         raise HTTPException(409, "Edit pending applications on the student apps page")
     if not state.db.web_apps.update_one(
         {"_id": str(key), "status": "approved", **unheld()},
-        {"$set": {"change": payload.model_dump()}},
+        {
+            "$set": {
+                "change": developers.keep_login_url(
+                    payload, {**row, **(row.get("change") or {})}
+                )
+            }
+        },
     ).matched_count:
         raise revision_changed()
     audit(state, actor, "app.change_request", key)
@@ -619,10 +629,21 @@ def review(
     elif action != "approve":
         query.update(unheld())
     applied = False
+
+    def definition(app):
+        domains = apps.active_domains(state.db, str(key))
+        return apps.client_definition(app, str(key), state.settings, domains)
+
     try:
         if action == "approve":
             developers.check_scopes(state, row["scopes"])
-            apps.approve(state.db, state.hydra, str(key), match=matching(row, REVIEWED))
+            apps.approve(
+                state.db,
+                state.hydra,
+                str(key),
+                match=matching(row, REVIEWED),
+                settings=state.settings,
+            )
             state.db.web_apps.update_one(
                 {"_id": str(key)}, {"$unset": {"review_reason": ""}}
             )
@@ -651,13 +672,16 @@ def review(
                 }
             }
         elif action == "restore":
-            state.hydra.post(
-                "/admin/clients", json=apps.client_definition(row, str(key))
-            ).raise_for_status()
+            client = definition(row)
+            state.hydra.post("/admin/clients", json=client).raise_for_status()
             update = {
                 "$set": {
                     "status": "approved",
                     "test_enabled": bool(row.get("test_client_id")),
+                    # The suspension deleted the client together with its secret.
+                    "secret_rotation_required": row.get("client_type")
+                    == "confidential",
+                    **apps.recorded("live", client),
                 },
                 "$unset": {"review_reason": ""},
             }
@@ -666,14 +690,17 @@ def review(
         else:
             updated = {**row, **row["change"]}
             developers.check_scopes(state, updated["scopes"])
-            state.hydra.put(
-                path, json=apps.client_definition(updated, str(key))
-            ).raise_for_status()
+            client = definition(updated)
+            state.hydra.put(path, json=client).raise_for_status()
             # Before the record changes, so a failure leaves the change retryable.
             if row.get("test_client_id"):
                 developers.sync_test_client(state, updated)
             update = {
-                "$set": {**row["change"], "security_reviewed": False},
+                "$set": {
+                    **row["change"],
+                    "security_reviewed": False,
+                    **apps.recorded("live", client),
+                },
                 "$unset": {"change": "", "review_reason": ""},
             }
     except apps.Stale:
@@ -698,6 +725,11 @@ def review(
         state.db.web_test_tokens.delete_one({"_id": str(key)})
     if action in ("reject", "suspend"):
         end_mini(state.db, app_id=str(key))
+    if row.get("mini") and action in ("reject", "suspend", "restore"):
+        from .mini_apps import notify_host  # it imports this module
+
+        # The host stops serving the app and its widgets now, not at its next poll.
+        notify_host(state)
     after = state.db.web_apps.find_one({"_id": str(key)}) or {}
     fields = ("status", "security_reviewed", *apps.Application.model_fields)
     diff = changes(row, {f: after[f] for f in fields if f in after})

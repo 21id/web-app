@@ -26,6 +26,7 @@ from .administration import (
 from .developers import Problem
 from .developers import actor as acting_student
 from .developers import audit as app_event
+from .onboarding import check_budget, spend_budget
 from .sessions import now
 
 router = APIRouter(prefix="/api")
@@ -44,6 +45,9 @@ URL_VALUE = re.compile(
 # The template content a reviewer decides on.
 REVIEWED = ("text", "fields")
 PENDING_LIMIT = 5
+# Refused sends an app may make per hour; after that it learns nothing more.
+REFUSED_LIMIT = 60
+REFUSED_WINDOW = 3600
 PAGE = 100
 
 
@@ -112,22 +116,68 @@ class SendView(Input):
 
 
 class Preference(Input):
-    app_invites_opt_in: bool = Field(strict=True)
+    app_messages: bool = Field(strict=True)
+
+
+def accepts_messages(user):
+    """Messages from apps are on unless the student turned them off.
+
+    The bot applies the same rule. `app_invites_opt_in` is the older switch: only
+    students wrote it, so its "off" still counts.
+    """
+    return user.get("app_messages", user.get("app_invites_opt_in")) is not False
+
+
+def refuse_unwanted(state, app_id, nickname):
+    """Tell an app that a student refuses app messages, before any quota is used.
+
+    Blocks and unknown students stay hidden. The nickname is not stored.
+    """
+
+    def spent():
+        return Problem(
+            429,
+            "rate_limited",
+            "Too many refused messages. Try again later.",
+            headers={"Retry-After": str(REFUSED_WINDOW)},
+            retry_after=REFUSED_WINDOW,
+        )
+
+    key = "app-refused:" + str(app_id)
+    try:
+        # Checked before the lookup, so the answer does not depend on the student.
+        check_budget(state, key, REFUSED_LIMIT)
+    except HTTPException as error:
+        if error.status_code != 429:
+            raise
+        raise spent() from None
+    student = state.db.user.find_one(
+        {"nickname": nickname, "is_verified": True},
+        {"app_messages": 1, "app_invites_opt_in": 1},
+    )
+    if student and not accepts_messages(student):
+        if spend_budget(state, key, REFUSED_WINDOW) > REFUSED_LIMIT:
+            raise spent()
+        raise Problem(
+            409, "recipient_refused", "This student does not accept messages from apps."
+        )
 
 
 @router.get("/app-notifications/preference", response_model=Preference)
 def preference(request: Request):
     state, actor = operator(request, required=False)
-    user = state.db.user.find_one({"_id": actor})
-    return Preference(
-        app_invites_opt_in=bool(user and user.get("app_invites_opt_in") is True)
-    )
+    user = state.db.user.find_one({"_id": actor}) or {}
+    return Preference(app_messages=accepts_messages(user))
 
 
 @router.patch("/app-notifications/preference", response_model=Preference)
 def set_preference(payload: Preference, request: Request):
     state, actor = operator(request, required=False)
-    state.db.user.update_one({"_id": actor}, {"$set": payload.model_dump()})
+    values = payload.model_dump()
+    if not payload.app_messages:
+        # Read by the previous release, so that going back to it keeps this choice.
+        values["app_invites_opt_in"] = False
+    state.db.user.update_one({"_id": actor}, {"$set": values})
     return payload
 
 
@@ -373,13 +423,20 @@ def send(payload: Send, request: Request):
     ).hexdigest()
     key = "app_notice:" + str(app["_id"]) + ":" + str(payload.idempotency_key)
 
-    def enqueue(session):
+    def replayed(session=None):
         existing = db.web_app_notice_requests.find_one(
             {"_id": key}, session=session
         ) or db.web_delivery_outbox.find_one({"_id": key}, session=session)
-        if existing:
-            if existing["fingerprint"] != fingerprint:
-                raise HTTPException(409, "Idempotency key already used")
+        if existing and existing["fingerprint"] != fingerprint:
+            raise HTTPException(409, "Idempotency key already used")
+        return bool(existing)
+
+    if replayed():
+        return SendView()
+    refuse_unwanted(state, app["_id"], payload.recipient.lower())
+
+    def enqueue(session):
+        if replayed(session):
             return
         stamp = now()
         db.web_app_notice_requests.insert_one(
@@ -392,11 +449,7 @@ def send(payload: Send, request: Request):
             session=session,
         )
         recipient = db.user.find_one(
-            {
-                "nickname": payload.recipient.lower(),
-                "is_verified": True,
-                "app_invites_opt_in": True,
-            },
+            {"nickname": payload.recipient.lower(), "is_verified": True},
             session=session,
         )
         if not recipient or db.user_blocks.find_one(

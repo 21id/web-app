@@ -1,7 +1,8 @@
 """Messages an app sends in a student's name: reviewed templates, hard limits.
 
-The answer never reveals whether the recipient exists or blocked
-the sender. Every accepted message counts against the limits for that reason.
+An app is told only that a student refuses all app messages. The answer never reveals
+whether the recipient exists or blocked the sender; every accepted message counts
+against the limits for that reason.
 """
 
 import hashlib
@@ -39,10 +40,8 @@ def approved_template(db, app_id, template_id):
     return app_notifications.TemplateCreate(text=row["text"], fields=row["fields"])
 
 
-def paused(db, user_id, session):
-    row = db.notification_pauses.find_one(
-        {"_id": user_id, "resolved_by": None}, session=session
-    )
+def paused(db, user_id):
+    row = db.notification_pauses.find_one({"_id": user_id, "resolved_by": None})
     return bool(row) and (row.get("until") is None or row["until"] > now())
 
 
@@ -106,8 +105,13 @@ def blocked(db, recipient_id, sender_id, app_id, session):
                 409: [
                     ("idempotency_conflict", "Idempotency key already used"),
                     ("retry", "Retry with the same idempotency key"),
+                    (
+                        "recipient_refused",
+                        "This student does not accept messages from apps.",
+                    ),
                 ],
                 429: [
+                    ("rate_limited", "Too many refused messages. Try again later."),
                     ("limit_per_sender", "Daily message limit reached"),
                     ("limit_per_app", "Daily message limit reached"),
                     ("limit_per_recipient", "Daily message limit reached"),
@@ -146,11 +150,14 @@ def send(
         approved_template(db, app_id, payload.template_id), payload.values
     )
     nickname = payload.recipient.lower()
+    # Before the refusal, so that a paused sender cannot ask about students. The bot
+    # checks the pause and the preference again when it delivers.
+    if paused(db, sender):
+        raise Problem(403, "sender_paused", "Your messages are paused for review")
+    app_notifications.refuse_unwanted(state, app_id, nickname)
     message_id = str(uuid4())
 
     def enqueue(session):
-        if paused(db, sender, session):
-            raise Problem(403, "sender_paused", "Your messages are paused for review")
         count_quota(db, app_id, sender, nickname, session)
         recipient = db.user.find_one(
             {"nickname": nickname, "is_verified": True}, {"_id": 1}, session=session

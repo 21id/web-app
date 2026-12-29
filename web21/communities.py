@@ -1,4 +1,8 @@
-"""Community permissions are checked on each read and mutation."""
+"""Community permissions are checked on each read and mutation.
+
+`visibility` is the only publication switch. The older `is_public`, `listed`,
+`public_url` and `join_link` stay stored for a rollback and are no longer read.
+"""
 
 import re
 import secrets
@@ -8,7 +12,7 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import Field, field_validator
+from pydantic import Field
 
 from .administration import (
     Input,
@@ -22,13 +26,75 @@ from .administration import (
     offset,
     operator,
     person,
+    revision,
     set_manager,
 )
 from .onboarding import digest, limited
-from .peers import public_permalink
 from .sessions import now
 
 router = APIRouter(prefix="/api/admin/communities")
+USERNAME = re.compile(r"https://t\.me/[A-Za-z][A-Za-z0-9_]{4,31}")
+INVITE = re.compile(r"https://t\.me/(?:\+|joinchat/)[A-Za-z0-9_-]{16,64}")
+STAFF = ("owner_id", "manager_ids", "telegram_manager_ids")
+# What an owner decides on; an edit must send back the revision it was based on.
+PUBLISHED = ("visibility", "telegram_link")
+
+
+def link_kind(value) -> Literal["username", "invite"] | None:
+    """`username` links are public; anyone holding an `invite` can join."""
+    if not isinstance(value, str):
+        return None
+    if INVITE.fullmatch(value):
+        return "invite"
+    if USERNAME.fullmatch(value) and value.rsplit("/", 1)[-1].lower() != "joinchat":
+        return "username"
+    return None
+
+
+def public_permalink(value):
+    return value if link_kind(value) == "username" else None
+
+
+def member_of(db, uid):
+    return set(
+        db.community_membership.distinct(
+            "community_id", {"user_id": uid, "is_current": True}
+        )
+    )
+
+
+def visible_query(state, uid, mine):
+    """Communities this student may find. A row without `visibility` is private."""
+    query: dict = {"community_id": {"$type": "string", "$ne": ""}}
+    if not global_role(state, uid):
+        query["$or"] = [
+            {"visibility": "public"},
+            {"community_id": {"$in": list(mine)}},
+            *({field: uid} for field in STAFF),
+        ]
+    return query
+
+
+def inside(state, uid, row, mine):
+    """Members and staff. Being a global administrator does not make one of them."""
+    return row["community_id"] in mine or bool(role(state, uid, row, assigned=True))
+
+
+def presented(state, uid, row, mine):
+    """The published part of a community; a private link is reduced to its state."""
+    public = row.get("visibility") == "public"
+    link = row.get("telegram_link")
+    url = public_permalink(link) if public else None
+    return {
+        "visibility": "public" if public else "private",
+        "link": "none"
+        if not link
+        else "open"
+        if url or inside(state, uid, row, mine)
+        else "request",
+        "url": url,
+        "logo_url": row.get("logo"),
+    }
 
 
 def role(state, actor, row, *, assigned=False):
@@ -123,11 +189,7 @@ def listing(
     query = (
         {}
         if scope != "assigned" and global_role(state, actor)
-        else {
-            "$or": [
-                {k: actor} for k in ("owner_id", "manager_ids", "telegram_manager_ids")
-            ]
-        }
+        else {"$or": [{k: actor} for k in STAFF]}
     )
     query = {**query, "community_id": {"$type": "string", "$ne": ""}}
     if q.strip():
@@ -144,6 +206,8 @@ def listing(
             "id": r["community_id"],
             "title": r.get("title") or "Telegram group",
             "role": role(state, actor, r, assigned=scope == "assigned"),
+            "visibility": r.get("visibility", "private"),
+            "logo_url": r.get("logo"),
         }
         for r in found[:limit]
     ]
@@ -213,18 +277,8 @@ class Policy(Draft):
     intensive_allowed: bool = False
     core_allowed: bool = True
     is_configured: bool = True
-    is_public: bool = False
-    listed: bool = False
     category: str = Field("", max_length=80)
-    public_url: str | None = None
     moderation: Rules = Rules()
-
-    @field_validator("public_url")
-    @classmethod
-    def validate_public_url(cls, value):
-        if value is not None and public_permalink(value) is None:
-            raise ValueError("Use a public Telegram username permalink")
-        return value
 
 
 @router.get("/{key}")
@@ -241,7 +295,6 @@ def detail(
         for u in db.user.find({"$or": [{"_id": {"$in": ids}}, {"communities": key}]})
     )
     settings = {k: row[k] for k in Policy.model_fields if row.get(k) is not None}
-    settings["public_url"] = public_permalink(settings.get("public_url"))
     settings.setdefault("title", "Telegram group")
     history = []
     for col in [
@@ -259,6 +312,9 @@ def detail(
     return dict(
         role=role(state, actor, row, assigned=scope == "assigned"),
         settings=Policy.model_validate(settings),
+        **presented(state, actor, row, member_of(db, actor)),
+        has_link=bool(row.get("telegram_link")),
+        revision=revision(row, PUBLISHED),
         managers=names(db, row.get("manager_ids", [])),
         automatic=names(db, row.get("telegram_manager_ids", [])),
         campus=campus,
@@ -278,8 +334,6 @@ def manager(key: str, payload: Manager, request: Request):
 def configure(key: str, payload: Policy, request: Request):
     state, actor, row = get(request, key)
     values = payload.model_dump()
-    if "public_url" not in payload.model_fields_set:
-        values.pop("public_url", None)
     if role(state, actor, row) == "manager":
         values = {"moderation": values["moderation"]}
     if not may_restrict(state, actor, row):
@@ -291,9 +345,7 @@ def configure(key: str, payload: Policy, request: Request):
         ):
             raise HTTPException(403, "Restrict members permission required")
     if not global_role(state, actor):
-        values.pop("listed", None)
         values.pop("category", None)
-        values.pop("public_url", None)
     state.db.chat.update_one({"_id": row["_id"]}, {"$set": values})
     # Free text and rule objects are recorded as changed, not copied.
     plain = {k: v for k, v in values.items() if isinstance(v, (bool, int))}

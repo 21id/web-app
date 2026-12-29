@@ -1,4 +1,6 @@
-from pydantic import Field
+from ipaddress import ip_network
+
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .client_ip import TRUSTED_PROXIES
@@ -32,6 +34,9 @@ class Settings(BaseSettings):
     redis_url: str = "redis://redis:6379/0"
     # Comma-separated addresses whose X-Forwarded-For is believed.
     trusted_proxies: str = TRUSTED_PROXIES
+    # Comma-separated CIDRs of campus networks: many students behind one address.
+    campus_networks: str = ""
+    campus_ip_multiplier: int = Field(default=10, ge=1, le=100)
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_login: str = ""
@@ -74,9 +79,20 @@ class Settings(BaseSettings):
     mini_launch_previous_public_keys: str = ""
     mini_issuer: str = "https://app.21id.uz"
     mini_hosting_domain: str = "21app.uz"
+    # Short name of our own app shown at that domain itself; the host needs the same value.
+    directory_slug: str = ""
     mini_apps_host_ips: str = ""
     mini_host_url: str = ""
     # For the host's owner API; 32+ characters, different from the runtime token.
     host_internal_token: str = ""
     cli_client_id: str = "21id-cli"
     mini_public_origin: str = "https://21id.uz"
+
+    @field_validator("campus_networks")
+    @classmethod
+    def _campus(cls, value: str) -> str:
+        """A bad list fails at startup; every address is nobody's campus."""
+        for item in value.split(","):
+            if item.strip() and ip_network(item.strip()).prefixlen == 0:
+                raise ValueError("campus_networks must not cover every address")
+        return value

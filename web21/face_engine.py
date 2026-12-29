@@ -7,7 +7,9 @@ None of it is certified presentation-attack detection.
 import hashlib
 import logging
 import math
+from itertools import pairwise
 from threading import Lock
+from typing import Any
 
 MAX_EDGE = 1280
 MAX_PIXELS = 1280 * 720
@@ -140,7 +142,7 @@ class Track:
 
     def __init__(self, directions, state=None):
         self.directions = directions
-        self.state = state or {
+        self.state: dict[str, Any] = state or {
             "center": None,
             "recent": [],
             "step": 0,
@@ -369,12 +371,11 @@ def _framed(frame, box):
 
     x, y, w, h = (float(v) for v in box)
     grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    edges = cv2.dilate(cv2.Canny(grey, 50, 150), None)
+    # The stubs do not allow the default 3x3 kernel that None selects.
+    edges = cv2.dilate(cv2.Canny(grey, 50, 150), None)  # ty: ignore[no-matching-overload]
     contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
     largest = min(8 * w * h, 0.92 * grey.size)
-    corners = [
-        (x + i * w, y + j * h) for i in (0.15, 0.85) for j in (0.15, 0.85)
-    ]
+    corners = [(x + i * w, y + j * h) for i in (0.15, 0.85) for j in (0.15, 0.85)]
     for contour in contours:
         if not 1.3 * w * h <= cv2.contourArea(contour) <= largest:
             continue
@@ -393,22 +394,35 @@ def _moved(crops):
     import numpy as np
 
     return max(
-        (float(np.abs(a.astype(np.int16) - b).mean()) for a, b in zip(crops, crops[1:])),
+        (float(np.abs(a.astype(np.int16) - b).mean()) for a, b in pairwise(crops)),
         default=0.0,
     )
 
 
-def _check_live(nets, seen):
-    """Passive checks over the ``(frame, face)`` pairs of one capture."""
-    live = [_live_score(nets, frame, face[:4]) for frame, face in seen]
+def _measure(nets, frame, box):
+    """What the passive checks see in one frame; ``_judge`` decides over a capture."""
+    return (
+        _live_score(nets, frame, box),
+        _moire(frame, box) > MAX_MOIRE,
+        _framed(frame, box),
+        _face_grey(frame, box, 64),
+    )
+
+
+def _judge(measures):
+    """Raise unless the measured frames of one capture look like a live person."""
+    live, moire, framed, crops = zip(*measures, strict=True)
     if sum(live) / len(live) < MIN_LIVE:
         raise CaptureError("not_live")
-    if sum(_moire(frame, face[:4]) > MAX_MOIRE for frame, face in seen) * 2 > len(seen):
+    if sum(moire) * 2 > len(measures) or sum(framed) * 2 > len(measures):
         raise CaptureError("not_live")
-    if sum(_framed(frame, face[:4]) for frame, face in seen) * 2 > len(seen):
+    if _moved(crops) < MIN_MOTION:
         raise CaptureError("not_live")
-    if _moved([_face_grey(frame, face[:4], 64) for frame, face in seen]) < MIN_MOTION:
-        raise CaptureError("not_live")
+
+
+def _check_live(nets, seen):
+    """Passive checks over the ``(frame, face)`` pairs of one capture."""
+    _judge([_measure(nets, frame, face[:4]) for frame, face in seen])
 
 
 def inspect(cfg, frames, directions, each=None):
@@ -431,7 +445,7 @@ def inspect(cfg, frames, directions, each=None):
         track = Track(directions)
         seen = []
         features = []
-        straight = None
+        straight: Any = None
         for image in images:
             face, head, problem = _head(_faces(detector, image))
             if problem:

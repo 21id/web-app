@@ -14,12 +14,12 @@ import json
 import math
 import tempfile
 import time
-from unittest import mock
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -31,8 +31,14 @@ DETECTOR = ("face_detection_yunet", "face_detection_yunet_2023mar.onnx")
 RECOGNIZER = ("face_recognition_sface", "face_recognition_sface_2021dec.onnx")
 SPOOF = "https://github.com/yakhyo/face-anti-spoofing/releases/download/weights/{}"
 ANTISPOOF = (
-    ("MiniFASNetV2.onnx", "b32929adc2d9c34b9486f8c4c7bc97c1b69bc0ea9befefc380e4faae4e463907"),
-    ("MiniFASNetV1SE.onnx", "ebab7f90c7833fbccd46d3a555410e78d969db5438e169b6524be444862b3676"),
+    (
+        "MiniFASNetV2.onnx",
+        "b32929adc2d9c34b9486f8c4c7bc97c1b69bc0ea9befefc380e4faae4e463907",
+    ),
+    (
+        "MiniFASNetV1SE.onnx",
+        "ebab7f90c7833fbccd46d3a555410e78d969db5438e169b6524be444862b3676",
+    ),
 )
 LFW = "https://huggingface.co/datasets/marcelohaps/lfw"
 LFW_API = "https://huggingface.co/api/datasets/marcelohaps/lfw/tree/main/train/images/"
@@ -96,7 +102,11 @@ def covered(image, face, share=1.0):
     edge = [
         (x + w * i / 10, end + rng.uniform(-0.04, 0.02) * h) for i in range(10, -1, -1)
     ]
-    cv2.fillPoly(out, [np.int32([(x, top - 0.1 * h), (x + w, top - 0.1 * h), *edge])], (25, 35, 55))
+    cv2.fillPoly(
+        out,
+        [np.int32([(x, top - 0.1 * h), (x + w, top - 0.1 * h), *edge])],
+        (25, 35, 55),
+    )
     return out
 
 
@@ -170,7 +180,9 @@ def search(people, vectors):
             named = enrolled[order[0]][0]
         if person in enrolled_set:
             tries += 1
-            counts["right" if named == person else "none" if named is None else "wrong"] += 1
+            counts[
+                "right" if named == person else "none" if named is None else "wrong"
+            ] += 1
         else:
             strangers += 1
             counts["stranger named"] += named is not None
@@ -367,12 +379,18 @@ def attacks(cfg, detector, images, count):
 
         genuine = clip(subject.head(), parts[i][side])
         record("control: rendered 3D head / mask", genuine)
-        record("control: same, hair over forehead", [
-            f if (g := main_face(detector, f)) is None else covered(f, g) for f in genuine
-        ])
+        record(
+            "control: same, hair over forehead",
+            [
+                f if (g := main_face(detector, f)) is None else covered(f, g)
+                for f in genuine
+            ],
+        )
         record("still photo", steady([subject.flat] * 20))
         printed = parts_for(cfg, detector, subject.photo, PHOTO_MOVES)
-        record("printed photo, tilted and rotated", clip(subject.photo(), printed[side]))
+        record(
+            "printed photo, tilted and rotated", clip(subject.photo(), printed[side])
+        )
         record("replayed recording, same side asked", genuine)
         record("replayed recording, other side asked", genuine, (opposite,))
         # One face looks straight ahead, another one does the turn.
@@ -380,7 +398,9 @@ def attacks(cfg, detector, images, count):
         record("other face takes over mid-session", taken)
         both = [
             np.hstack([a[:, 160:480], b[:, 160:480]])
-            for a, b in zip(genuine, clip(other.head(), parts[i + 1][side]), strict=True)
+            for a, b in zip(
+                genuine, clip(other.head(), parts[i + 1][side]), strict=True
+            )
         ]
         record("two faces", both)
     print(f"\nLIVENESS: {len(subjects) - 1} faces, one small turn")
@@ -426,7 +446,9 @@ def main():
             save(name, fetch(ZOO.format(repo, name)))
             for repo, name in (DETECTOR, RECOGNIZER)
         )
-        (small, c), (wide, d) = (save(name, fetch(SPOOF.format(name))) for name, _ in ANTISPOOF)
+        (small, c), (wide, d) = (
+            save(name, fetch(SPOOF.format(name))) for name, _ in ANTISPOOF
+        )
         cfg = SimpleNamespace(
             face_enabled=True,
             face_threshold=BASE,

@@ -6,7 +6,8 @@ from uuid import UUID
 
 import boto3
 import httpx
-from fastapi import FastAPI, HTTPException, Request, UploadFile
+from bson import ObjectId
+from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -31,6 +32,7 @@ from . import (
     community_groups,
     community_page,
     community_search,
+    dashboard,
     delegated_messages,
     developers,
     directory,
@@ -52,21 +54,33 @@ from . import (
     physical,
     platform_api,
     public_profile,
+    reauth,
     room_identity,
     school,
     security_events,
     signin,
     students,
+    sync_clients,
     tribes,
     verification,
+    widgets,
 )
 from .apps import CONSENTS, grants
 from .cards import display_card, indexes, issue_card
+from .cards import public_profile as public_profile_state
 from .config import Settings
 from .multicard import Multicard
 from .photos import photo_url, upload
 from .qr import router as qr_router
-from .sessions import current, device_filter, end_face_sessions, login, now
+from .sessions import (
+    current,
+    device_filter,
+    end_face_sessions,
+    login,
+    now,
+    session,
+    sign_out,
+)
 
 
 async def reconcile_issuance(state, stopped):
@@ -107,6 +121,7 @@ async def lifespan(app: FastAPI):
             mini_apps,
             admin_broadcasts,
             admin_activity,
+            widgets,
         ):
             if hasattr(module, "indexes"):
                 await module.indexes(state.db)
@@ -145,11 +160,13 @@ async def lifespan(app: FastAPI):
             else None
         )
         reverification = asyncio.create_task(mini_domains.reverify_loop(state, stopped))
+        client_sync = asyncio.create_task(sync_clients.sync_loop(state, stopped))
         try:
             yield
         finally:
             stopped.set()
             await reverification
+            await client_sync
             if reconciliation is not None:
                 await reconciliation
             state.s3.close()
@@ -181,6 +198,7 @@ for module in (
     hardware,
     public_profile,
     peers,
+    reauth,
     room_identity,
     school,
     students,
@@ -205,8 +223,11 @@ for module in (
     admin_manage,
     notices,
     signin,
+    widgets,
+    dashboard,
 ):
     app.include_router(module.router)
+app.include_router(widgets.internal)
 app.post("/api/login")(login)
 
 
@@ -221,6 +242,8 @@ async def guard(request: Request, call_next):
             "/api/room-identity/frame",
             "/api/room-identity/issue",
         )
+        # A terminal, by its service token. This method only; the route checks the token.
+        and (request.method, request.url.path) != ("POST", "/api/room-identity/resolve")
         # Bearer-only APIs: no portal cookie, so no CSRF header either.
         and not request.url.path.startswith(("/api/v1/", "/api/internal/"))
         and request.method != "GET"
@@ -229,7 +252,12 @@ async def guard(request: Request, call_next):
         return JSONResponse({"detail": "Missing request header"}, status_code=403)
     response = await call_next(request)
     path = request.url.path
-    public = path in ("/api/public/mini-apps", mini_launch.JWKS_PATH)
+    public = path in (
+        "/api/public/mini-apps",
+        mini_apps.PUBLIC_APPS,
+        widgets.PUBLIC,
+        mini_launch.JWKS_PATH,
+    )
     response.headers["Cache-Control"] = (
         "public, max-age=60" if public and response.status_code == 200 else "no-store"
     )
@@ -237,6 +265,10 @@ async def guard(request: Request, call_next):
         response.headers["Access-Control-Allow-Origin"] = (
             request.app.state.settings.mini_public_origin
         )
+    if path == mini_apps.PUBLIC_APPS:
+        mini_apps.public_headers(request, response)
+    if path == widgets.PUBLIC:
+        widgets.public_headers(request, response)
     if path == campuses_public.PATH:
         campuses_public.headers(request, response)
     return response
@@ -313,7 +345,7 @@ def me(request: Request):
         for d in db.web_devices.find(device_filter(user))
     ]
     apps = [
-        developers.present(db, a)
+        developers.present(state, a)
         for a in db.web_apps.find(
             {"$or": [{"owner": uid}, {"manager_ids": uid}]}, {"owner": 0}
         )
@@ -348,7 +380,8 @@ def me(request: Request):
         "id": key,
         "global_admin": administration.global_role(state, uid),
         "nickname": user["nickname"],
-        "language": user.get("language") or "en",
+        # Null until chosen: the portal then follows the browser.
+        "language": user.get("language"),
         "campus": campus,
         "wave": user.get("wave_name") or "",
         "tribe_name": tribe.get("name", "") if tribe else "",
@@ -366,6 +399,14 @@ def me(request: Request):
         "school_name": user.get("name") or "",
         "school_surname": user.get("surname") or "",
         "card": display_card(db.web_cards.find_one({"_id": uid}, {"_id": 0})),
+        "public_profile": public_profile_state(state, user),
+        "onboarding": bool(db.web_welcomes.find_one({"_id": uid, "open": True})),
+        # Without hardware passkeys cannot be used, so none count.
+        "passkeys": db.auth_passkeys.count_documents(
+            {"subject": key, "revoked_at": None}
+        )
+        if getattr(state.settings, "hardware_portal_token", "")
+        else 0,
         "devices": devices,
         "accounts": [
             {"id": k, "nickname": u["nickname"], "main": k == key}
@@ -373,7 +414,9 @@ def me(request: Request):
         ],
         "apps": apps,
         "grants": permissions,
-        "signed_in": developers.history(db, key),
+        "signed_in": developers.history(
+            db, key, hidden=getattr(state.settings, "portal_client_id", "21id-portal")
+        ),
         "face_enrolled": bool(profile.get("face_consent_at")),
         "telegram_linked": bool(user.get("telegram_id")),
         "grants_available": available,
@@ -446,10 +489,27 @@ def remove_account(key: str, request: Request):
 
 
 @app.delete("/api/devices/{key}")
-def revoke_device(key: UUID, request: Request):
-    user = current(request)[2]
-    unlink(str(key), str(user["_id"]), user)
+def revoke_device(key: UUID, request: Request, response: Response):
+    """This browser signs out of every account; another one only of the active account."""
+    device, _, user = current(request)
+    here = str(key) == device["_id"]
+    if here:
+        sign_out(request, response)
+    else:
+        unlink(str(key), str(user["_id"]), user)
     audit(request, user["_id"], "auth.session.revoke")
+    return {"signed_out": here}
+
+
+@app.post("/api/logout")
+def logout(request: Request, response: Response):
+    """Sign this browser out of every linked account; repeating it is harmless."""
+    device = session(request)
+    sign_out(request, response)
+    if device:
+        for key in device["members"]:
+            audit(request, ObjectId(key), "auth.signout")
+    return {"signed_out": True}
 
 
 @app.delete("/api/grants/{key}")

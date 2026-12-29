@@ -11,7 +11,14 @@ from pydantic import BaseModel, ConfigDict
 from pymongo.errors import DuplicateKeyError
 
 from . import security_events
-from .apps import Application, client_definition, client_path
+from .apps import (
+    Application,
+    active_domains,
+    client_addresses,
+    client_definition,
+    client_path,
+    recorded,
+)
 from .onboarding import Nickname, digest, limited
 from .photos import clean_photo
 from .sessions import current, now, require_recent
@@ -91,12 +98,19 @@ def check_scopes(state, scopes, *, sandbox=False):
 
 
 def provision(state, row, *, edit=False):
-    client = client_definition(row, row["test_client_id"])
+    client = client_definition(
+        row,
+        row["test_client_id"],
+        state.settings,
+        active_domains(state.db, row["_id"]),
+        draft=True,
+    )
     client.update(
         metadata={"test_app_id": row["_id"]},
         subject_type="pairwise",
         client_name=row["name"] + " (test)",
     )
+    ours = recorded("test", client)
     # The docs console runs a real sandbox sign-in with the app's test client.
     origin = getattr(state.settings, "docs_origin", "")
     if origin:
@@ -111,6 +125,8 @@ def provision(state, row, *, edit=False):
             state.hydra.post("/admin/clients", json=client).raise_for_status()
     except httpx.HTTPError:
         raise HTTPException(503, "Cannot register a sandbox client") from None
+    # A new application is stored by the caller, and has no domains yet.
+    state.db.web_apps.update_one({"_id": row["_id"]}, {"$set": ours})
 
 
 def sync_test_client(state, row):
@@ -129,7 +145,10 @@ def own(request, key):
     return row
 
 
-def present(db, row):
+def present(state, row):
+    from . import mini_apps  # it imports this module
+
+    db = state.db
     item = {
         key: row[key]
         for key in (
@@ -155,8 +174,15 @@ def present(db, row):
         if key in row
     }
     item["id"] = row["_id"]
-    if mini := row.get("mini"):
-        item["mini"] = {k: mini.get(k) for k in ("source", "url", "slug", "status")}
+    item["secret_rotation_required"] = bool(row.get("secret_rotation_required"))
+    item["mini"] = mini_apps.view(row.get("mini"))
+    item["login_url"] = row.get("login_url") or None
+    item["directory_hidden"] = bool(row.get("directory_hidden"))
+    item["redirect_uris"] = client_addresses(
+        row,
+        state.settings,
+        active_domains(db, row["_id"]) if row.get("mini") else (),
+    )["redirect_uris"]
     item["icon_url"] = "/api/icons/" + row["_id"] if row.get("icon") else ""
     item["testers"] = [
         {
@@ -170,38 +196,26 @@ def present(db, row):
     return item
 
 
+def keep_login_url(payload: Application, stored):
+    """The fields to save. Older clients do not send `login_url`: it stays as it is."""
+    data = payload.model_dump()
+    if "login_url" not in payload.model_fields_set:
+        if "login_url" not in stored:
+            del data["login_url"]
+        elif stored["login_url"].startswith(f"https://{payload.domain}/"):
+            data["login_url"] = stored["login_url"]
+    return data
+
+
 @router.get("/apps")
-def list_apps(request: Request):
-    uid = actor(request)
-    db = request.app.state.db
-    return [
-        present(db, row)
-        for row in db.web_apps.find({"$or": [{"owner": uid}, {"manager_ids": uid}]})
-    ]
-
-
-@router.post("/apps")
-def create(payload: Application, request: Request):
+def list_apps(request: Request, has_mini: bool | None = None):
     uid = actor(request)
     state = request.app.state
-    apps = state.db.web_apps
-    if apps.count_documents({"owner": uid, "status": "pending"}) >= 10:
-        raise HTTPException(429, "Too many pending requests")
-    check_scopes(state, payload.scopes, sandbox=True)
-    row = {
-        "_id": str(uuid4()),
-        "owner": uid,
-        "client_id": "",
-        "status": "pending",
-        "test_client_id": str(uuid4()),
-        "test_enabled": True,
-        "created_at": now(),
-        **payload.model_dump(),
-    }
-    provision(state, row)
-    apps.insert_one(row)
-    audit(request, "app.create", row["_id"])
-    return present(state.db, row)
+    query: dict = {"$or": [{"owner": uid}, {"manager_ids": uid}]}
+    if has_mini is not None:
+        # None matches a missing field and a null one.
+        query["mini"] = {"$ne": None} if has_mini else None
+    return [present(state, row) for row in state.db.web_apps.find(query)]
 
 
 @router.put("/apps/{key}")
@@ -215,12 +229,13 @@ def edit(key: UUID, payload: Application, request: Request):
         raise HTTPException(409, "Only pending requests can be edited")
     updating = bool(row.get("test_client_id"))
     # Only these are written back: slug, managers and icon may change meanwhile.
+    data = keep_login_url(payload, row)
     changes = {
-        **payload.model_dump(),
+        **data,
         "test_client_id": row.get("test_client_id") or str(uuid4()),
         "test_enabled": True,
     }
-    fields = sorted(k for k, v in payload.model_dump().items() if row.get(k) != v)
+    fields = sorted(k for k, v in data.items() if row.get(k) != v)
     row.update(changes)
     try:
         provision(state, row, edit=updating)
@@ -264,6 +279,10 @@ def rotate_secret(key: UUID, payload: SecretRequest, request: Request):
         raise Problem(
             503, "secret_unavailable", "Cannot set the client secret"
         ) from None
+    if payload.environment == "production":
+        state.db.web_apps.update_one(
+            {"_id": row["_id"]}, {"$unset": {"secret_rotation_required": ""}}
+        )
     audit(request, "app.secret.rotate", row["_id"], environment=payload.environment)
     return {"client_id": client_id, "client_secret": secret}
 
@@ -458,13 +477,14 @@ def last_used(db, subject, client_id):
     return row["at"] if row else None
 
 
-def history(db, subject):
+def history(db, subject, *, hidden=""):
+    """Apps the student signed in to; `hidden` is the portal itself."""
     entries = {}
     for event in db.audit.find({"event": "consent.granted", "user_id": subject}).sort(
         "at", -1
     ):
         client = event.get("client_id")
-        if not client or client in entries:
+        if not client or client == hidden or client in entries:
             continue
         removed = db.web_disconnected.find_one({"_id": subject + ":" + client})
         if removed and (not event.get("at") or event["at"] <= removed["at"]):

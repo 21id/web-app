@@ -53,7 +53,7 @@ def indexes(db):
     for field in ("nickname", "telegram_username", "campus.short_name"):
         db.user.create_index([("is_verified", 1), (field, 1)])
     db.community_membership.create_index([("user_id", 1), ("is_current", 1)])
-    db.chat.create_index([("listed", 1), ("category", 1)])
+    db.chat.create_index("visibility")
     db.web_tribes.create_index([("campus", 1), ("name", 1)], unique=True)
     db.web_school_tribe_memberships.create_index("expires_at", expireAfterSeconds=0)
     db.web_community_join_link_jobs.create_index(
@@ -170,3 +170,13 @@ def issue(db, user, session):
     }
     db.web_cards.insert_one(card, session=session)
     return card
+
+
+def public_profile(state, user):
+    """What the QR on the card leads to; only the owner may see this."""
+    from .public_profile import get_settings
+
+    enabled = get_settings(state.db, user["_id"]).enabled
+    origin = getattr(state.settings, "mini_public_origin", "https://21id.uz")
+    url = f"{origin.rstrip('/')}/{user['nickname'].lower()}" if enabled else None
+    return {"enabled": enabled, "url": url}

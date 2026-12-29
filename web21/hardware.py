@@ -12,7 +12,7 @@ from pydantic import Field
 from . import security_events
 from .administration import Input
 from .client_ip import client_ip
-from .onboarding import digest, limited
+from .onboarding import digest, limited, limited_address
 from .sessions import (
     active_member,
     attach,
@@ -146,6 +146,10 @@ def revoke(request: Request, payload: Device):
 def options(
     kind: Literal["register", "login", "card"], request: Request, response: Response
 ):
+    return begin_ceremony(kind, request, response)
+
+
+def begin_ceremony(kind, request, response):
     state = request.app.state
     secret = secrets.token_urlsafe(32)
     params = {"binding": digest(secret)}
@@ -153,7 +157,7 @@ def options(
         # A new passkey outlives this session: like Telegram linking and Face ID,
         # it takes a fresh proof of who is asking.
         params["subject"] = str(require_recent(request)["_id"])
-    limited(state, "hardware:" + digest(client_ip(request)), 2)
+    limited_address(state, "hardware", client_ip(request), 2)
     result = call(
         state,
         "card/options" if kind == "card" else "passkey/" + kind + "/options",
@@ -166,7 +170,8 @@ def options(
     return result
 
 
-def complete(request, response, result):
+def proven(request, response, result):
+    """Spend auth-api's proof once: the student and the factor it names."""
     state = request.app.state
     checked = call(
         state,
@@ -181,11 +186,16 @@ def complete(request, response, result):
     if not user or checked["method"] not in ("id_card", "passkey"):
         raise HTTPException(403, "Student unavailable")
     response.delete_cookie(COOKIE, secure=True, httponly=True)
+    return user, checked["method"] + ":" + checked["id"]
+
+
+def complete(request, response, result):
+    user, credential = proven(request, response, result)
     attach(
         request,
         response,
         user,
-        checked["method"] + ":" + checked["id"],
+        credential,
         session(request),
     )
     return {"status": "approved"}
@@ -311,11 +321,7 @@ def sign_qr(payload: SignScan, request: Request, response: Response):
 @router.post("/phone/start")
 def phone_start(request: Request, response: Response):
     state = request.app.state
-    limited(
-        state,
-        "hardware:phone:" + digest(client_ip(request)),
-        2,
-    )
+    limited_address(state, "hardware:phone", client_ip(request), 2)
     scan = secrets.token_urlsafe(32)
     poll = secrets.token_urlsafe(32)
     secret = secrets.token_urlsafe(32)

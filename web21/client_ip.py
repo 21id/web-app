@@ -34,6 +34,18 @@ def ip_group(value: str) -> str:
     return str(IPv6Network((int(address) >> 64 << 64, 64)))
 
 
+def address_scale(settings, value: str) -> int:
+    """How many times a per-address limit is stretched for a campus network.
+
+    A whole campus shares a few addresses; per-student limits never change.
+    """
+    address = _address(value)
+    networks = _networks(getattr(settings, "campus_networks", ""))
+    if address is None or not any(address in network for network in networks):
+        return 1
+    return getattr(settings, "campus_ip_multiplier", 10)
+
+
 def client_ip(request: Request) -> str:
     peer = request.client.host if request.client else ""
     address = _address(peer)

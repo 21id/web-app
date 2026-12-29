@@ -4,6 +4,7 @@ import logging
 import math
 import secrets
 from datetime import timedelta
+from itertools import pairwise
 from threading import Lock
 from uuid import uuid4
 
@@ -35,11 +36,18 @@ from .onboarding import (
 from .sessions import current, now
 
 # Bump when the consent text shown before a camera capture changes meaning.
-# Version 2 added signing in without a nickname; older references are not searched.
-CONSENT_VERSION = 2
+# Version 2 added signing in without a nickname; version 3 added terminals and door
+# cameras, with a switch that is on. Sign-in stays valid with version 2.
+CONSENT_VERSION = 3
+# The text of a page that has no such switch.
+CONSENT_WITHOUT_TERMINALS = 2
+# References enrolled under an older text are not searched.
+SEARCH_CONSENT_VERSION = 2
 # How long keyed capture digests are kept to reject an identical re-upload.
 CAPTURE_RETENTION = timedelta(days=90)
 CAPTURE_ATTEMPTS = 3
+# Profile field with the student's own "on" or "off" for terminals.
+ROOM_CHOICE = "face_room_choice"
 CHALLENGE_LIFETIME = timedelta(seconds=90)
 GRANT_LIFETIME = timedelta(minutes=5)
 # Setup asks for a small turn to each side, sign-in for one, chosen at random.
@@ -100,6 +108,7 @@ _ERRORS = {
     "capture_expired": (410, "Capture expired. Start again."),
     "account_changed": (403, "Account changed"),
     "capture_invalid": (422, "The photos could not be read. Try again."),
+    "video_invalid": (422, "The photos are too large. Try again."),
     "capture_reused": (403, "Take new photos"),
     "not_live": (403, "Could not confirm a live person. Look into the camera."),
     "not_recognised": (403, "Face sign-in did not work. Use your nickname."),
@@ -218,6 +227,11 @@ class Start(BaseModel):
     nickname: str | None = Field(default=None, pattern=r"^[a-zA-Z]{1,8}$")
     enroll: StrictBool
     consent: StrictBool
+    room: StrictBool | None = Field(
+        default=None,
+        description="First setup only: the terminal switch as the student saw it. "
+        "Left out by a page without the switch, recognition stays off.",
+    )
 
 
 class Confirm(Attempt):
@@ -231,9 +245,10 @@ def search_threshold(base, enrolled):
     all of them, read off (and beyond the table, extrapolated from) ``FAR_AT``.
     """
     target = math.log(SEARCH_FAR / max(enrolled, 1))
-    for (low, a), (high, b) in zip(FAR_AT, FAR_AT[1:]):
-        if target >= math.log(b):
-            break
+    pairs = list(pairwise(FAR_AT))
+    (low, a), (high, b) = next(
+        (pair for pair in pairs if target >= math.log(pair[1][1])), pairs[-1]
+    )
     at = low + (high - low) * (target - math.log(a)) / (math.log(b) - math.log(a))
     return max(base, at)
 
@@ -437,9 +452,14 @@ def start(payload: Start, request: Request, response: Response):
         "face",
         directions=_directions(payload.enroll),
         enroll=payload.enroll,
+        room=payload.room,
         subject=subject,
         consented_at=now(),
-        consent_version=CONSENT_VERSION,
+        consent_version=max(
+            CONSENT_WITHOUT_TERMINALS, profile.get("face_consent_version", 0)
+        )
+        if payload.room is None
+        else CONSENT_VERSION,
         generation=profile.get("face_generation", 0),
         attempts=CAPTURE_ATTEMPTS,
         expires_at=now() + CHALLENGE_LIFETIME,
@@ -475,23 +495,40 @@ def _retry(db, row, refund):
     }
 
 
+def _room_choice(on):
+    """An explicit choice; ``face_room_at`` is the switch that cameras read."""
+    stamp = now()
+    chosen = {ROOM_CHOICE: "on" if on else "off", "face_room_choice_at": stamp}
+    if on:
+        return {"$set": {**chosen, "face_room_at": stamp}}
+    return {"$set": chosen, "$unset": {"face_room_at": ""}}
+
+
 def _enroll(request, row, embedding):
+    """Store the reference. Only the first one sets the terminal switch."""
     state = request.app.state
     device, _, user = current(request)
     if not state.db.web_devices.update_one(
         _grant_query(device, user["_id"]), {"$unset": {"face_reauth": ""}}
     ).modified_count:
         raise FaceError("reauth_required")
+    profile = state.db.web_profiles.find_one({"_id": row["subject"]}) or {}
+    first = "face_reference" not in profile
+    asked = first and row["room"] is not None
+    change = _room_choice(row["room"]) if asked else {"$set": {}}
     updated = state.db.web_profiles.update_one(
         {
             "_id": row["subject"],
+            "face_reference": {"$exists": not first},
             "$or": [
                 {"face_generation": row["generation"]},
                 {"face_generation": {"$exists": False}},
             ],
         },
         {
+            **change,
             "$set": {
+                **change["$set"],
                 "face_consent_at": row["consented_at"],
                 "face_consent_version": row["consent_version"],
                 "face_reference": face_engine.encrypt(state.settings, embedding),
@@ -501,6 +538,9 @@ def _enroll(request, row, embedding):
     )
     if not updated.matched_count:
         raise FaceError("enrollment_cancelled")
+    if asked and row["room"]:
+        uid = user["_id"]
+        _audit(request, "face.room.enable", subject=uid, actor=uid, source="setup")
 
 
 def _check_capture(request, row, frames, each):
@@ -522,9 +562,7 @@ def _check_capture(request, row, frames, each):
     except DuplicateKeyError:
         raise FaceError("capture_reused") from None
     try:
-        embedding = face_engine.inspect(
-            state.settings, images, row["directions"], each
-        )
+        embedding = face_engine.inspect(state.settings, images, row["directions"], each)
     except face_engine.CaptureError as error:
         if error.detail:
             # Pose numbers only: which step stopped and how far the turn got.
@@ -550,7 +588,7 @@ def _search(state, embedding, each):
         db.web_profiles.find(
             {
                 "face_reference": {"$exists": True},
-                "face_consent_version": {"$gte": CONSENT_VERSION},
+                "face_consent_version": {"$gte": SEARCH_CONSENT_VERSION},
             },
             {"face_reference": 1, "face_generation": 1},
         )
@@ -741,7 +779,7 @@ router.add_api_route(
 
 @router.post("/confirm")
 def confirm(payload: Confirm, request: Request, response: Response):
-    """"Is this you?": only a yes signs in the student the search found."""
+    """ "Is this you?": only a yes signs in the student the search found."""
     state = request.app.state
     if not available(state.settings):
         raise FaceError("face_unavailable")
@@ -794,7 +832,10 @@ def verify(payload: Code, request: Request, response: Response):
 
 
 def revoke(db, user):
-    """Remove the face reference and every sign-in that depends on it."""
+    """Remove the face reference and every sign-in that depends on it.
+
+    The terminal choice stays, so that an earlier off outlives a new setup.
+    """
     db.web_profiles.update_one(
         {"_id": user["_id"]},
         {
@@ -832,18 +873,21 @@ def room_status(request: Request):
     return {
         "enabled": "face_room_at" in profile,
         "enrolled": "face_reference" in profile,
+        # None: enrolled before the choice was recorded, so the switch stayed off.
+        "choice": profile.get(ROOM_CHOICE)
+        or ("on" if "face_room_at" in profile else None),
     }
 
 
 @router.put("/room")
 def room_enable(request: Request):
-    """Explicit, revocable opt-in to matching by door cameras; needs an enrolled face."""
+    """Turn matching by terminals and door cameras on; needs an enrolled face."""
     user = current(request)[2]
     if not user.get("is_verified"):
         raise HTTPException(403, "Only verified students can enable this")
     updated = request.app.state.db.web_profiles.update_one(
         {"_id": user["_id"], "face_reference": {"$exists": True}},
-        {"$set": {"face_room_at": now()}},
+        _room_choice(True),
     )
     if not updated.matched_count:
         raise HTTPException(409, "Enroll Face ID first")
@@ -855,7 +899,7 @@ def room_enable(request: Request):
 def room_disable(request: Request):
     user = current(request)[2]
     request.app.state.db.web_profiles.update_one(
-        {"_id": user["_id"]}, {"$unset": {"face_room_at": ""}}
+        {"_id": user["_id"]}, _room_choice(False), upsert=True
     )
     _audit(request, "face.room.disable", subject=user["_id"], actor=user["_id"])
     return {"enabled": False}
