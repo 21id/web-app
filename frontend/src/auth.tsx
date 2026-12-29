@@ -1,15 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, LogIn, Moon, Send, Sun } from 'lucide-react'
-import {
-  api, nicknamePattern, RequestError, waitForSignIn,
-} from './api'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowLeft, ArrowRight, Moon, Send, Sun } from 'lucide-react'
+import { api, nicknamePattern, waitForSignIn } from './api'
 import type { AuthStatus, Student, WebConfig } from './api'
 import { loadTelegramLogin, openTelegramLogin } from './telegram-login'
 import type { TelegramLoginApi, TelegramUser } from './telegram-login'
-import { RecentSignIn } from './components/recent-sign-in'
+import { EmailCode, NicknameField } from './components/email-code'
 import { HardwareLogin } from './pages/hardware'
 import { FaceCapture } from './components/face'
-import { Brand, Button, ErrorMessage } from './components/ui'
+import { Brand, Button, ErrorMessage, useTitle } from './components/ui'
 import { useT } from './i18n'
 import { applyTheme, effectiveTheme } from './theme'
 import './signin.css'
@@ -21,6 +19,7 @@ declare global {
       initDataUnsafe?: { start_param?: string }
       ready: () => void
       expand: () => void
+      close?: () => void
       setHeaderColor?: (color: string) => void
       setBackgroundColor?: (color: string) => void
       openLink?: (url: string) => void
@@ -32,7 +31,7 @@ declare global {
   }
 }
 
-export function TelegramLogin({ signIn, primary = false }: { signIn: (user: TelegramUser) => Promise<void>; primary?: boolean }) {
+export function TelegramLogin({ signIn, primary = false, label, disabled = false }: { signIn: (user: TelegramUser) => Promise<void>; primary?: boolean; label?: string; disabled?: boolean }) {
   const t = useT()
   const [telegram, setTelegram] = useState<{ login: TelegramLoginApi; botId: number }>()
   const [error, setError] = useState('')
@@ -59,7 +58,7 @@ export function TelegramLogin({ signIn, primary = false }: { signIn: (user: Tele
   }
   // Where it is the only way on the page, say why there is no button.
   if (!configured) return primary ? <Unavailable /> : null
-  return <><Button icon={Send} variant={primary ? 'primary' : 'secondary'} disabled={!telegram} onClick={open}>{t('Sign in with Telegram')}</Button><ErrorMessage>{t(error)}</ErrorMessage></>
+  return <><Button icon={Send} variant={primary ? 'primary' : 'secondary'} disabled={disabled || !telegram} onClick={open}>{label ?? t('Sign in with Telegram')}</Button><ErrorMessage>{t(error)}</ErrorMessage></>
 }
 
 function Unavailable() {
@@ -85,18 +84,15 @@ export function TelegramLink({ account }: { account: string }) {
     return () => clearInterval(timer)
   }, [active])
   const [error, setError] = useState('')
-  const [reauth, setReauth] = useState(false)
   async function link() {
     setError('')
-    setReauth(false)
     setPending(true)
     try {
       const response = await api<{ url: string; expires_at: string }>('/telegram-link', 'POST', {}, account)
       setNow(Date.now())
       setLinkData(response)
     } catch (error) {
-      if (error instanceof RequestError && error.code === 'recent_sign_in_required') setReauth(true)
-      else setError(error instanceof Error ? error.message : t('Could not create the link.'))
+      setError(error instanceof Error ? error.message : t('Could not create the link.'))
     } finally {
       setPending(false)
     }
@@ -104,14 +100,8 @@ export function TelegramLink({ account }: { account: string }) {
 
   return <div className="telegram-link">
     {linkData && seconds > 0 ? <><a href={linkData.url} className="button primary" target="_blank" rel="noreferrer"><Send size={17} aria-hidden />{t('Open 21ID bot')}</a><small>{t('Link expires in {time}', { time: `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` })}</small></> : <Button icon={Send} disabled={pending} onClick={() => { void link() }}>{pending ? t('Preparing…') : t('Link Telegram')}</Button>}
-    {reauth && <RecentSignIn />}
     <ErrorMessage>{t(error)}</ErrorMessage>
   </div>
-}
-
-function NicknameField({ value, change }: { value: string; change: (nickname: string) => void }) {
-  const t = useT()
-  return <label>{t('School 21 nickname')}<input required pattern={nicknamePattern} maxLength={8} autoComplete="username" autoCapitalize="none" spellCheck={false} value={value} onChange={event => change(event.target.value)} /></label>
 }
 
 /** The nickname typed on the hosted page, which passes it in the fragment. */
@@ -120,54 +110,10 @@ export function carriedNickname(hash: string) {
   return new RegExp(`^${nicknamePattern}$`).test(nickname) ? nickname : ''
 }
 
-/** Without `editable` the code goes to the signed-in account's own address. */
-export function EmailSignIn({ nickname: initial, editable = false, complete }: { nickname: string; editable?: boolean; complete: () => Promise<void> }) {
-  const t = useT()
-  const [nickname, setNickname] = useState(initial)
-  const [challenge, setChallenge] = useState<{ id: string; demo_code?: string }>()
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const operation = useRef<AbortController>(null)
-
-  useEffect(() => () => operation.current?.abort(), [])
-
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (operation.current) return
-    const form = new FormData(event.currentTarget)
-    const controller = new AbortController()
-    operation.current = controller
-    setBusy(true)
-    setError('')
-    try {
-      if (!challenge) {
-        setChallenge(await api('/email/start', 'POST', { nickname }))
-      } else {
-        const result = await api<AuthStatus>('/email/verify', 'POST', { id: challenge.id, code: String(form.get('code')).trim() })
-        await waitForSignIn(challenge.id, result, controller.signal)
-        if (!controller.signal.aborted) await complete()
-      }
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t('Sign-in failed. Try again.'))
-    } finally {
-      if (!controller.signal.aborted) setBusy(false)
-      operation.current = null
-    }
-  }
-
-  return <form className="form signin-form" onSubmit={submit}>
-    {challenge ? <>
-      <p>{t('Enter the code sent to')} <strong>{nickname}@student.21-school.ru</strong>.</p>
-      {challenge.demo_code && <p>{t('Local demo code')} <strong>{challenge.demo_code}</strong></p>}
-      <label>{t('Verification code')}<input name="code" className="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required autoFocus spellCheck={false} /></label>
-    </> : <>
-      {editable && <NicknameField value={nickname} change={setNickname} />}
-      <p>{t('We’ll send a 6-digit code to')} <strong>{nickname || '…'}@student.21-school.ru</strong></p>
-    </>}
-    <ErrorMessage>{t(error)}</ErrorMessage>
-    <Button variant="primary" type="submit" disabled={busy}>{busy ? t('Please wait…') : challenge ? t('Verify code') : t('Send code')}</Button>
-    {challenge && <button className="text-button" type="button" disabled={busy} onClick={() => { setChallenge(undefined); setError('') }}>{t('Request a new code')}</button>}
-  </form>
+function EmailSignIn({ nickname, complete }: { nickname: string; complete: () => Promise<void> }) {
+  return <EmailCode editable nickname={nickname} complete={complete}
+    start={value => api('/email/start', 'POST', { nickname: value })}
+    verify={async (id, code, signal) => waitForSignIn(id, await api<AuthStatus>('/email/verify', 'POST', { id, code }), signal)} />
 }
 
 function ThemeToggle() {
@@ -206,15 +152,18 @@ function FaceSignIn({ nickname: initial, complete }: { nickname: string; complet
 }
 
 /** One method of the hosted method list that runs on the portal; the list itself is at /auth/login. */
-export function SignIn({ method, challenge, appName, signIn, complete, error, waiting, retry, cards, hardware, faceAvailable }: {
+export function SignIn({ method, challenge, appName, signIn, complete, error, waiting, cards, hardware, faceAvailable }: {
   method: SignInMethod; challenge: string; appName: string;
   signIn: (user: TelegramUser) => Promise<void>; complete: () => Promise<void>; error: string; waiting: boolean;
-  retry: () => void; hardware?: boolean; cards?: boolean; faceAvailable?: boolean
+  hardware?: boolean; cards?: boolean; faceAvailable?: boolean
 }) {
   const t = useT()
   const [nickname] = useState(() => carriedNickname(location.hash))
   const miniApp = Boolean(window.Telegram?.WebApp?.initData)
-  const available = method === 'face' ? faceAvailable : method === 'passkey' ? hardware : method === 'id_card' ? hardware && cards : true
+  useTitle(t(methodTitles[method]))
+  const available = method === 'face' ? faceAvailable : method === 'passkey' ? hardware : method === 'id_card' ? hardware && cards
+    // Inside Telegram opening the app was already the Telegram sign-in, and its data works once.
+    : method !== 'telegram' || !miniApp
 
   return <SignInPage>
     <div><h1>{t(methodTitles[method])}</h1>
@@ -222,47 +171,59 @@ export function SignIn({ method, challenge, appName, signIn, complete, error, wa
     <ErrorMessage>{t(error)}</ErrorMessage>
     {waiting ? <p role="status">{t('Signing in…')}</p>
       : !available ? <Unavailable />
-      : method === 'email' ? <EmailSignIn editable nickname={nickname} complete={complete} />
+      : method === 'email' ? <EmailSignIn nickname={nickname} complete={complete} />
       : method === 'face' ? <FaceSignIn nickname={nickname} complete={complete} />
       : <div className="signin-methods">
-        {method !== 'telegram' ? <HardwareLogin card={method === 'id_card'} complete={complete} />
-          : miniApp ? <Button icon={LogIn} variant="primary" onClick={retry}>{t('Sign in with Telegram')}</Button> : <TelegramLogin primary signIn={signIn} />}
+        {method === 'telegram' ? <TelegramLogin primary signIn={signIn} /> : <HardwareLogin card={method === 'id_card'} complete={complete} />}
       </div>}
     {!waiting && <a className="button secondary signin-back" href={hostedSignIn(challenge)}><ArrowLeft size={17} aria-hidden />{t('Other ways to sign in')}</a>}
   </SignInPage>
 }
 
-export function SignInHandoff({ student, challenge, appName, chooseAccount, switchAccount }: { student: Student; challenge: string; appName: string; chooseAccount: boolean; switchAccount: () => void }) {
+/**
+ * Passes the portal session on to the app that asked for a sign-in. With one account, or one that
+ * has just signed in for this app, there is nothing to ask; otherwise the student picks an account.
+ */
+export function SignInHandoff({ student, challenge, appName, chosen, switchAccount }: { student: Student; challenge: string; appName: string; chosen: boolean; switchAccount: () => void }) {
   const t = useT()
+  const direct = chosen || student.accounts.length < 2
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState(direct)
+  const [selected, setSelected] = useState(student.id)
   const form = useRef<HTMLFormElement>(null)
-  const [selected, setSelected] = useState(chooseAccount && student.accounts.length > 1 ? '' : student.id)
+  const started = useRef(false)
 
-  async function proceed() {
+  const proceed = useCallback(async (account: string) => {
     setBusy(true)
     setError('')
     try {
-      if (selected !== student.id) await api(`/accounts/${encodeURIComponent(selected)}/main`, 'POST', {}, student.id)
-      const { token } = await api<{ token: string }>('/handoff', 'POST', { challenge }, selected)
+      if (account !== student.id) await api(`/accounts/${encodeURIComponent(account)}/main`, 'POST', {}, student.id)
+      const { token } = await api<{ token: string }>('/handoff', 'POST', { challenge }, account)
       const handoff = form.current
-      if (!handoff) return
-      const tokenField = handoff.elements.namedItem('token')
-      if (tokenField instanceof HTMLInputElement) tokenField.value = token
+      const field = handoff?.elements.namedItem('token')
+      if (!handoff || !(field instanceof HTMLInputElement)) return
+      field.value = token
       handoff.submit()
     } catch (error) {
-      setError(error instanceof Error ? error.message : t('Could not continue to this app.'))
+      setError((error as Error).message)
       setBusy(false)
     }
-  }
+  }, [challenge, student.id])
+  useEffect(() => {
+    if (!direct || started.current) return
+    started.current = true
+    void proceed(student.id)
+  }, [direct, proceed, student.id])
 
   return <SignInPage>
-    <h1>{t('Continue to {app}', { app: appName })}</h1>{chooseAccount && student.accounts.length > 1 ? <fieldset className="signin-account-picker"><legend>{t('Choose a 21ID account')}</legend>
-      {student.accounts.map(account => <label key={account.id}><input type="radio" name="account" value={account.id} checked={selected === account.id} onChange={() => setSelected(account.id)} />{account.nickname}</label>)}
-    </fieldset> : <p>{t('You’re signed in as')} <strong>{student.nickname}</strong>.</p>}
-    {student.telegram_linked === false && selected === student.id && <TelegramLink account={student.id} />}
-    <ErrorMessage>{t(error)}</ErrorMessage>
-    <div className="signin-methods"><Button icon={ArrowRight} variant="primary" disabled={busy || !selected} onClick={() => { void proceed() }}>{busy ? t('Continuing…') : t('Continue to {app}', { app: appName })}</Button><Button disabled={busy} onClick={switchAccount}>{t('Use another account')}</Button></div>
+    <h1>{t('Continue to {app}', { app: appName })}</h1>
+    {direct ? <p role={busy ? 'status' : undefined}>{t('You’re signed in as')} <strong>{student.nickname}</strong>.</p>
+      : <fieldset className="signin-account-picker"><legend>{t('Choose a 21ID account')}</legend>
+        {student.accounts.map(account => <label key={account.id}><input type="radio" name="account" value={account.id} checked={selected === account.id} disabled={busy} onChange={() => setSelected(account.id)} />{account.nickname}</label>)}
+      </fieldset>}
+    <ErrorMessage>{error}</ErrorMessage>
+    {direct && busy ? <p>{t('Continuing…')}</p>
+      : <div className="signin-methods"><Button icon={ArrowRight} variant="primary" disabled={busy} onClick={() => { void proceed(selected) }}>{busy ? t('Continuing…') : t('Continue')}</Button><Button disabled={busy} onClick={switchAccount}>{t('Use another account')}</Button></div>}
     <form ref={form} method="post" action="/auth/portal/complete" hidden><input type="hidden" name="token" /></form>
   </SignInPage>
 }

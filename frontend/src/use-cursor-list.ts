@@ -7,6 +7,8 @@ export function useCursorList<T>(path: string, query: string, account: string) {
   const [page, setPage] = useState<{ query: string; items: T[]; next: string | null }>()
   const [attempt, setAttempt] = useState(0)
   const [error, setError] = useState('')
+  // A query starts from its first page, also when it was paged earlier.
+  if (cursor.query !== query) setCursor({ query, after: '' })
   const after = cursor.query === query ? cursor.after : ''
 
   useEffect(() => {

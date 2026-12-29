@@ -7,7 +7,7 @@ import { PhotoCrop } from './photo-crop'
 import { Button, ErrorMessage } from './ui'
 
 /** Upload or take a photo, crop it and save it as the profile photo. */
-export function PhotoPicker({ save, busy, error, done }: { save: Save; busy: boolean; error: string; done: () => void }) {
+export function PhotoPicker({ save, busy, error, done, primary = false }: { save: Save; busy: boolean; error: string; done: () => void; primary?: boolean }) {
   const t = useT()
   const [problem, setProblem] = useState('')
   const [cameraOpen, setCameraOpen] = useState(false)
@@ -45,8 +45,8 @@ export function PhotoPicker({ save, busy, error, done }: { save: Save; busy: boo
       else requestAnimationFrame(() => camera.current?.click())
     } : undefined} save={send} /> : <>
       <p className="muted">{t('JPEG, PNG or WebP, up to 5 MiB.')}</p>
-      <div className="form">
-        <Button icon={ImagePlus} onClick={() => upload.current?.click()} disabled={busy}>{t('Upload photo')}</Button>
+      <div className="photo-choices">
+        <Button icon={ImagePlus} variant={primary && !cameraOpen ? 'primary' : 'secondary'} onClick={() => upload.current?.click()} disabled={busy}>{t('Upload photo')}</Button>
         <Button icon={Camera} disabled={busy} onClick={() => {
           if (canStream()) setCameraOpen(open => !open)
           else camera.current?.click()

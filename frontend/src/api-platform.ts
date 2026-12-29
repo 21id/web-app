@@ -1,5 +1,6 @@
 import { api, RequestError } from './api'
 import type { Application } from './api'
+import type { MiniConfig } from './mini/api'
 
 export const languages = ['en', 'ru', 'uz', 'uz_new', 'tg'] as const
 export type Language = typeof languages[number]
@@ -11,6 +12,8 @@ export interface ScopeInfo {
   descriptions: Partial<Translations>
   sensitive: boolean
   locked: boolean
+  /** Only an administrator can give it, so no developer can ask for it. */
+  admin_granted?: boolean
   provider: { app_id: string; name: string } | null
 }
 
@@ -22,6 +25,13 @@ export type DeveloperApp = Application & {
   client_type?: 'public' | 'confidential'
   device_flow?: boolean
   review_reason?: string
+  login_url?: string | null
+  /** Every address sign-in may return to, including those 21ID adds for a hosted mini-app. */
+  redirect_uris?: string[]
+  directory_hidden?: boolean
+  /** Restoring a suspended server app gives it a new client without a secret. */
+  secret_rotation_required?: boolean
+  mini?: Pick<MiniConfig, 'source' | 'slug' | 'status' | 'hidden' | 'change'> | null
 }
 
 export type ActionStatus = 'draft' | 'pending' | 'approved' | 'rejected'
@@ -99,12 +109,12 @@ export function scopeGroup(scope: ScopeInfo): ScopeGroup {
   return Object.hasOwn(actionScopes, scope.id) ? 'actions' : 'about'
 }
 
-/** Scopes a student app may request: `apps:manage` is reserved for the first-party docs client. */
+/** Scopes a student app may request: `apps:manage` is reserved for the first-party docs client, others are given by an administrator. */
 export async function fetchScopes(signal?: AbortSignal): Promise<ScopeInfo[]> {
   const response = await fetch('/auth/scopes', { cache: 'no-store', signal })
   if (!response.ok) throw new Error('Cannot load the permission list.')
   const rows = await response.json() as ScopeInfo[]
-  return rows.filter(row => row.id !== 'apps:manage')
+  return rows.filter(row => row.id !== 'apps:manage' && !row.admin_granted)
 }
 
 const appPath = (appId: string) => `/apps/${encodeURIComponent(appId)}`
@@ -136,10 +146,6 @@ export const disconnectApp = (clientId: string, account: string) => api(`/grants
 export const listBlocks = (account: string) => api<{ items: AppBlock[] }>('/me/blocks', 'GET', undefined, account)
 export const blockApp = (appId: string, account: string) => api<AppBlock>('/me/blocks', 'POST', { app_id: appId }, account)
 export const unblockApp = (blockId: string, account: string) => api(`/me/blocks/${encodeURIComponent(blockId)}`, 'DELETE', undefined, account)
-
-export function needsRecentSignIn(error: unknown) {
-  return error instanceof RequestError && (error.status === 428 || error.code === 'recent_sign_in_required')
-}
 
 const problemTexts: Record<string, string> = {
   too_many_templates: 'Five templates are already waiting for review. Wait for a decision, then send the next one.',

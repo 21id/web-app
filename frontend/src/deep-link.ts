@@ -9,6 +9,8 @@ export function studentNickname(path: string): string | undefined {
 
 /** A t.me ?startapp=student_<nickname> launch opens the Mini App at its root; send it to the student instead. */
 export function startPath(path: string, search: string, startParam?: string): string {
+  // Without an app's request there is nothing to continue: the start page signs in or opens the portal.
+  if (path === '/signin' && !new URLSearchParams(search).get('challenge')) return '/'
   if (path !== '/') return path
   const nickname = studentStart.exec(startParam || new URLSearchParams(search).get('tgWebAppStartParam') || '')?.[1]
   return nickname ? `/students/${nickname.toLowerCase()}` : path

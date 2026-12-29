@@ -12,7 +12,7 @@ export function CameraCapture({ onPhoto, busy }: { onPhoto: (file: File) => void
   useEffect(() => {
     let active = true
     let stream: MediaStream | undefined
-    void navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false }).then(value => {
+    void navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false }).then(value => {
       if (!active || !video.current) {
         value.getTracks().forEach(track => track.stop())
         return

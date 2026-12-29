@@ -27,10 +27,9 @@ export function isLocale(value: unknown): value is Locale {
   return typeof value === 'string' && (locales as readonly string[]).includes(value)
 }
 
-/** Browser-derived fallback, used when no valid account language applies (e.g. logged out). Nothing account-specific is stored in the browser. */
+/** The browser's best supported language, while the account has chosen none (or nobody is signed in). The guess is never stored. */
 function browserLocale(): Locale {
-  const browser = (navigator.language || 'en').slice(0, 2).toLowerCase()
-  return isLocale(browser) ? browser : 'en'
+  return navigator.languages.map(tag => tag.slice(0, 2).toLowerCase()).find(isLocale) ?? 'en'
 }
 
 interface I18n { locale: Locale; setLocale: (locale: unknown) => void }

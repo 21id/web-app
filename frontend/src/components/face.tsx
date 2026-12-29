@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { Camera, ScanFace, ShieldCheck, LockKeyhole } from 'lucide-react'
 import { api, RequestError, waitForSignIn } from '../api'
 import type { AuthStatus } from '../api'
-import { Avatar, Button, Dialog, ErrorMessage } from './ui'
+import { Avatar, Button, Dialog, ErrorMessage, Row, Switch } from './ui'
 import { useT } from '../i18n'
 import './face.css'
 
@@ -108,7 +108,7 @@ const failures: Record<string, { message: string; tips?: (keyof typeof tips)[] }
   consent_required: { message: 'Please agree to the camera check first.' },
   wrong_account: { message: 'The signed-in account changed. Close this and start again.' },
   account_changed: { message: 'The signed-in account changed. Close this and start again.' },
-  reauth_required: { message: 'Sign in again before setting up Face ID.' },
+  reauth_required: { message: 'Nothing was changed. To do this, confirm it’s you.' },
   rate_limited: { message: 'Too many tries. Wait a little and try again.' },
   too_many_failures: { message: 'Face ID is paused after too many failed tries. Use Telegram or school email.' },
   capture_expired: { message: 'That check timed out. Start a new one.' },
@@ -138,7 +138,6 @@ type FaceProblem = {
   /** A fresh set of directions for the same attempt: record again without starting over. */
   retry?: Challenge
   waitSeconds: number
-  reauth: boolean
   /** Face ID cannot succeed now; only another sign-in method helps. */
   blocked: boolean
 }
@@ -164,7 +163,6 @@ export function faceProblem(error: unknown): FaceProblem {
     note: code === 'movement_not_matched' ? movementNote(request?.body) : undefined,
     retry: request?.body?.retry as Challenge | undefined,
     waitSeconds: wait > 0 ? Math.ceil(wait) : 0,
-    reauth: code === 'reauth_required' || request?.status === 428,
     blocked: code === 'too_many_failures' || code === 'face_unavailable' || code === 'account_unavailable' || code === 'email_unavailable',
   }
 }
@@ -225,9 +223,30 @@ function FaceSlider({ activate, practice = false }: { activate: () => void; prac
   </div>
 }
 
+export type RoomFace = { enabled: boolean; enrolled: boolean; choice: 'on' | 'off' | null }
+
+/** Whether terminals may recognise the student once Face ID is set up: on, unless they turned it off before. */
+export function useTerminalChoice(account: string, wanted: boolean) {
+  const [on, setOn] = useState<boolean>()
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    if (!wanted) return
+    let active = true
+    setError('')
+    void api<RoomFace>('/face/room', 'GET', undefined, account)
+      .then(row => { if (active) setOn(row.choice !== 'off') })
+      .catch((reason: Error) => { if (active) setError(reason.message) })
+    return () => { active = false }
+  }, [account, wanted, attempt])
+  return { on, change: setOn, error, retry: () => setAttempt(value => value + 1) }
+}
+
 /** The one-time consent before setup. Signing in goes straight to the camera. */
-export function FaceIntro({ available, practice, nickname, photo, close, start, tryCamera }: {
+export function FaceIntro({ available, practice, nickname, photo, terminals, close, start, tryCamera }: {
   available?: boolean; practice?: boolean; nickname?: string; photo?: string; tryCamera?: () => void; close: () => void; start: () => void
+  /** Needed for a real setup; `on` is undefined until the earlier choice is known. */
+  terminals?: ReturnType<typeof useTerminalChoice>
 }) {
   const t = useT()
   return <Dialog title={available ? t('Set up 21ID Face ID') : practice ? t('Face ID camera practice') : t('21ID Face ID')} close={close}>
@@ -238,15 +257,20 @@ export function FaceIntro({ available, practice, nickname, photo, close, start, 
         <li><span className="tile-icon"><ShieldCheck size={21} aria-hidden /></span><div><strong>{t('Confirm you’re present')}</strong><p>{t('A photo check and a small head turn. A good fake may still pass.')}</p></div></li>
         <li><span className="tile-icon"><LockKeyhole size={21} aria-hidden /></span><div><strong>{t('Manage Face ID anytime')}</strong><p>{t('Remove it any time. Telegram and school email always work.')}</p></div></li>
       </ul>
-      <p className="muted face-consent-note" id="face-consent-note">{t('Slide to let 21ID use your face data for sign-in, also without typing your nickname.')}</p>
-      <FaceSlider activate={start} />
+      {terminals?.on === undefined ? terminals?.error ? <><ErrorMessage>{terminals.error}</ErrorMessage><Button onClick={terminals.retry}>{t('Try again')}</Button></> : <p role="status" className="muted">{t('Loading…')}</p> : <>
+        <div className="face-terminals"><span className="tile-icon"><Camera size={21} aria-hidden /></span>
+          <div><strong>{t('Recognition at terminals')}</strong><p>{t('Terminals and door cameras can recognise you. On by default. You can turn it off here or later in Security.')}</p></div>
+          <Switch label={t('Recognition at terminals')} on={terminals.on} change={terminals.change} /></div>
+        <p className="muted face-consent-note" id="face-consent-note">{t('Slide to let 21ID use your face data for sign-in, also without typing your nickname.')}</p>
+        <FaceSlider activate={start} />
+      </>}
       {practice && tryCamera && <button type="button" className="text-button" onClick={tryCamera}>{t('Try camera practice')}</button>}
     </> : practice ? <div className="face-intro-actions">
       <p className="muted" id="face-consent-note">{t('Try the camera prompts in this demo. Your video stays on this device. Practice does not verify your identity or enable Face ID.')}</p>
       <FaceSlider activate={start} practice />
     </div> : <div className="face-intro-actions">
-      <p className="muted">{t('Face ID is unavailable. Set up a passkey in Devices to sign in with your device’s screen unlock.')}</p>
-      <a href="/devices" className="button primary"><LockKeyhole size={17} aria-hidden />{t('Open Devices')}</a>
+      <p className="muted">{t('Face ID is unavailable. Set up a passkey to sign in with your device’s screen unlock.')}</p>
+      <a href="/settings/security" className="button primary"><LockKeyhole size={17} aria-hidden />{t('Open Security')}</a>
     </div>}
     <button className="text-button" type="button" onClick={close}>{available ? t('Don’t use Face ID') : t('Close')}</button>
   </Dialog>
@@ -373,9 +397,11 @@ async function guide(challenge: Challenge, video: HTMLVideoElement, account: str
 type Found = { id: string; nickname: string }
 
 /** The check starts by itself as soon as the camera does; a button appears only to try again. */
-export function FaceCapture({ nickname, enroll = false, account, complete, cancel, reauthenticate, typeNickname }: {
+export function FaceCapture({ nickname, enroll = false, room, account, complete, cancel, typeNickname }: {
   /** Left out on sign-in: the face is searched for and the student confirms who they are. */
-  nickname?: string; enroll?: boolean; account?: string; complete: () => Promise<void>; cancel?: () => void; reauthenticate?: () => void
+  nickname?: string; enroll?: boolean; account?: string; complete: () => Promise<void>; cancel?: () => void
+  /** First setup only: the student's choice about terminals and door cameras. */
+  room?: boolean
   typeNickname?: () => void
 }) {
   const t = useT()
@@ -419,7 +445,7 @@ export function FaceCapture({ nickname, enroll = false, account, complete, cance
       const retry = saved.current
       saved.current = undefined
       const challenge = retry && Date.parse(retry.expires_at) > Date.now() ? retry
-        : await api<Challenge>('/face/start', 'POST', { nickname, enroll, consent: true }, account)
+        : await api<Challenge>('/face/start', 'POST', { nickname, enroll, consent: true, room }, account)
       if (signal.aborted) return
       const { directions } = challenge
       if (!directions.length || directions.some(direction => !Object.hasOwn(poses, direction))) throw new Error('The camera instructions are unavailable. Try again.')
@@ -563,47 +589,41 @@ export function FaceCapture({ nickname, enroll = false, account, complete, cance
     {(enroll || (!problem && !camera.problem)) && <p className="muted face-consent-note">{enroll ? t('You can always sign in with Telegram or school email.') : t('21ID compares your photos with saved face data and doesn’t keep them.')}</p>}
     <div className="dialog-actions">
       {cancel && <Button onClick={cancel}>{t('Cancel')}</Button>}
-      {problem?.reauth && reauthenticate
-        ? <Button variant="primary" onClick={reauthenticate}>{t('Sign in again')}</Button>
-        : problem && !camera.problem && !problem.blocked && <Button icon={Camera} variant="primary" disabled={!camera.ready || wait > 0} onClick={() => { void record() }}>{wait > 0 ? t('Try again in {seconds} s', { seconds: wait }) : t('Try again')}</Button>}
+      {problem && !camera.problem && !problem.blocked && <Button icon={Camera} variant="primary" disabled={!camera.ready || wait > 0} onClick={() => { void record() }}>{wait > 0 ? t('Try again in {seconds} s', { seconds: wait }) : t('Try again')}</Button>}
     </div>
     {typeNickname && <button type="button" className="text-button" onClick={typeNickname}>{nickname ? t('Use another nickname') : t('Use my nickname instead')}</button>}
   </div>
 }
 
-type RoomFace = { enabled: boolean; enrolled: boolean }
-
-/** Separate, revocable opt-in to being recognised by door cameras (only offered once Face ID is enrolled). */
-export function RoomFaceSetting() {
+/** Whether terminals and door cameras recognise the student; saved at once. */
+export function RoomFaceSetting({ account }: { account: string }) {
   const t = useT()
-  const [state, setState] = useState<RoomFace | null>(null)
+  const [enabled, setEnabled] = useState<boolean>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => {
     let active = true
-    api<RoomFace>('/face/room').then(next => { if (active) setState(next) }).catch(() => { if (active) setState(null) })
+    void api<RoomFace>('/face/room', 'GET', undefined, account)
+      .then(row => { if (active) setEnabled(row.enabled) })
+      .catch((reason: Error) => { if (active) setError(reason.message) })
     return () => { active = false }
-  }, [])
-  if (!state?.enrolled) return null
-  async function change(enable: boolean) {
+  }, [account])
+  async function change(on: boolean) {
     setBusy(true)
     setError('')
     try {
-      await api('/face/room', enable ? 'PUT' : 'DELETE')
-      setState({ enrolled: true, enabled: enable })
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t('Something went wrong. Please try again.'))
+      setEnabled((await api<{ enabled: boolean }>('/face/room', on ? 'PUT' : 'DELETE', undefined, account)).enabled)
+    } catch (reason) {
+      setError((reason as Error).message)
     } finally {
       setBusy(false)
     }
   }
-  return <div className="list-row">
-    <span className="tile-icon"><Camera size={19} aria-hidden /></span>
-    <div className="row-copy">
-      <strong>{t('Room door camera')}</strong>
-      <span>{state.enabled ? t('Door cameras can recognise you in rooms you booked. Turn your head when asked.') : t('Let door cameras recognise you in rooms you booked. Nothing is stored from the camera.')}</span>
-      <ErrorMessage>{error}</ErrorMessage>
-    </div>
-    <Button onClick={() => change(!state.enabled)} disabled={busy}>{state.enabled ? t('Turn off') : t('Turn on')}</Button>
-  </div>
+  return <>
+    <Row icon={Camera} title={t('Recognition at terminals')}
+      detail={enabled ? t('Terminals and door cameras can recognise you. Turn your head when asked.') : t('Terminals and door cameras do not recognise you.')}>
+      <Switch label={t('Recognition at terminals')} on={enabled ?? false} disabled={enabled === undefined || busy} change={on => { void change(on) }} />
+    </Row>
+    {error && <li><ErrorMessage>{error}</ErrorMessage></li>}
+  </>
 }

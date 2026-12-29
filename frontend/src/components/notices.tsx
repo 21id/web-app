@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowUpRight, Megaphone, X } from 'lucide-react'
 import { api } from '../api'
+import { formatDate } from '../dates'
 import { useLocale, useT } from '../i18n'
 
 type Notice = { id: string; text: string; button: null | { label: string; url: string }; at: string }
@@ -26,13 +27,9 @@ export function Notices({ account }: { account: string }) {
   return <section className="notices" aria-label={t('Notices')}>
     {items.map(notice => <article key={notice.id}>
       <span className="tile-icon"><Megaphone size={18} aria-hidden /></span>
-      <div>
-        <p>{notice.text}</p>
-        <span className="notice-meta">
-          <time dateTime={notice.at}>{new Date(notice.at).toLocaleDateString()}</time>
-          {notice.button && <a className="button primary" href={notice.button.url} target="_blank" rel="noreferrer">{notice.button.label}<ArrowUpRight size={15} aria-hidden /></a>}
-        </span>
-      </div>
+      <p>{notice.text}</p>
+      <time dateTime={notice.at}>{formatDate(notice.at, locale)}</time>
+      {notice.button && <a className="button primary" href={notice.button.url} target="_blank" rel="noreferrer">{notice.button.label}<ArrowUpRight size={15} aria-hidden /></a>}
       <button type="button" className="icon-button" aria-label={t('Dismiss')} onClick={() => dismiss(notice)}><X size={18} aria-hidden /></button>
     </article>)}
   </section>

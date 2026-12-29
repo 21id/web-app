@@ -1,6 +1,11 @@
 .face-emblem { position: relative; display: grid; place-items: center; }
 .face-emblem .avatar { width: 80px; height: 80px; border: 2px solid var(--accent-line); font-size: 1.4rem; }
 .face-emblem > svg { position: absolute; inset: -16px; filter: drop-shadow(0 1px 2px #101c25); pointer-events: none; }
+/* On a phone the consent must fit without scrolling. */
+@media (max-width: 580px) { .face-illustration { zoom: .6; } }
+.face-terminals { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.face-terminals > div { flex: 1; min-width: 0; }
+.face-terminals p { color: var(--muted); font-size: .86rem; line-height: 1.4; }
 .face-intro-actions { display: grid; gap: 12px; }
 .face-slide { width: 100%; }
 .face-slide-knob { min-width: 42px; }
