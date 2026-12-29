@@ -4,7 +4,6 @@ import type { Catalog } from '../i18n'
 const rows: [string, string, string, string][] = [
   ['It opens inside 21ID, with sign-in already done.', 'Оно открывается внутри 21ID, вход уже выполнен.', 'U 21ID ichida ochiladi, kirish allaqachon bajarilgan.', 'Он дар дохили 21ID кушода мешавад, воридшавӣ аллакай иҷро шудааст.'],
   ['Read the docs', 'Документация', 'Hujjatlarni oʻqish', 'Хондани ҳуҷҷатҳо'],
-  ['Security and access', 'Безопасность и доступ', 'Xavfsizlik va ruxsatlar', 'Амният ва дастрасӣ'],
   ['Back to 21ID', 'Вернуться в 21ID', '21ID ga qaytish', 'Бозгашт ба 21ID'],
   ['Build your own', 'Сделайте своё', 'Oʻzingiznikini yarating', 'Аз худ созед'],
   ['Sign in from your terminal', 'Войдите из терминала', 'Terminaldan kiring', 'Аз терминал ворид шавед'],

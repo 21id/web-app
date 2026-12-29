@@ -1,5 +1,9 @@
+import { appErrorCodes } from './apps-communities'
+import { cardErrorCodes } from './card-orders'
+
 /** Server error codes and the English source text the interface translates. */
 export const errorCodes: Record<string, string> = {
+  ...appErrorCodes,
   student_not_found: "Student not found",
   rate_limited: "Please wait a moment.",
   limit_reached: "Daily limit reached. Try again tomorrow.",
@@ -15,7 +19,7 @@ export const errorCodes: Record<string, string> = {
   card_not_configured: "Cards aren't set up for your campus or wave yet.",
   card_numbers_exhausted: "No card numbers left. Contact support.",
   sessions_not_ended: "Could not end all sessions. Try again.",
-  recent_sign_in_required: "Sign in again to continue.",
+  recent_sign_in_required: "Nothing was changed. To do this, confirm it’s you.",
   sign_in_budget_spent: "Too many attempts. Use another sign-in method.",
   nothing_to_resolve: "Nothing is waiting for review.",
   reason_required: "Write why, at least 4 characters.",
@@ -61,7 +65,13 @@ export const errorCodes: Record<string, string> = {
   face_busy: "Face verification is busy. Try again.",
   consent_required: "Consent is required to start the camera check",
   wrong_account: "Choose your own account",
-  reauth_required: "Sign in again before setting up Face ID",
+  reauth_required: "Nothing was changed. To do this, confirm it’s you.",
+  reauth_wrong_account: "This belongs to another account. Use the active one.",
+  email_code_invalid: "Wrong code. Try again.",
+  email_code_expired: "This code no longer works. Request a new one.",
+  order_already_paid: "This order is already paid, so it was not cancelled.",
+  payment_status_unknown: "The payment could not be checked, so nothing was changed. Try again later.",
+  school_profile_unavailable: "School 21 has no profile data right now. Try again later.",
   too_many_failures: "Too many failed face checks. Use school email or Telegram.",
   capture_expired: "Capture expired. Start again.",
   account_changed: "Account changed",
@@ -100,6 +110,7 @@ export const errorCodes: Record<string, string> = {
   card_issued: "Only for a student without a card.",
   oauth_unavailable: "Could not revoke access. Try again.",
   too_many_rows: "Narrow the filters: at most 5000 rows.",
+  ...cardErrorCodes,
 }
 
 const ru: Record<string, string> = {
@@ -146,7 +157,6 @@ const ru: Record<string, string> = {
   'Face verification is busy. Try again.': 'Проверка лица занята. Повторите.',
   'Consent is required to start the camera check': 'Для проверки камерой нужно согласие',
   'Choose your own account': 'Выберите свой аккаунт',
-  'Sign in again before setting up Face ID': 'Войдите ещё раз перед настройкой Face ID',
   'Too many failed face checks. Use school email or Telegram.': 'Слишком много неудачных проверок. Войдите через почту или Telegram.',
   'Capture expired. Start again.': 'Запись устарела. Начните заново.',
   'Account changed': 'Аккаунт изменился',
@@ -209,7 +219,6 @@ const uz: Record<string, string> = {
   'Face verification is busy. Try again.': 'Yuz tekshiruvi band. Qayta urining.',
   'Consent is required to start the camera check': 'Kamera tekshiruvi uchun rozilik kerak',
   'Choose your own account': 'O‘z akkauntingizni tanlang',
-  'Sign in again before setting up Face ID': 'Face ID ni sozlashdan oldin qayta kiring',
   'Too many failed face checks. Use school email or Telegram.': 'Muvaffaqiyatsiz tekshiruvlar ko‘p. Pochta yoki Telegramdan foydalaning.',
   'Capture expired. Start again.': 'Yozuv eskirdi. Qaytadan boshlang.',
   'Account changed': 'Akkaunt o‘zgardi',
@@ -272,7 +281,6 @@ const uz_new: Record<string, string> = {
   'Face verification is busy. Try again.': 'Yuz tekşiruvi band. Qayta urining.',
   'Consent is required to start the camera check': 'Kamera tekşiruvi uçun rozilik kerak',
   'Choose your own account': 'Öz akkauntingizni tanlang',
-  'Sign in again before setting up Face ID': 'Face ID ni sozlaşdan oldin qayta kiring',
   'Too many failed face checks. Use school email or Telegram.': 'Muvaffaqiyatsiz tekşiruvlar köp. Poçta yoki Telegramdan foydalaning.',
   'Capture expired. Start again.': 'Yozuv eskirdi. Qaytadan boşlang.',
   'Account changed': 'Akkaunt özgardi',
@@ -335,7 +343,6 @@ const tg: Record<string, string> = {
   'Face verification is busy. Try again.': 'Санҷиши чеҳра банд аст. Аз нав кӯшиш кунед.',
   'Consent is required to start the camera check': 'Барои санҷиши камера розигӣ лозим аст',
   'Choose your own account': 'Аккаунти худро интихоб кунед',
-  'Sign in again before setting up Face ID': 'Пеш аз танзими Face ID аз нав ворид шавед',
   'Too many failed face checks. Use school email or Telegram.': 'Санҷишҳои ноком аз ҳад зиёданд. Почта ё Telegram-ро истифода баред.',
   'Capture expired. Start again.': 'Муҳлати сабт гузашт. Аз нав оғоз кунед.',
   'Account changed': 'Аккаунт иваз шуд',

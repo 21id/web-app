@@ -10,7 +10,6 @@ const rows: [string, string, string, string][] = [
   ['Developer console', 'Консоль разработчика', 'Dasturchi konsoli', 'Консоли таҳиягар'],
   ['App team and changes', 'Команда и изменения', 'Ilova jamoasi va oʻzgarishlar', 'Даста ва тағйироти барнома'],
   ['Your own projects: register them, get keys and publish mini-apps. To open apps, go to Apps.', 'Ваши проекты: регистрируйте их, получайте ключи и публикуйте мини-приложения. Чтобы открыть приложения, перейдите в «Приложения».', 'Oʻz loyihalaringiz: roʻyxatdan oʻtkazing, kalit oling va mini-ilovalarni eʼlon qiling. Ilovalarni ochish uchun «Ilovalar»ga oʻting.', 'Лоиҳаҳои шумо: онҳоро сабт кунед, калид гиред ва мини-барномаҳоро нашр кунед. Барои кушодани барномаҳо ба «Барномаҳо» гузаред.'],
-  ['Profile sections', 'Разделы профиля', 'Profil boʻlimlari', 'Бахшҳои профил'],
   ['Overview', 'Обзор', 'Umumiy', 'Умумӣ'],
   ['Details', 'Данные', 'Maʼlumotlar', 'Маълумот'],
   ['Security', 'Защита', 'Xavfsizlik', 'Амният'],
