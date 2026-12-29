@@ -10,7 +10,7 @@ export interface MiniDraft {
   source: 'external' | 'hosted'; url?: string; slug: string; scopes: string[]; scope_reasons: Record<string, string>
   revision?: string | number
 }
-interface MiniConfig extends MiniDraft {
+export interface MiniConfig extends MiniDraft {
   /** An edit of an approved app: students keep the live version until it is reviewed. */
   change?: MiniDraft | null
   status: 'draft' | 'pending' | 'approved' | 'rejected'; review_reason?: string | null
@@ -30,8 +30,9 @@ const appPath = (id: string) => `/mini-apps/${encodeURIComponent(id)}`
 
 export const listMiniApps = (lang: string, account: string) =>
   api<{ items: MiniApp[] }>(`/mini-apps?lang=${lang}`, 'GET', undefined, account).then(result => result.items)
-export const launchMiniApp = (id: string, lang: string, account: string) =>
-  api<{ url: string; data: string }>(`${appPath(id)}/launch`, 'POST', { lang }, account)
+/** `path`: a page of the app instead of its start page; the server builds the address. */
+export const launchMiniApp = (id: string, lang: string, account: string, path?: string) =>
+  api<{ url: string; data: string }>(`${appPath(id)}/launch`, 'POST', { lang, ...(path && { path }) }, account)
 export const grantConsent = (id: string, scopes: string[], asked: string[], account: string) =>
   api(`${appPath(id)}/consent`, 'POST', { scopes, asked }, account)
 export const revokeConsent = (id: string, account: string) => api(`${appPath(id)}/consent`, 'DELETE', undefined, account)

@@ -1,23 +1,29 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { AppWindow, ArrowLeft, BookOpen, Code2, Copy, ImagePlus, KeyRound, Pencil, Plus, Send } from 'lucide-react'
+import { AppWindow, ArrowLeft, BookOpen, Code2, Copy, KeyRound, ListChecks, Pencil, Plus, Send } from 'lucide-react'
 import { api, nicknamePattern } from '../api'
 import type { Application, Save } from '../api'
 import type { DeveloperApp } from '../api-platform'
 import { integrationSnippet } from '../applications'
-import { Button, Empty, ErrorMessage, Heading, Panel } from '../components/ui'
+import { Button, Empty, ErrorMessage, Heading, Panel, Row, Switch } from '../components/ui'
+import { ImageUpload } from '../components/image-upload'
 import { AppNotificationSettings } from './app-notification-settings'
+import { appHref, appsRoute } from './apps-route'
 import { AppActions } from './developer-actions'
 import { ApplicationForm } from './developer-form'
 import { ApiKeys, ClientSecrets } from './developer-keys'
 import { MiniOwner } from '../mini/owner'
 import { CopyButton } from './developer-ui'
+import { NotFound } from './not-found'
 import { useT } from '../i18n'
 import '../table.css'
+import './settings.css'
 import signInButton from '../assets/button-1.svg'
 import signInButtonShort from '../assets/button-2.svg'
 
 const statusNames: Record<string, string> = { pending: 'Pending review', approving: 'Approving', editing: 'Saving changes', approved: 'Approved', rejected: 'Rejected', suspended: 'Suspended' }
+const miniNames: Record<string, string> = { draft: 'Draft', pending: 'Pending review', approved: 'Approved', rejected: 'Rejected' }
+const inactive = (app: DeveloperApp) => app.status === 'rejected' || app.status === 'suspended'
 
 function Status({ status }: { status?: string }) {
   const t = useT()
@@ -26,7 +32,7 @@ function Status({ status }: { status?: string }) {
 
 function StatusNotice({ app }: { app: DeveloperApp }) {
   const t = useT()
-  if (app.status !== 'rejected' && app.status !== 'suspended') return null
+  if (!inactive(app)) return null
   const reason = app.review_reason || t('No reason given.')
   return <div className="notice" role="status">
     <strong>{app.status === 'rejected' ? t('This app was rejected: {reason}', { reason }) : t('This app is suspended: {reason}', { reason })}</strong>
@@ -134,39 +140,22 @@ function Sandbox({ app, account, save, busy, error }: { app: DeveloperApp; accou
 
 function IconUpload({ app, save, busy }: { app: Application; save: Save; busy: boolean }) {
   const t = useT()
-  const upload = useRef<HTMLInputElement>(null)
   const [revision, setRevision] = useState(0)
-  const [error, setError] = useState('')
-  async function change(file?: File) {
-    if (!file) return
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024) {
-      setError(t('Choose a JPEG, PNG or WebP image up to 5 MiB.'))
-      return
-    }
-    setError('')
-    const form = new FormData()
-    form.append('file', file)
-    if (await save(`/apps/${encodeURIComponent(app.id)}/icon`, 'POST', form)) setRevision(Date.now())
-  }
   return <div className="app-icon-upload">
     <AppIcon url={app.icon_url && (revision ? `${app.icon_url}?v=${revision}` : app.icon_url)} />
-    <Button icon={ImagePlus} disabled={busy} onClick={() => upload.current?.click()}>{app.icon_url ? t('Replace icon') : t('Upload icon')}</Button>
-    <input type="file" accept="image/jpeg,image/png,image/webp" hidden ref={upload} onChange={event => {
-      const file = event.currentTarget.files?.[0]
-      event.currentTarget.value = ''
-      void change(file)
+    <ImageUpload label={app.icon_url ? t('Replace icon') : t('Upload icon')} busy={busy} upload={form => {
+      void save(`/apps/${encodeURIComponent(app.id)}/icon`, 'POST', form).then(saved => { if (saved) setRevision(Date.now()) })
     }} />
-    <ErrorMessage>{error}</ErrorMessage>
   </div>
 }
 
 type Overview = Pick<Application,'name'|'domain'|'description'|'icon_url'> & {accounts:{id:string;nickname:string}[]}
 
-function PublishedApp({path,account,save,busy,error}:{path:string;account:string;save:Save;busy:boolean;error:string}) {
+function PublishedApp({id: requested,account,save,busy,error}:{id:string;account:string;save:Save;busy:boolean;error:string}) {
   const t = useT()
   const [info,setInfo]=useState<Overview|null>()
   useEffect(()=>{
-    const id=/^\/apps\/([a-f0-9-]{36})(?:\/edit)?$/i.exec(path)?.[1]
+    const id=/^[a-f0-9-]{36}$/i.test(requested) ? requested : undefined
     let active=true
     async function load(){
       try {
@@ -182,91 +171,135 @@ function PublishedApp({path,account,save,busy,error}:{path:string;account:string
     }
     void load()
     return ()=>{active=false}
-  },[path,account])
+  },[requested,account])
   if(info===undefined)return <p role="status">{t('Loading application…')}</p>
   return <><Heading title={info?.name || t('Application unavailable')} subtitle={info?.description}/>
     <Panel><div className="stack">
       {info&&<><AppIcon url={info.icon_url}/><strong>{info.domain}</strong></>}
       <p className="muted">{t('To manage this app, switch to its owner or an assigned manager account.')}</p>
       {info?.accounts.map(a=><Button key={a.id} disabled={busy} onClick={()=>void save('/accounts/'+a.id+'/main','POST',{})}>{t('Switch to {nickname}', { nickname: a.nickname })}</Button>)}
-      <a className="button secondary" href="/accounts">{t('Change account')}</a>
+      <a className="button secondary" href="/settings/accounts">{t('Change account')}</a>
       <ErrorMessage>{error}</ErrorMessage>
     </div></Panel></>
 }
 
-export function Applications({ apps, account, path, save, busy, error }: { apps: Application[]; account: string; path: string; save: Save; busy: boolean; error: string }) {
+interface ManageProps { account: string; save: Save; busy: boolean; error: string }
+
+export function Applications({ apps, path, search = globalThis.location?.search ?? '', ...props }: ManageProps & { apps: DeveloperApp[]; path: string; search?: string }) {
   const t = useT()
-  const app: DeveloperApp | undefined = apps.find(item => path === `/apps/${encodeURIComponent(item.id)}` || path === `/apps/${encodeURIComponent(item.id)}/edit`)
+  const route = appsRoute(path, search)
+  const redirect = route?.page === 'app' ? route.redirect : undefined
+  useEffect(() => { if (redirect) history.replaceState(history.state, '', redirect) }, [redirect])
+  if (!route) return <NotFound />
+  if (route.page === 'list') return <AppList apps={apps} />
+
   const back = <a className="back-link" href="/apps"><ArrowLeft size={17} aria-hidden />{t('Developer console')}</a>
-  const miniId = /^\/apps\/([^/]+)\/mini$/.exec(path)?.[1]
-  const miniApp = miniId ? apps.find(item => encodeURIComponent(item.id) === miniId) : undefined
-  if (miniApp) return <><a className="back-link" href={`/apps/${miniId}`}><ArrowLeft size={17} aria-hidden />{miniApp.name}</a><MiniOwner key={miniApp.id} id={miniApp.id} name={miniApp.name} account={account} /></>
-  if (path === '/apps/new' || (app?.status === 'pending' && path.endsWith('/edit'))) {
-    return <>{back}<Heading title={app ? t('Edit app request') : t('New app request')} subtitle={t('Register your project to offer sign-in with 21ID.')} /><ApplicationForm key={app?.id ?? 'new'} app={app} account={account} save={save} busy={busy} error={error} /></>
-  }
-  if (app) {
-    const active = app.status !== 'rejected' && app.status !== 'suspended'
-    return <>{back}<Heading title={app.name} subtitle={app.description} action={<Status status={app.status} />} />
-      <div className="stack"><StatusNotice app={app} />
-        <Panel title={t('Application details')} action={app.status === 'pending' && <a className="button secondary" href={`/apps/${encodeURIComponent(app.id)}/edit`}><Pencil size={16} aria-hidden />{t('Edit request')}</a>}>
-          <IconUpload app={app} save={save} busy={busy} />
-          <dl className="facts">
-            {app.url && <div><dt>{t('Website')}</dt><dd>{app.url}</dd></div>}
-            {app.domain && <div><dt>{t('Domain')}</dt><dd>{app.domain}</dd></div>}
-            {app.redirect_uri && <div><dt>{t('Callback URL')}</dt><dd>{app.redirect_uri}</dd></div>}
-            {app.privacy_url && <div><dt>{t('Privacy policy URL')}</dt><dd>{app.privacy_url}</dd></div>}
-            {app.tos_url && <div><dt>{t('Terms of use URL')}</dt><dd>{app.tos_url}</dd></div>}
-            {app.client_type && <div><dt>{t('App type')}</dt><dd>{app.client_type === 'confidential' ? t('Server app') : t('Browser or mobile app')}</dd></div>}
-            {app.device_flow && <div><dt>{t('Device sign-in')}</dt><dd>{t('Yes')}</dd></div>}
-            {typeof app.hosting === 'boolean' && <div><dt>{t('Hosting requested')}</dt><dd>{app.hosting ? t('Yes') : t('No')}</dd></div>}
-            {app.subdomain && <div><dt>{t('Requested subdomain')}</dt><dd>{app.subdomain}</dd></div>}
-            <div><dt>{app.client_id ? t('Client ID') : t('App ID')}</dt><dd>{app.client_id || app.id}</dd></div>
-          </dl>
-          {!!app.scopes?.length && <div className="app-scopes">{app.scopes.map(scope => <span className="chip wrap" key={scope}>{scope}</span>)}</div>}
-        </Panel>
-        {active && <Panel title={t('Mini-app')} action={<a className="button primary" href={`/apps/${encodeURIComponent(app.id)}/mini`}>{t('Set up mini-app')}</a>}>
-          <p className="muted">{t('Put your app inside 21ID: hosting, permissions, domains and review.')}</p>
-        </Panel>}
-        {app.status === 'approved' && app.client_id && app.redirect_uri && <Integration app={app} />}
-        {active && <>
-          {app.test_client_id && <Sandbox key={app.id} app={app} account={account} save={save} busy={busy} error={error} />}
-          {app.client_type === 'confidential' && <ClientSecrets key={`secret-${app.id}`} app={app} account={account} />}
-          <AppActions key={`actions-${account}-${app.id}`} appId={app.id} account={account} />
-          <ApiKeys key={`keys-${account}-${app.id}`} appId={app.id} account={account} />
-        </>}
-        {app.status === 'approved' && <AppNotificationSettings key={`notifications-${account}-${app.id}`} appId={app.id} account={account} />}
-      </div>
-    </>
-  }
-  if (path !== '/apps') return <>{back}<PublishedApp path={path} account={account} save={save} busy={busy} error={error}/></>
-  return <><Heading title={t('Developer console')} subtitle={t('Your own projects: register them, get keys and publish mini-apps. To open apps, go to Apps.')} action={<a className="button primary" href="/apps/new"><Plus size={18} aria-hidden />{t('New app request')}</a>} />
-    <ProjectTable apps={apps} />
+  const app = 'id' in route ? apps.find(item => item.id === route.id) : undefined
+  if (route.page === 'new' || (route.page === 'edit' && app?.status === 'pending')) return <>
+    {back}
+    <Heading title={app ? t('Edit app request') : t('New app request')} subtitle={t('Register your project to offer sign-in with 21ID.')} />
+    <ApplicationForm key={app?.id ?? 'new'} app={app} {...props} />
+  </>
+  if (!app) return <>{back}<PublishedApp id={'id' in route ? route.id : ''} {...props} /></>
+  const tab = route.page === 'app' ? route.tab : 'overview'
+  return <div className="settings">
+    {back}
+    <Heading title={app.name} subtitle={app.description} action={<Status status={app.status} />} />
+    <nav className="section-nav" aria-label={app.name}>
+      {([['overview', 'Overview'], ['mini', 'Mini-app']] as const).map(([key, title]) =>
+        <a key={key} href={appHref(app.id, key)} aria-current={key === tab ? 'page' : undefined}>{t(title)}</a>)}
+    </nav>
+    <div className="settings-sections">
+      <StatusNotice app={app} />
+      {tab === 'overview' ? <AppOverview key={app.id} app={app} {...props} />
+        : inactive(app) && !app.mini ? <Panel><Empty icon={AppWindow} title={t('This app has no mini-app')}>{t('One can be added only to an active app.')}</Empty></Panel>
+          : <MiniOwner key={app.id} id={app.id} account={props.account} />}
+    </div>
+  </div>
+}
+
+function AppOverview({ app, account, save, busy, error }: ManageProps & { app: DeveloperApp }) {
+  const t = useT()
+  const active = !inactive(app)
+  const path = `/apps/${encodeURIComponent(app.id)}`
+  // Decided once: a secret that is on screen must not move and disappear when the app reloads.
+  const [secretFirst] = useState(Boolean(app.secret_rotation_required))
+  const secrets = active && app.client_type === 'confidential' && <ClientSecrets key="secret" app={app} account={account} />
+  const addresses = app.redirect_uris?.length ? app.redirect_uris : app.redirect_uri ? [app.redirect_uri] : []
+  return <>
+    {secretFirst && secrets}
+    <Panel title={t('Application details')} action={app.status === 'pending' ? <a className="button secondary" href={`${path}/edit`}><Pencil size={16} aria-hidden />{t('Edit request')}</a>
+      : app.status === 'approved' && <a className="button secondary" href={`/apps/manage/${encodeURIComponent(app.id)}`}><Pencil size={16} aria-hidden />{t('Request an edit')}</a>}>
+      <IconUpload app={app} save={save} busy={busy} />
+      <dl className="facts">
+        {app.url && <div><dt>{t('Website')}</dt><dd>{app.url}</dd></div>}
+        {app.domain && <div><dt>{t('Domain')}</dt><dd>{app.domain}</dd></div>}
+        {addresses.length > 0 && <div><dt>{t('Callback URL')}</dt><dd><ul className="app-addresses">{addresses.map(address => <li key={address}>{address}</li>)}</ul></dd></div>}
+        {app.login_url && <div><dt>{t('Sign-in page')}</dt><dd>{app.login_url}</dd></div>}
+        {app.privacy_url && <div><dt>{t('Privacy policy URL')}</dt><dd>{app.privacy_url}</dd></div>}
+        {app.tos_url && <div><dt>{t('Terms of use URL')}</dt><dd>{app.tos_url}</dd></div>}
+        {app.client_type && <div><dt>{t('App type')}</dt><dd>{app.client_type === 'confidential' ? t('Server app') : t('Browser or mobile app')}</dd></div>}
+        {app.device_flow && <div><dt>{t('Device sign-in')}</dt><dd>{t('Yes')}</dd></div>}
+        {app.hosting && <div><dt>{t('Hosting requested')}</dt><dd>{app.subdomain || t('Yes')}</dd></div>}
+        <div><dt>{app.client_id ? t('Client ID') : t('App ID')}</dt><dd>{app.client_id || app.id}</dd></div>
+      </dl>
+      {addresses.length > 1 && <p className="muted">{t('21ID adds the addresses of the hosted mini-app to the callbacks by itself.')}</p>}
+      {!!app.scopes?.length && <div className="app-scopes">{app.scopes.map(scope => <span className="chip wrap" key={scope}>{scope}</span>)}</div>}
+    </Panel>
+    {active && <Panel title={t('App directory')}>
+      <ul className="item-list"><Row icon={ListChecks} title={t('Show in the app directory')} detail={app.directory_hidden
+        ? t('Hidden from 21app.uz. The app itself still works.')
+        : app.status === 'approved' ? t('Anyone can see it on 21app.uz, also without signing in.') : t('It appears on 21app.uz after approval. Anyone can see it there, also without signing in.')}>
+        <Switch label={t('Show in the app directory')} on={!app.directory_hidden} disabled={busy} change={on => { void save(`${path}/directory`, 'PATCH', { hidden: !on }) }} />
+      </Row></ul>
+    </Panel>}
+    {app.status === 'approved' && app.client_id && app.redirect_uri && <Integration app={app} />}
+    {active && app.test_client_id && <Sandbox app={app} account={account} save={save} busy={busy} error={error} />}
+    {!secretFirst && secrets}
+    {active && <>
+      <AppActions key={`actions-${account}`} appId={app.id} account={account} />
+      <ApiKeys key={`keys-${account}`} appId={app.id} account={account} />
+    </>}
+    {app.status === 'approved' && <AppNotificationSettings key={`notifications-${account}`} appId={app.id} account={account} />}
   </>
 }
 
-function ProjectTable({ apps }: { apps: DeveloperApp[] }) {
+function AppRow({ app }: { app: DeveloperApp }) {
+  const t = useT()
+  const { mini } = app
+  return <li className="list-row app-row">
+    <AppIcon url={app.icon_url} />
+    <div className="row-copy"><strong><a href={appHref(app.id)}>{app.name}</a></strong>
+      <span>{mini ? [mini.slug, t('Mini-app: {status}', { status: t(mini.hidden ? 'Hidden' : miniNames[mini.status] ?? mini.status) })].join(' · ') : app.domain}</span></div>
+    <div className="row-actions"><Status status={app.status} />
+      {!mini && !inactive(app) && <a className="button secondary" href={appHref(app.id, 'mini')}><Plus size={16} aria-hidden />{t('Add a mini-app')}</a>}</div>
+  </li>
+}
+
+function AppList({ apps }: { apps: DeveloperApp[] }) {
   const t = useT()
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('')
-  if (!apps.length) return <Panel><Empty icon={Code2} title={t('No registered apps yet')}>{t('Create a request to add 21ID sign-in to your project.')}</Empty></Panel>
   const statuses = [...new Set(apps.flatMap(item => item.status ?? []))]
   const wanted = query.trim().toLowerCase()
-  const found = apps.filter(item => (!status || item.status === status) && `${item.name} ${item.domain ?? ''}`.toLowerCase().includes(wanted))
-  return <>
-    <div className="table-tools">
-      <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={t('Search apps')} aria-label={t('Search apps')} />
-      {statuses.length > 1 && <select value={status} onChange={event => setStatus(event.target.value)} aria-label={t('Status')}>
-        <option value="">{t('All')}</option>
-        {statuses.map(value => <option key={value} value={value}>{statusNames[value] ? t(statusNames[value]) : value}</option>)}
-      </select>}
-    </div>
-    {found.length ? <div className="table-wrap"><table className="data-table">
-      <thead><tr><th>{t('App name')}</th><th>{t('Domain')}</th><th>{t('Status')}</th></tr></thead>
-      <tbody>{found.map(item => <tr key={item.id}>
-        <td><a className="row-link" href={`/apps/${encodeURIComponent(item.id)}`}><AppIcon url={item.icon_url} /><span>{item.name}<small>{item.description}</small></span></a></td>
-        <td className="mono">{item.domain}</td>
-        <td><Status status={item.status} /></td>
-      </tr>)}</tbody>
-    </table></div> : <p className="muted" role="status">{t('No apps match your search')}</p>}
-  </>
+  const found = apps.filter(item => (!status || item.status === status) && `${item.name} ${item.domain ?? ''} ${item.mini?.slug ?? ''}`.toLowerCase().includes(wanted))
+  const groups = [['With a mini-app', found.filter(item => item.mini)], ['Without a mini-app', found.filter(item => !item.mini)]] as const
+  return <div className="settings">
+    <Heading title={t('Developer console')} subtitle={t('Your own projects: register them, get keys and publish mini-apps. To open apps, go to Apps.')} action={<a className="button primary" href="/apps/new"><Plus size={18} aria-hidden />{t('New app request')}</a>} />
+    {!apps.length ? <Panel><Empty icon={Code2} title={t('No registered apps yet')}>{t('Create a request to add 21ID sign-in to your project.')}</Empty></Panel> : <>
+      <div className="table-tools">
+        <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={t('Search apps')} aria-label={t('Search apps')} />
+        {statuses.length > 1 && <select value={status} onChange={event => setStatus(event.target.value)} aria-label={t('Status')}>
+          <option value="">{t('All')}</option>
+          {statuses.map(value => <option key={value} value={value}>{statusNames[value] ? t(statusNames[value]) : value}</option>)}
+        </select>}
+      </div>
+      <div className="settings-sections">
+        {groups.map(([title, items]) => items.length > 0 && <Panel key={title} title={t(title)}>
+          <ul className="item-list">{items.map(item => <AppRow key={item.id} app={item} />)}</ul>
+        </Panel>)}
+        {!found.length && <p className="muted" role="status">{t('No apps match your search')}</p>}
+      </div>
+    </>}
+  </div>
 }

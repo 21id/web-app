@@ -9,7 +9,7 @@ export function useAudienceSummary() {
   return (audience: Audience) => [
     audience.campuses.length ? audience.campuses.join(', ') : t('All campuses'),
     audience.waves.length ? audience.waves.join(', ') : t('All waves'),
-    audience.parallels.length ? audience.parallels.map(value => t(value === 'core' ? 'Core programme' : 'Intensive')).join(', ') : '',
+    audience.parallels.length ? audience.parallels.map(value => t(value === 'core' ? 'Core program' : 'Intensive')).join(', ') : '',
   ].filter(Boolean).join(' · ')
 }
 
@@ -38,9 +38,9 @@ export function AudiencePicker({ audience, facets, disabled, change }: { audienc
       </Checkbox>)}</div>
     </fieldset>
     <fieldset disabled={disabled}>
-      <legend>{t('Programme')}</legend>
+      <legend>{t('Program')}</legend>
       <div className="choice-grid">{(['core', 'intensive'] as Parallel[]).map(value => <Checkbox key={value} name="parallel" value={value} checked={audience.parallels.includes(value)} onChange={() => change({ ...audience, parallels: toggle(audience.parallels, value) })}>
-        {t(value === 'core' ? 'Core programme' : 'Intensive')}
+        {t(value === 'core' ? 'Core program' : 'Intensive')}
       </Checkbox>)}</div>
     </fieldset>
   </div>

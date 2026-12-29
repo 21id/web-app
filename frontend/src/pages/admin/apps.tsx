@@ -6,6 +6,7 @@ import { apiPath, appFilterKeys, decision, needsReason, readQuery, writeQuery } 
 import type { CursorPage, EventRow } from '../../api-admin'
 import { Button, Empty, Panel } from '../../components/ui'
 import { localeNames, locales, useLocale, useT } from '../../i18n'
+import { useConfirm } from '../../components/use-confirm'
 import { Form, Loaded, Log, Pager, ReasonDialog, Tabs, useAction, useRefreshCounts, useResource, useSearchState, words } from './shared'
 import { Managers } from './managers'
 
@@ -24,6 +25,7 @@ type ManagedApp = Application & {
   tos_url?: string
   client_type?: string
   device_flow?: boolean
+  login_url?: string | null
   revision?: string
 }
 type CustomAction = { id: string; app_name: string; name: string; titles: Record<string, string>; descriptions: Record<string, string>; sensitive: boolean; status: string; actions: string[]; revision?: string }
@@ -63,10 +65,18 @@ export function Permissions({ scopes, reasons }: { scopes: string[]; reasons?: R
   </section>
 }
 
+/** Each decision is asked as a whole sentence: a verb and a name glued together read wrong in every language. */
+const questions: Record<string, string> = {
+  approve: 'Approve {name}?', reject: 'Reject {name}?', restore: 'Restore {name}?', suspend: 'Suspend {name}?',
+  reviewed: 'Mark {name} as security reviewed?', unreviewed: 'Remove the security review mark from {name}?',
+  'accept-change': 'Apply the requested changes to {name}?', 'reject-change': 'Reject the requested changes to {name}?',
+}
+
 /** Offers only the decisions the server says are valid; decisions that refuse or stop an app ask why. */
 export function ReviewActions({ name, actions, busy, decide, withdrawing }: { name: string; actions: string[]; busy: boolean; decide: (action: string, body: { reason?: string }) => void; withdrawing?: boolean }) {
   const t = useT()
   const [asking, setAsking] = useState('')
+  const confirm = useConfirm()
   const send = (action: string, reason = '') => {
     const body = decision(action, reason)
     if (!body) return
@@ -74,15 +84,17 @@ export function ReviewActions({ name, actions, busy, decide, withdrawing }: { na
     decide(action, body)
   }
   const label = (action: string) => t(withdrawing && action === 'reject' ? 'Withdraw' : words(action))
+  const question = (action: string) => t(withdrawing && action === 'reject' ? 'Withdraw {name}?' : questions[action], { name })
   if (!actions.length) return null
   return <>
     <div className="manage-actions">
       {actions.map(action => <Button key={action} disabled={busy} variant={action === 'approve' || action === 'accept-change' ? 'primary' : needsReason(action) ? 'danger' : 'secondary'} onClick={() => {
         if (needsReason(action)) setAsking(action)
-        else if (window.confirm(`${label(action)} · ${name}?`)) send(action)
+        else confirm.ask(question(action), () => send(action))
       }}><span className="cap">{label(action)}</span></Button>)}
     </div>
-    {asking && <ReasonDialog title={`${label(asking)} · ${name}`} note={withdrawing ? t('Withdrawing is final. This action cannot be approved again.') : undefined} confirm={label(asking)} close={() => setAsking('')} submit={reason => send(asking, reason)} />}
+    {asking && <ReasonDialog title={question(asking)} note={withdrawing ? t('Withdrawing is final. This action cannot be approved again.') : undefined} confirm={label(asking)} close={() => setAsking('')} submit={reason => send(asking, reason)} />}
+    {confirm.dialog}
   </>
 }
 
@@ -176,6 +188,7 @@ function EditRequest({ app, busy, submit }: { app: ManagedApp; busy: boolean; su
       const field = (name: string) => String(form.get(name) || '').trim()
       submit({
         ...Object.fromEntries((['name', 'description', 'url', 'domain', 'redirect_uri', 'privacy_url', 'tos_url'] as const).map(key => [key, field(key)])),
+        login_url: field('login_url'),
         scopes: requested,
         scope_reasons: Object.fromEntries(requested.filter(scope => !noReason.includes(scope)).map(scope => [scope, field('reason:' + scope)])),
         client_type: app.client_type || 'public',
@@ -185,6 +198,7 @@ function EditRequest({ app, busy, submit }: { app: ManagedApp; busy: boolean; su
       })
     }}>
       {(['name', 'description', 'url', 'domain', 'redirect_uri', 'privacy_url', 'tos_url'] as const).map(key => <label key={key}>{t(words(key))}<input required name={key} defaultValue={app[key]} /></label>)}
+      <label>{t('Sign-in page (optional)')}<input name="login_url" type="url" maxLength={500} pattern="https://.*" placeholder="https://example.org/login" defaultValue={app.login_url ?? ''} /></label>
       <label>{t('scopes')}<input required value={scopes} onChange={event => setScopes(event.target.value)} /></label>
       {requested.filter(scope => !noReason.includes(scope)).map(scope => <label key={scope}>{t('Why do you need {scope}?', { scope })}<input name={'reason:' + scope} required maxLength={300} defaultValue={app.scope_reasons?.[scope]} /></label>)}
       <Button type="submit" disabled={busy}>{t('Submit for review')}</Button>
@@ -214,6 +228,7 @@ function AppDetail({ student, admin, id }: { student: Student; admin: boolean; i
           {([
             ['Website', a.url],
             ['Callback', a.redirect_uri],
+            ...(a.login_url ? [['Sign-in page', a.login_url] as const] : []),
             ...(a.hosting ? [['Hosting requested.', a.subdomain ? a.subdomain + '.21id.uz' : t('Yes')] as const] : []),
             ['client type', a.client_type || 'public'],
             ['device flow', t(a.device_flow ? 'Yes' : 'No')],

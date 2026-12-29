@@ -5,26 +5,28 @@ import { apiPath, decision, readQuery, writeQuery } from '../../api-admin'
 import type { CursorPage, EventRow } from '../../api-admin'
 import { Button, Checkbox, Dialog, Empty, Panel } from '../../components/ui'
 import { useT } from '../../i18n'
+import { useConfirm } from '../../components/use-confirm'
+import { CommunityLogo } from '../communities-logo'
+import { CommunityPublication, VisibilityChip } from '../communities-publication'
+import type { Publication, Visibility } from '../communities-publication'
 import { CommunityGroupAssignments, CommunityGroupings, CommunityJoinLinks } from '../management-sections'
 import { Managers } from './managers'
 import { Failure, Form, Loaded, Log, Pager, ReasonDialog, useAction, useRefreshCounts, useResource, useSearchState, when, words } from './shared'
 
 type Group = { id: string; title: string; role: string; opt_in?: boolean }
-type Groups = { rows: Group[]; former: Group[]; drafts: Group[]; next: string | null }
+type ListedGroup = Group & { visibility: Visibility; logo_url: string | null }
+type Groups = { rows: ListedGroup[]; former: Group[]; drafts: Group[]; next: string | null }
 type Policy = {
   title: string
   description: string
-  is_public: boolean
   core_allowed: boolean
   intensive_allowed: boolean
   is_configured: boolean
-  listed?: boolean
   category?: string
-  public_url?: string
   id_topic_id?: number
   moderation: Record<string, boolean> & { captcha_timeout?: number; warn_limit?: number; warn_action?: string }
 }
-type Details = {
+type Details = Publication & {
   role: string
   settings: Policy
   managers: string[]
@@ -36,7 +38,7 @@ type Details = {
 }
 type Suggestion = { id: string; user_id: string; nickname: string; title: string; link: string; note: string; created_at: string }
 const base = '/admin/communities'
-const flags = ['is_public', 'is_configured', 'core_allowed', 'intensive_allowed'] as const
+const flags = ['is_configured', 'core_allowed', 'intensive_allowed'] as const
 const rules = ['anti_spam', 'anti_bots', 'delete_service_messages']
 const warnActions = [['mute', 'Mute for one day'], ['kick', 'Remove from chat'], ['ban', 'Ban']] as const
 
@@ -49,6 +51,7 @@ function Choices({ values, value, change }: { values: string[]; value: string; c
 
 function GroupDetail({ account, id, admin }: { account: string; id: string; admin: boolean }) {
   const t = useT()
+  const confirm = useConfirm()
   const path = base + '/' + id
   const resource = useResource<Details>(path + '?scope=' + (admin ? 'global' : 'assigned'), account)
   const assigned = useResource<Details>(admin ? path + '?scope=assigned' : '', account)
@@ -74,6 +77,7 @@ function GroupDetail({ account, id, admin }: { account: string; id: string; admi
             <div><strong>{data.former}</strong>{t('Former subscribers')}</div>
           </div>
         </Panel>
+        <CommunityPublication account={account} id={id} title={settings.title} category={settings.category} saved={data} owner={owner} reload={resource.reload} />
         {state.notice}
         <Panel title={t('Community settings')}>
           <Form submit={f => void run(path + '/settings', {
@@ -83,7 +87,7 @@ function GroupDetail({ account, id, admin }: { account: string; id: string; admi
               id_topic_id: Number(f.get('topic')) || null,
               ...Object.fromEntries(flags.map(k => [k, f.has(k)])),
             } : {}),
-            ...(admin ? { listed: f.has('listed'), category: f.get('category'), public_url: f.get('public_url') } : {}),
+            ...(admin ? { category: f.get('category') } : {}),
             moderation: {
               ...Object.fromEntries([...rules, 'captcha'].map(k => [k, f.has(k)])),
               captcha_timeout: Number(f.get('captcha_timeout')) || 120,
@@ -97,13 +101,7 @@ function GroupDetail({ account, id, admin }: { account: string; id: string; admi
               <label>{t('ID topic number')}<input type="number" min="1" name="topic" defaultValue={settings.id_topic_id || ''} /></label>
               {flags.map(k => <Checkbox key={k} name={k} defaultChecked={settings[k]}>{t(words(k))}</Checkbox>)}
             </>}
-            {admin && <>
-              <h3>{t('Useful links publication')}</h3>
-              <Checkbox name="listed" defaultChecked={settings.listed}>{t('Publish in useful links')}</Checkbox>
-              <label>{t('Category')}<input name="category" defaultValue={settings.category || ''} maxLength={80} /></label>
-              <label>{t('Public Telegram URL')}<input name="public_url" type="url" pattern="https://t\.me/[A-Za-z][A-Za-z0-9_]{3,31}" defaultValue={settings.public_url || ''} placeholder="https://t.me/community" /></label>
-              <p className="muted">{t('Only public Telegram usernames are supported. Never publish private invitation links.')}</p>
-            </>}
+            {admin && <label>{t('Category')}<input name="category" defaultValue={settings.category || ''} maxLength={80} /></label>}
             {rules.map(k => <Checkbox key={k} name={k} defaultChecked={settings.moderation[k]}>{t(words(k))}</Checkbox>)}
             <h3>{t('Join check')}</h3>
             <Checkbox name="captcha" defaultChecked={settings.moderation.captcha}>{t('Ask new members to press the right button')}</Checkbox>
@@ -121,14 +119,16 @@ function GroupDetail({ account, id, admin }: { account: string; id: string; admi
         <Panel title={t('Moderation')}>
           <Form submit={f => {
             const member = String(f.get('nickname'))
-            if (['ban', 'demote'].includes(action) && !window.confirm(`${t(action)} · ${member}?`)) return
-            void run(path + '/moderate', {
+            const body = {
               action,
               nickname: member,
               reason: f.get('reason'),
               duration_seconds: Number(f.get('duration')) || 3600,
               permissions: f.getAll('permissions'),
-            })
+            }
+            const moderate = () => { void run(path + '/moderate', body) }
+            if (['ban', 'demote'].includes(action)) confirm.ask(t(action === 'ban' ? 'Ban {name}?' : 'Demote {name}?', { name: member }), moderate)
+            else moderate()
           }}>
             <Choices values={['warn', 'mute', 'unmute', 'ban', 'unban', ...(owner ? ['promote', 'demote'] : [])]} value={action} change={setAction} />
             <label>{t('Member')}<input required name="nickname" placeholder={t('Nickname or @username')} /></label>
@@ -151,6 +151,7 @@ function GroupDetail({ account, id, admin }: { account: string; id: string; admi
         <Panel title={t('Membership and moderation history')}><Log rows={data.history} /></Panel>
       </>
     }}</Loaded>
+    {confirm.dialog}
     {preview && <Dialog title={t('Confirm announcement')} close={() => setPreview(undefined)}>
       <p>{preview.text}</p>
       <Button icon={Send} disabled={state.busy} onClick={() => { void run(path + '/announce', preview); setPreview(undefined) }}>
@@ -169,6 +170,7 @@ function Suggestions({ account }: { account: string }) {
   const resource = useResource<CursorPage<Suggestion>>(apiPath('/admin/community-suggestions', { status: 'pending' }, after), account)
   const state = useAction()
   const [rejecting, setRejecting] = useState('')
+  const confirm = useConfirm()
   const decide = (id: string, choice: 'approve' | 'reject', reason = '') => {
     const body = decision(choice, reason)
     if (!body) return
@@ -188,7 +190,7 @@ function Suggestions({ account }: { account: string }) {
         {row.note && <p>{row.note}</p>}
         <p className="muted"><a className="text-button" href={`/admin/students/${encodeURIComponent(row.user_id)}`}>{row.nickname}</a> · {when(row.created_at)}</p>
         <div className="manage-actions">
-          <Button variant="primary" disabled={state.busy} onClick={() => { if (window.confirm(`${t('approve')} · ${row.title}?`)) decide(row.id, 'approve') }}><span className="cap">{t('approve')}</span></Button>
+          <Button variant="primary" disabled={state.busy} onClick={() => confirm.ask(t('Approve the suggestion “{name}”?', { name: row.title }), () => decide(row.id, 'approve'))}><span className="cap">{t('approve')}</span></Button>
           <Button variant="danger" disabled={state.busy} onClick={() => setRejecting(row.id)}><span className="cap">{t('reject')}</span></Button>
         </div>
       </div>)}
@@ -196,6 +198,7 @@ function Suggestions({ account }: { account: string }) {
       <Pager previous={after.length ? () => setAfter(after.slice(0, -1)) : undefined} next={page.next ? () => setAfter([...after, page.next!]) : undefined} />
     </>}</Loaded>
     {rejecting && <ReasonDialog title={t('Reject suggestion')} confirm={t('reject')} close={() => setRejecting('')} submit={reason => decide(rejecting, 'reject', reason)} />}
+    {confirm.dialog}
   </Panel>
 }
 
@@ -232,9 +235,10 @@ function CommunityList({ account, admin }: { account: string; admin: boolean }) 
     <Loaded resource={resource}>{data => <>
       {!data.rows.length && <Panel><Empty icon={Users} title={filters.q ? t('No communities match your search.') : admin ? t('No communities yet') : t('No communities to manage')} /></Panel>}
       {data.rows.length > 0 && <div className="table-wrap"><table className="data-table">
-        <thead><tr><th>{t('Community')}</th><th>{t('Role')}</th></tr></thead>
+        <thead><tr><th>{t('Community')}</th><th>{t('Visibility')}</th><th>{t('Role')}</th></tr></thead>
         <tbody>{data.rows.map(r => <tr key={r.id}>
-          <td><a className="row-link" href={(admin ? base : '/communities/manage') + '/' + encodeURIComponent(r.id)}><span className="tile-icon"><Users size={18} aria-hidden /></span>{r.title}</a></td>
+          <td><a className="row-link" href={(admin ? base : '/communities/manage') + '/' + encodeURIComponent(r.id)}><CommunityLogo title={r.title} url={r.logo_url} /><span>{r.title}</span></a></td>
+          <td><VisibilityChip visibility={r.visibility} /></td>
           <td><span className="chip cap">{t(r.role)}</span></td>
         </tr>)}</tbody>
       </table></div>}
@@ -242,6 +246,7 @@ function CommunityList({ account, admin }: { account: string; admin: boolean }) 
       {!admin && <Panel title={t('Connect a Telegram group')}>
         <Form submit={f => void create(base, { title: f.get('title') })}>
           <p className="muted">{t('Create a community, then choose a group you own in Telegram. Review the bot’s permissions before adding it.')}</p>
+          <p className="muted">{t('A new community is private. Once the group is connected, open it here to add a link and a logo or to make it public.')}</p>
           <label>{t('Community name')}<input required name="title" maxLength={100} /></label>
           <Button disabled={waiting} icon={Plus} type="submit" variant="primary">{t('Create community')}</Button>
           {url && <a className="button secondary" href={url} rel="noreferrer" target="_blank">{t('Choose group in Telegram')} ↗</a>}

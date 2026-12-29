@@ -1,4 +1,3 @@
-import { RecentSignIn } from '../../components/recent-sign-in'
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { ArrowRight, ShieldCheck } from 'lucide-react'
@@ -82,13 +81,8 @@ function ActionNotice({ error, done }: { error: unknown; done: string }) {
   return <div ref={ref} tabIndex={-1}>{error !== undefined && <Failure error={error} />}{done && <p className="chip verified" role="status">{done}</p>}</div>
 }
 
-export function needsRecentSignIn(error: unknown) {
-  return error instanceof RequestError && (error.status === 428 || error.code === 'recent_sign_in_required')
-}
-
 export function Failure({ error, retry }: { error: unknown; retry?: () => void }) {
   const t = useT()
-  if (needsRecentSignIn(error)) return <RecentSignIn />
   // A refused load is a permission state; a refused action keeps the server's explanation.
   if (retry && error instanceof RequestError && error.status === 403) return <Panel><Empty icon={ShieldCheck} title={t('You do not have access to this')} /></Panel>
   return <>
@@ -135,7 +129,7 @@ export function Form({ children, submit, className = 'form' }: { children: React
 }
 
 /** Confirmation that records why. When the reason is optional, submitting it empty is allowed. */
-export function ReasonDialog({ title, note, confirm, required = true, submit, close }: { title: string; note?: string; confirm: string; required?: boolean; submit: (reason: string) => void; close: () => void }) {
+export function ReasonDialog({ title, note, confirm, required = true, children, submit, close }: { title: string; note?: string; children?: ReactNode; confirm: string; required?: boolean; submit: (reason: string) => void; close: () => void }) {
   const t = useT()
   return <Dialog title={sentence(title)} close={close}>
     {note && <p>{note}</p>}
@@ -144,6 +138,7 @@ export function ReasonDialog({ title, note, confirm, required = true, submit, cl
       if (!required || reason.length >= 4) submit(reason)
     }}>
       <label>{required ? t('Reason') : t('Reason (optional)')}<textarea name="reason" required={required} minLength={required ? 4 : undefined} maxLength={240} /></label>
+      {children}
       <Button type="submit" variant="danger"><span className="cap">{confirm}</span></Button>
       <Button onClick={close}>{t('Cancel')}</Button>
     </Form>

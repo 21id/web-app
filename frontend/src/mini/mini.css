@@ -77,7 +77,7 @@
 @media (prefers-reduced-motion: reduce) { .mini-spinner, .launcher-ghosts i { animation: none !important; } .app-card, .app-chip, .app-card .app-glyph { transition: none; } .app-card:hover, .app-chip:hover, .app-card:hover .app-glyph { transform: none; } }
 .mini-probe { position: absolute; visibility: hidden; padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 
-.mini-consent { display: flex; flex-direction: column; align-items: center; gap: 12px; width: min(100%, 460px); margin-inline: auto; padding: 24px 18px max(32px, env(safe-area-inset-bottom)); text-align: center; }
+.mini-consent { display: flex; flex-direction: column; align-items: center; gap: 12px; width: min(100%, 460px); margin-inline: auto; padding: 24px 18px 0; text-align: center; }
 .mini-consent > * { flex: none; margin-block: 0; }
 .consent-account { display: flex; align-items: center; gap: 10px; text-align: start; }
 .consent-account > span, .consent-box li > span, .scope-option > span:last-child { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
@@ -102,8 +102,15 @@
 .scope-option input:checked + .scope-check { background: var(--accent); border-color: var(--accent); }
 .scope-option input:checked + .scope-check svg { opacity: 1; }
 .scope-option input:focus-visible + .scope-check { outline: 3px solid var(--id21-blue); outline-offset: 3px; }
+.consent-group { display: grid; gap: 10px; min-width: 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.consent-group h4 { margin: 0; font-size: .925rem; overflow-wrap: anywhere; }
+.consent-group p { margin: 0; color: var(--muted); font-size: .82rem; line-height: 1.45; }
 .consent-hint { margin: 0; padding-top: 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: .82rem; }
 .mini-consent-actions { display: grid; gap: 8px; width: 100%; }
+/* The fade shows there is more below; at the end of the scroll it lies over the margin only. */
+.mini-consent .consent-foot { position: sticky; bottom: 0; z-index: 1; display: grid; gap: 8px; width: 100%; margin-top: 16px; padding: 10px 0 max(16px, env(safe-area-inset-bottom)); background: var(--consent-surface, var(--background)); border-top: 1px solid var(--line); }
+.consent-foot::before { content: ''; position: absolute; inset: auto 0 calc(100% + 1px); height: 28px; background: linear-gradient(transparent, var(--consent-surface, var(--background))); pointer-events: none; }
+.mini-body:has(.mini-consent) { scroll-padding-bottom: 210px; }
 
 .mini-choice { display: grid; gap: 8px; }
 .form .mini-choice label { display: flex; align-items: center; gap: 11px; min-height: 52px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }

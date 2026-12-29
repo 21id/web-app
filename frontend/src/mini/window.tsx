@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { Flag, RotateCw, WifiOff, X } from 'lucide-react'
 import { Button, Dialog, ErrorMessage } from '../components/ui'
 import { useLocale, useT } from '../i18n'
+import { RequestError } from '../api'
 import { errorText } from '../api-platform'
 import { consentScopes, grantConsent, launchMiniApp, reportMiniApp } from './api'
 import type { MiniApp, MiniScope } from './api'
@@ -9,6 +10,7 @@ import { Consent } from './consent'
 import type { ConsentAccount } from './consent'
 import { frameOrigin, readMessage } from './protocol'
 import { effectiveTheme } from '../theme'
+import { openPath, takeOpenPath } from '../widgets/open-path'
 import './mini.css'
 
 /** An app that has neither loaded nor said it is ready by now is reported as failed. */
@@ -62,6 +64,8 @@ export function MiniWindow({ app, account, student, close, from, closing, closed
   const probe = useRef<HTMLDivElement>(null)
   const data = useRef('')
   const sent = useRef(false)
+  // A widget may have asked for one page of this app.
+  const [path] = useState(() => openPath(takeOpenPath(app.slug), app.url))
   // Only the newest launch may change the window.
   const sequence = useRef(0)
 
@@ -70,9 +74,13 @@ export function MiniWindow({ app, account, student, close, from, closing, closed
     sent.current = false
     setPhase({ kind: 'launching' })
     try {
-      const launch = await launchMiniApp(app.id, locale, account)
+      const launch = await launchMiniApp(app.id, locale, account, path).catch(error => {
+        // The server refuses the page, not the app.
+        if (path && error instanceof RequestError && error.status === 422) return launchMiniApp(app.id, locale, account)
+        throw error
+      })
       if (run !== sequence.current) return
-      const origin = frameOrigin(launch.url, location)
+      const origin = path && URL.parse(launch.url)?.origin !== URL.parse(app.url)?.origin ? null : frameOrigin(launch.url, location)
       data.current = launch.data
       setPhase(origin ? { kind: 'running', url: launch.url, origin, attempt: run, loaded: false }
         : { kind: 'failed', message: t('This app has an address that 21ID will not open.') })
@@ -81,7 +89,7 @@ export function MiniWindow({ app, account, student, close, from, closing, closed
       const scopes = consentScopes(error)
       setPhase(scopes ? { kind: 'consent', scopes } : { kind: 'failed', message: t(errorText(error)) })
     }
-  }, [app.id, account, locale, t])
+  }, [app.id, app.url, path, account, locale, t])
 
   useEffect(() => {
     void start()

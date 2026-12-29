@@ -73,9 +73,9 @@ a.figure strong { color: var(--accent-text); }
 .chart-bars i { display: flex; flex-direction: column; width: 100%; background: var(--accent); border-radius: 3px 3px 0 0; overflow: hidden; justify-content: end; }
 .chart-bars b { display: block; background: var(--danger); }
 .chart-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: .72rem; margin-top: 4px; }
-.data-table.week { margin-top: 10px; table-layout: fixed; }
+.data-table.week { margin-top: 10px; table-layout: auto; }
 .data-table.week td { height: auto; padding: 5px 8px; font-family: var(--id21-font-mono); font-size: .8rem; }
-.data-table.week th { padding: 6px 8px; overflow-wrap: anywhere; letter-spacing: 0; text-transform: none; }
+.data-table.week th { padding: 6px 4px; letter-spacing: 0; text-transform: none; }
 .data-table.week th:nth-child(n), .data-table.week td:nth-child(n) { display: table-cell; width: auto; }
 .data-table.week a { display: inline-block; min-width: 32px; }
 .data-table.week td[data-bad] a { color: var(--danger); }

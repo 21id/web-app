@@ -6,6 +6,7 @@ import { Loaded, Pager, ReasonDialog, Tabs, useAction, useRefreshCounts, useReso
 import { useT } from '../i18n'
 import type { AdminMiniApp, MiniDraft } from './api'
 import { AppChanges } from '../pages/admin/apps'
+import { useConfirm } from '../components/use-confirm'
 import './mini.css'
 
 const students = 'school:students:read'
@@ -34,6 +35,7 @@ export function MiniAdmin({ account }: { account: string }) {
   const state = useAction(resource.reload)
   const [ask, setAsk] = useState<Ask>()
   const [announce, setAnnounce] = useState('')
+  const confirmation = useConfirm()
   const base = (id: string) => `/admin/mini-apps/${encodeURIComponent(id)}`
 
   async function run(work: () => Promise<unknown>) {
@@ -87,7 +89,7 @@ export function MiniAdmin({ account }: { account: string }) {
         {item.mini.change && <AppChanges changes={changes(item.mini, item.mini.change)} />}
         <div className="actions-row">
           <a className="button secondary" href={`/mini/${item.mini.slug}`}>{t('Try it')}</a>
-          {item.actions.includes('approve') && <Button variant="primary" disabled={state.busy} onClick={() => { void decide(item, 'approve', '') }}>{t('Approve')}</Button>}
+          {item.actions.includes('approve') && <Button variant="primary" disabled={state.busy} onClick={() => confirmation.ask(t('Approve {name}?', { name: item.name }), () => { void decide(item, 'approve', '') })}>{t('Approve')}</Button>}
           {item.actions.includes('reject') && <Button variant="danger" disabled={state.busy} onClick={() => setAsk({ kind: 'reject', item })}>{t('Reject')}</Button>}
           <Button disabled={state.busy} onClick={() => item.mini.hidden ? void run(() => api(base(item.id), 'PATCH', { hidden: false, reason: '' }, account)) : setAsk({ kind: 'hide', item })}>{item.mini.hidden ? t('Show') : t('Hide')}</Button>
           <Button disabled={state.busy} onClick={() => setAsk({ kind: item.special_scopes.includes(students) ? 'revoke' : 'grant', item })}>{item.special_scopes.includes(students) ? t('Remove all-students access') : t('Allow all-students access')}</Button>
@@ -102,6 +104,7 @@ export function MiniAdmin({ account }: { account: string }) {
       <li><Pager previous={after ? () => setSearch(`status=${status}`) : undefined} next={page.next ? () => setSearch(new URLSearchParams({ status, after: page.next! }).toString()) : undefined} /></li>
       </ul>
     }}</Loaded>
+    {confirmation.dialog}
     {ask && title && <ReasonDialog title={title} confirm={t('Confirm')} submit={confirm} close={() => setAsk(undefined)} />}
   </>
 }

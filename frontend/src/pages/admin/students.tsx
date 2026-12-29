@@ -5,6 +5,7 @@ import { apiPath, followSync, readQuery, studentFilterKeys, writeQuery } from '.
 import type { CursorPage, Snapshot, StudentDetails, StudentFacets, StudentRow, SyncJob } from '../../api-admin'
 import { Avatar, Button, Empty, Panel } from '../../components/ui'
 import { useT } from '../../i18n'
+import { useConfirm } from '../../components/use-confirm'
 import { StudentActivity, StudentSignIns } from './sign-ins'
 import { EditProfile, StudentControls } from './student-edit'
 import { Access, Notes, Reports, Security, StudentCards, StudentCommunities, StudentMessages } from './student-tabs'
@@ -28,7 +29,7 @@ export function StudentFilters({ filters, facets, apply }: { filters: Filters; f
     <label className="manage-wide">{t('Search students')}<input name="q" type="search" defaultValue={filters.q} maxLength={64} placeholder={t('Nickname, name, Telegram username or ID')} /></label>
     {select('campus', t('Campus'), facets?.campuses.map(item => item.value) ?? [])}
     {select('wave', t('Wave'), facets?.waves.filter(item => !filters.campus || item.campus === filters.campus).map(item => item.value) ?? [])}
-    {select('parallel', t('Programme'), ['intensive', 'core'], value => t(value === 'core' ? 'Core programme' : 'Intensive'))}
+    {select('parallel', t('Program'), ['intensive', 'core'], value => t(value === 'core' ? 'Core program' : 'Intensive'))}
     <details className="manage-more" open={more}>
       <summary>{t('More filters')}</summary>
       <div className="manage-filters">
@@ -63,7 +64,7 @@ export function Students({ account }: { account: string }) {
     <Loaded resource={list}>{page => <>
       <p className="muted" role="status">{t('{count} students', { count: page.total })}</p>
       {page.items.length > 0 && <div className="table-wrap"><table className="data-table cards">
-        <thead><tr><th>{t('Student')}</th><th>{t('Campus')}</th><th>{t('Wave')}</th><th>{t('Programme')}</th></tr></thead>
+        <thead><tr><th>{t('Student')}</th><th>{t('Campus')}</th><th>{t('Wave')}</th><th>{t('Program')}</th></tr></thead>
         <tbody>{page.items.map(row => <tr key={row.id}>
           <td data-label={t('Student')}><a className="row-link" href={`/admin/students/${encodeURIComponent(row.id)}${back ? '?' + new URLSearchParams({ back }) : ''}`}>
             <Avatar nickname={row.nickname} />
@@ -71,7 +72,7 @@ export function Students({ account }: { account: string }) {
           </a></td>
           <td data-label={t('Campus')}>{row.campus || '—'}</td>
           <td data-label={t('Wave')}>{row.wave || '—'}</td>
-          <td data-label={t('Programme')}>{row.parallel ? t(row.parallel === 'core' ? 'Core programme' : 'Intensive') : '—'}</td>
+          <td data-label={t('Program')}>{row.parallel ? t(row.parallel === 'core' ? 'Core program' : 'Intensive') : '—'}</td>
         </tr>)}</tbody>
       </table></div>}
       {!page.items.length && <Panel><Empty icon={Users} title={t('No matching students.')} /></Panel>}
@@ -81,7 +82,7 @@ export function Students({ account }: { account: string }) {
   </>
 }
 
-const snapshotFields: [keyof Snapshot, string][] = [['campus', 'Campus'], ['wave_name', 'Wave'], ['parallel', 'Programme']]
+const snapshotFields: [keyof Snapshot, string][] = [['campus', 'Campus'], ['wave_name', 'Wave'], ['parallel', 'Program']]
 
 export function SyncResult({ job }: { job: SyncJob }) {
   const t = useT()
@@ -141,31 +142,37 @@ function PlatformSync({ account, student, done }: { account: string; student: St
   </Panel>
 }
 
+const actionNames: Record<string, string> = {
+  telegram: 'Change the Telegram account', verify: 'Verify the student', invalidate: 'Withdraw verification',
+  cancel_auth: 'Cancel sign-in requests', cancel_migration: 'Cancel the account move',
+}
+const actionName = (action: string) => actionNames[action] ?? words(action)
+
 export function StudentActions({ account, student, done }: { account: string; student: StudentDetails; done: () => void }) {
   const t = useT()
   const state = useAction()
   const [action, setAction] = useState('cancel_auth')
+  const confirm = useConfirm()
   const { actions } = student
   const selected = actions.includes(action) ? action : actions[0]
   if (!selected) return null
   return <Panel title={t('Account actions')}>
     <Form submit={form => {
-      if (!window.confirm(t('Confirm {action} for {name}?', { action: t(words(selected)), name: student.nickname }))) return
-      void state.run(async () => {
-        await api(`/admin/students/${encodeURIComponent(student.id)}`, 'POST', {
-          action: selected,
-          reason: form.get('reason'),
-          telegram_id: form.get('telegram') ? Number(form.get('telegram')) : null,
-        }, account)
-        done()
+      const body = { action: selected, reason: form.get('reason'), telegram_id: form.get('telegram') ? Number(form.get('telegram')) : null }
+      confirm.ask(t('{action} for {name}?', { action: t(actionName(selected)), name: student.nickname }), () => {
+        void state.run(async () => {
+          await api(`/admin/students/${encodeURIComponent(student.id)}`, 'POST', body, account)
+          done()
+        })
       })
     }}>
-      <label>{t('Action')}<select value={selected} onChange={event => setAction(event.target.value)}>{actions.map(value => <option key={value} value={value}>{t(words(value))}</option>)}</select></label>
+      <label>{t('Action')}<select value={selected} onChange={event => setAction(event.target.value)}>{actions.map(value => <option key={value} value={value}>{t(actionName(value))}</option>)}</select></label>
       {selected === 'telegram' && <label>{t('Telegram ID, leave empty to unlink')}<input name="telegram" inputMode="numeric" pattern="[1-9][0-9]*" defaultValue={student.telegram_id || ''} /></label>}
       <label>{t('Audit reason')}<input name="reason" required minLength={4} maxLength={240} /></label>
       <Button type="submit" disabled={state.busy}>{t('Review action')}</Button>
     </Form>
     {state.notice}
+    {confirm.dialog}
   </Panel>
 }
 
@@ -205,10 +212,10 @@ export function StudentPage({ account, id }: { account: string; id: string }) {
         <Panel title={t('Identity')}>
           <dl className="management-pairs">
             {([
-              ['Name', [student.name, student.surname].filter(Boolean).join(' ')],
+              ['Student name', [student.name, student.surname].filter(Boolean).join(' ')],
               ['Campus', student.campus],
               ['Wave', student.wave],
-              ['Programme', student.parallel && t(student.parallel === 'core' ? 'Core programme' : 'Intensive')],
+              ['Program', student.parallel && t(student.parallel === 'core' ? 'Core program' : 'Intensive')],
               ['Telegram', [student.telegram_username && '@' + student.telegram_username, student.telegram_id].filter(Boolean).join(' · ')],
               ['Phone', student.phone_number],
               ['Email', student.personal_email],

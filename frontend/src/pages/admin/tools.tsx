@@ -22,14 +22,14 @@ function Export({ account }: { account: string }) {
   const [error, setError] = useState<unknown>()
   const select = (name: string, label: string, values: string[]) => <label>{label}<select name={name} defaultValue=""><option value="">{t('All')}</option>{values.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
   return <Panel title={t('Export students')}>
-    <p className="muted">{t('A CSV with nickname, campus, wave, programme and registration date. No contacts. At most 5000 rows, and the export is recorded.')}</p>
+    <p className="muted">{t('A CSV with nickname, campus, wave, program and registration date. No contacts. At most 5000 rows, and the export is recorded.')}</p>
     <Form className="form manage-filters" submit={form => {
       setError(undefined)
       void download(new URLSearchParams([...form.entries()].filter(([, value]) => value) as [string, string][]).toString(), account).catch(setError)
     }}>
       {select('campus', t('Campus'), facets.data?.campuses.map(row => row.value) ?? [])}
       {select('wave', t('Wave'), [...new Set(facets.data?.waves.map(row => row.value) ?? [])])}
-      {select('parallel', t('Programme'), ['core', 'intensive'])}
+      {select('parallel', t('Program'), ['core', 'intensive'])}
       <Button type="submit" icon={Download}>{t('Download CSV')}</Button>
     </Form>
     {error instanceof Error && <ErrorMessage>{t(error.message)}</ErrorMessage>}
@@ -53,7 +53,7 @@ export const directory = [
     ['/admin/cards/registry', 'Card registry', 'Issued digital and physical cards', CreditCard],
     ['/admin/cards/series', 'Issuance series', 'Plastic card series and their announcements', Send],
     ['/admin/cards/setup', 'Campuses and waves', 'Card codes and wave numbers', CreditCard],
-    ['/devices', 'Card hardware', 'ID cards and readers on your own account', ShieldCheck],
+    ['/settings/security', 'Card hardware', 'ID cards and readers on your own account', ShieldCheck],
   ]],
   ['Apps', [
     ['/admin/apps', 'App review', 'New apps, changes, app actions and security review', AppWindow],

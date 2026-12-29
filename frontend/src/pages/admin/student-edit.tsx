@@ -47,7 +47,7 @@ export function EditProfile({ account, student, done }: { account: string; stude
   const action = useAction(done)
   const [nothing, setNothing] = useState(false)
   return <Panel title={t('Edit profile')}>
-    <p className="muted">{t('Campus, wave and programme come from the school platform. Use “Update from platform”.')}</p>
+    <p className="muted">{t('Campus, wave and program come from the school platform. Use “Update from platform”.')}</p>
     <Form key={JSON.stringify([student.name, student.surname, student.phone_number])} submit={form => {
       const changes = profileChanges(student, form)
       setNothing(!Object.keys(changes).length)
@@ -58,7 +58,7 @@ export function EditProfile({ account, student, done }: { account: string; stude
       })
     }}>
       <div className="field-grid">
-        <label>{t('Name')}<input name="name" maxLength={80} defaultValue={student.name} /></label>
+        <label>{t('Given name')}<input name="name" maxLength={80} defaultValue={student.name} /></label>
         <label>{t('Surname')}<input name="surname" maxLength={80} defaultValue={student.surname} /></label>
         <label>{t('Phone')}<input name="phone_number" maxLength={25} pattern="\+?[0-9 \(\)\-]{5,25}" defaultValue={student.phone_number ?? ''} /></label>
         <label>{t('Language')}<select name="language" defaultValue=""><option value="">{t('Keep current')}</option>{locales.map(value => <option key={value} value={value}>{localeNames[value]}</option>)}</select></label>

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
+import { MessageSquareText } from 'lucide-react'
 import { api } from '../api'
 import { errorText, messageLimits } from '../api-platform'
-import { Button, Checkbox, ErrorMessage, Panel } from '../components/ui'
+import { Button, ErrorMessage, Panel, Row, Switch } from '../components/ui'
 import { useT } from '../i18n'
 import { LoadState, useResource } from './developer-ui'
 
@@ -10,7 +11,6 @@ type ScalarType = 'string' | 'integer' | 'number' | 'boolean'
 type Scalar = { type: ScalarType; max_length: number; minimum: number; maximum: number }
 type Template = { id: string; app_id: string; app_name?: string; text: string; fields: Record<string, Scalar>; status: 'pending' | 'approved' | 'rejected' | 'revoked' }
 const defaults = (): Scalar => ({ type: 'string', max_length: 200, minimum: -1000000, maximum: 1000000 })
-const message = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback
 const hasControlCharacters = (text: string) => {
   for (const character of text) {
     const codePoint = character.codePointAt(0)!
@@ -93,26 +93,37 @@ export function AppNotificationSettings({ appId, account }: { appId: string; acc
     }}>{t('Refresh status')}</Button>
     {loading ? <p role="status">{t('Loading templates…')}</p> : templates.length === 0 ? <p className="muted">{t('No submitted templates.')}</p> : <ul className="item-list">{templates.map(template => <li key={template.id}><span className={`chip ${template.status === 'approved' ? 'verified' : template.status === 'pending' ? '' : 'danger-chip'}`}>{t(template.status)}</span>{(template.status === 'rejected' || template.status === 'revoked') && <p className="muted">{t('This template cannot be sent. Submit a corrected one.')}</p>}<p>{t('Template UUID:')} <code>{template.id}</code></p><pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{template.text}</pre></li>)}</ul>}
     <p className="muted">{t('With the “send messages” permission, send as the signed-in student: {call} with their access token.', { call: 'POST /api/v1/messages' })}</p>
-    <details><summary>{t('Calling the notification API')}</summary><p>{t('After approval, call the endpoint from your server with an active application bearer token. Recipients must opt in to app invitations. Reuse the same idempotency UUID when retrying the same notification.')}</p><pre tabIndex={0} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{`POST /api/app-notifications/send\nAuthorization: Bearer <APPLICATION_TOKEN>\nContent-Type: application/json\n\n${JSON.stringify({ template_id: templates.find(template => template.status === 'approved')?.id ?? '<APPROVED_TEMPLATE_UUID>', recipient: '<SCHOOL_LOGIN>', values: Object.fromEntries(Object.entries(templates.find(template => template.status === 'approved')?.fields ?? {}).map(([name, field]) => [name, field.type === 'boolean' ? false : field.type === 'string' ? '<VALUE>' : field.minimum])), idempotency_key: '<NEW_UUID>' }, null, 2)}`}</pre><p className="muted">{t('Accepted response: {response}. Acceptance does not guarantee delivery. The values object must exactly match the approved template’s typed fields.', { response: '{"status":"accepted"}' })}</p></details>
+    <details><summary>{t('Calling the notification API')}</summary><p>{t('After approval, call the endpoint from your server with an active application bearer token. A student who turned app messages off gets nothing: the answer is recipient_refused. Reuse the same idempotency UUID when retrying the same notification.')}</p><pre tabIndex={0} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{`POST /api/app-notifications/send\nAuthorization: Bearer <APPLICATION_TOKEN>\nContent-Type: application/json\n\n${JSON.stringify({ template_id: templates.find(template => template.status === 'approved')?.id ?? '<APPROVED_TEMPLATE_UUID>', recipient: '<SCHOOL_LOGIN>', values: Object.fromEntries(Object.entries(templates.find(template => template.status === 'approved')?.fields ?? {}).map(([name, field]) => [name, field.type === 'boolean' ? false : field.type === 'string' ? '<VALUE>' : field.minimum])), idempotency_key: '<NEW_UUID>' }, null, 2)}`}</pre><p className="muted">{t('Accepted response: {response}. Acceptance does not guarantee delivery. The values object must exactly match the approved template’s typed fields.', { response: '{"status":"accepted"}' })}</p></details>
   </Panel>
 }
 
-export function AppInvitationPreference({ account }: { account: string }) {
+export function AppMessagesPreference({ account }: { account: string }) {
   const t = useT()
   const [enabled, setEnabled] = useState<boolean>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => {
     let active = true
-    setEnabled(undefined)
-    setError('')
-    void api<{ app_invites_opt_in: boolean }>('/app-notifications/preference', 'GET', undefined, account).then(row => { if (active) setEnabled(row.app_invites_opt_in) }).catch(error => { if (active) setError(message(error, t('Request failed. Please try again.'))) })
+    void api<{ app_messages: boolean }>('/app-notifications/preference', 'GET', undefined, account)
+      .then(row => { if (active) setEnabled(row.app_messages) })
+      .catch((reason: Error) => { if (active) setError(reason.message) })
     return () => { active = false }
-  }, [account, t])
-  async function change(value: boolean) {
+  }, [account])
+  async function change(app_messages: boolean) {
     setBusy(true)
     setError('')
-    try { const row = await api<{ app_invites_opt_in: boolean }>('/app-notifications/preference', 'PATCH', { app_invites_opt_in: value }, account); setEnabled(row.app_invites_opt_in) } catch (error) { setError(message(error, t('Request failed. Please try again.'))) } finally { setBusy(false) }
+    try {
+      setEnabled((await api<{ app_messages: boolean }>('/app-notifications/preference', 'PATCH', { app_messages }, account)).app_messages)
+    } catch (reason) {
+      setError((reason as Error).message)
+    } finally {
+      setBusy(false)
+    }
   }
-  return <Panel title={t('Application invitations')}><Checkbox checked={enabled ?? false} disabled={enabled === undefined || busy} onChange={event => void change(event.target.checked)}>{t('Allow student applications to send me reviewed invitations')}</Checkbox><p className="muted">{t('Optional. You can turn invitations off at any time.')}</p><ErrorMessage>{error}</ErrorMessage></Panel>
+  return <Panel title={t('Messages from apps')}>
+    <ul className="item-list"><Row icon={MessageSquareText} title={t('Let apps message me')} detail={t('Apps send you messages from reviewed templates through the 21ID bot. On by default.')}>
+      <Switch label={t('Let apps message me')} on={enabled ?? false} disabled={enabled === undefined || busy} change={value => { void change(value) }} />
+    </Row></ul>
+    <ErrorMessage>{error}</ErrorMessage>
+  </Panel>
 }

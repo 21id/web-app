@@ -3,6 +3,7 @@ import { BellRing } from 'lucide-react'
 import { api } from '../../api'
 import { Button, Empty, Panel } from '../../components/ui'
 import { useT } from '../../i18n'
+import { useConfirm } from '../../components/use-confirm'
 import { Loaded, Pager, useAction, useRefreshCounts, useResource } from './shared'
 
 type Template = { id: string; app_id: string; app_name?: string; text: string; fields: Record<string, unknown>; status: 'pending' | 'approved' | 'rejected' | 'revoked'; revision?: string | null }
@@ -16,13 +17,17 @@ export function AppNotificationReview({ account }: { account: string }) {
   const cursor = after.at(-1)
   const resource = useResource<Template[]>(`/admin/notification-templates?status=${status}${cursor ? '&after=' + encodeURIComponent(cursor) : ''}`, account)
   const state = useAction(resource.reload)
+  const confirm = useConfirm()
   const decide = (row: Template, decision: 'approve' | 'reject' | 'revoke') => {
-    if (decision !== 'approve' && !window.confirm(`${t(decision === 'reject' ? 'Reject' : 'Revoke approval')} · ${row.app_name || row.app_id}?`)) return
-    void state.run(async () => {
-      await api(`/admin/notification-templates/${encodeURIComponent(row.id)}/${decision}`, 'POST', { revision: row.revision ?? null }, account)
-      resource.reload()
-      refresh()
-    })
+    const send = () => {
+      void state.run(async () => {
+        await api(`/admin/notification-templates/${encodeURIComponent(row.id)}/${decision}`, 'POST', { revision: row.revision ?? null }, account)
+        resource.reload()
+        refresh()
+      })
+    }
+    if (decision === 'approve') send()
+    else confirm.ask(t(decision === 'reject' ? 'Reject the notification templates of {name}?' : 'Revoke approval of the notification templates of {name}?', { name: row.app_name || row.app_id }), send)
   }
   return <Panel title={t('Application notification review')}>
     <div className="manage-actions">
@@ -46,5 +51,6 @@ export function AppNotificationReview({ account }: { account: string }) {
       {!rows.length && <Empty icon={BellRing} title={t('Nothing to review.')} />}
       <Pager previous={after.length ? () => setAfter(after.slice(0, -1)) : undefined} next={rows.length === pageSize ? () => setAfter([...after, rows[rows.length - 1].id]) : undefined} />
     </>}</Loaded>
+    {confirm.dialog}
   </Panel>
 }

@@ -1,11 +1,13 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { api } from '../api'
-import { Button, Checkbox, Dialog, Heading, Panel } from '../components/ui'
+import { api, RequestError } from '../api'
+import { Button, Checkbox, Dialog, Panel } from '../components/ui'
+import { MiniSource } from '../pages/developer-form'
 import { CopyButton, LoadState, useResource } from '../pages/developer-ui'
 import { useAction, useResource as useLoaded, when } from '../pages/admin/shared'
 import { useLocale, useT } from '../i18n'
 import type { MiniDomain, MiniSettings } from './api'
+import { WidgetOwner } from '../widgets/owner'
 import { Hosting } from './hosting'
 import './mini.css'
 
@@ -13,6 +15,7 @@ const statusNames = { draft: 'Draft', pending: 'Pending review', approved: 'Appr
 const domainNames = { pending: 'Waiting for DNS', verified: 'Verified', failing: 'Failing' }
 const domainErrors = { domain_taken: 'This domain is already in use.', txt_missing: 'The TXT record was not found yet.', dns_mismatch: 'The domain does not point to the apps server yet.' }
 const noReason = ['openid', 'profile']
+const slugErrors = ['slug_taken', 'slug_reserved', 'invalid_slug', 'slug_limit', 'slug_required']
 
 function SettingsForm({ id, account, settings, saved }: { id: string; account: string; settings: MiniSettings; saved: (next: MiniSettings) => void }) {
   const t = useT()
@@ -24,8 +27,12 @@ function SettingsForm({ id, account, settings, saved }: { id: string; account: s
   const [slug, setSlug] = useState(draft?.slug ?? '')
   const [scopes, setScopes] = useState(draft?.scopes ?? ['openid', 'profile'])
   const [reasons, setReasons] = useState<Record<string, string>>(draft?.scope_reasons ?? {})
+  const [refusedSlug, setRefusedSlug] = useState('')
+  const slugField = useRef<HTMLInputElement>(null)
   const state = useAction()
   const base = `/apps/${encodeURIComponent(id)}/mini`
+  const slugRefused = state.error instanceof RequestError && slugErrors.includes(state.error.code ?? '') ? state.error.message : ''
+  const slugError = slug === refusedSlug ? slugRefused : ''
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -33,25 +40,28 @@ function SettingsForm({ id, account, settings, saved }: { id: string; account: s
       source, slug: slug.trim().toLowerCase(), scopes, ...(source === 'external' ? { url: url.trim() } : {}),
       scope_reasons: Object.fromEntries(scopes.filter(scope => !noReason.includes(scope)).map(scope => [scope, (reasons[scope] ?? '').trim()])),
     }
+    setRefusedSlug(slug)
     void state.run(async () => saved(await api<MiniSettings>(base, 'PUT', body, account)))
   }
+
+  useEffect(() => { if (slugError) slugField.current?.focus() }, [slugError])
 
   return <>
     <Panel title={t('Mini-app settings')} action={mini && <span className="actions-row">
       <span className={`chip ${mini.status === 'approved' ? 'verified' : ''}`}>{mini.status === 'approved' ? t('Live') : t(statusNames[mini.status])}</span>
       {mini.change && <span className="chip sensitive">{t('Changes waiting for review')}</span>}
+      <a className="button secondary" href={`/mini/${mini.slug}`}>{t('Open in 21ID')}</a>
     </span>}>
+      {!mini && <p className="muted">{t('Put your app inside 21ID, where students can open it.')}</p>}
       {mini?.change && <p className="muted">{t('Students still use the live version. The form shows your changes.')}</p>}
       {mini?.status === 'approved' && !mini.change && mini.review_reason && <p className="notice">{t('Your changes were rejected: {reason}', { reason: mini.review_reason })}</p>}
       {mini?.status === 'rejected' && <p className="notice">{t('Rejected: {reason}', { reason: mini.review_reason || t('No reason given.') })}</p>}
       {mini?.hidden && <p className="notice">{t('Hidden by an administrator: {reason}', { reason: mini.hidden_reason || t('No reason given.') })}</p>}
       <form className="form" onSubmit={save}>
-        <fieldset className="mini-choice"><legend>{t('Where the app runs')}</legend>
-          {([['hosted', 'Hosted by 21ID', 'Upload with the CLI. No server of your own.'], ['external', 'My own address', 'Your server, your https address.']] as const).map(([value, title, detail]) =>
-            <label key={value}><input type="radio" name="source" value={value} checked={source === value} onChange={() => setSource(value)} /><span><strong>{t(title)}</strong><small>{t(detail)}</small></span></label>)}
-        </fieldset>
-        <label>{t('Short name (slug)')}<input required value={slug} maxLength={40} pattern="[a-z0-9][a-z0-9\-]*" autoCapitalize="none" spellCheck={false} onChange={event => setSlug(event.target.value)} />
-          <small>{source === 'hosted' ? t('Your app will live at {address}', { address: `${slug || 'name'}.${settings.hosting_domain}` }) : t('Used in the link {address}', { address: `/mini/${slug || 'name'}` })}</small></label>
+        <MiniSource value={source} change={setSource} />
+        <label>{t('Short name (slug)')}<input ref={slugField} required value={slug} minLength={3} maxLength={40} pattern="[a-z0-9][a-z0-9\-]*[a-z0-9]" title={t('Use 3–40 lowercase letters, digits or hyphens.')} aria-invalid={slugError ? true : undefined} aria-describedby={slugError ? 'mini-slug-error' : undefined} autoCapitalize="none" spellCheck={false} onChange={event => setSlug(event.target.value)} />
+          <small>{source === 'hosted' ? t('Your app will live at {address}', { address: `${slug || 'name'}.${settings.hosting_domain}` }) : t('Used in the link {address}', { address: `/mini/${slug || 'name'}` })}</small>
+          {slugError && <span className="field-error" id="mini-slug-error" role="alert">{t(slugError)}</span>}</label>
         {source === 'external' && <label>{t('App address')}<input type="url" required pattern="https://.*" value={url} placeholder="https://example.org" onChange={event => setUrl(event.target.value)} /></label>}
         <fieldset className="mini-scopes"><legend>{t('Permissions')}</legend>
           <small>{t('Ask only for what the app uses. Students read your reasons before they allow access.')}</small>
@@ -73,7 +83,7 @@ function SettingsForm({ id, account, settings, saved }: { id: string; account: s
             onClick={() => { void state.run(async () => saved(await api<MiniSettings>(`${base}/submit`, 'POST', undefined, account))) }}>{t('Submit for review')}</Button>}
         </div>
         {mini && (mini.status === 'draft' || mini.status === 'rejected') && <small>{t('Save first. Review uses the saved settings.')}</small>}
-        {state.notice}
+        {!slugRefused && state.notice}
       </form>
     </Panel>
   </>
@@ -146,28 +156,26 @@ function ApiLogs({ id, account }: { id: string; account: string }) {
 
 function QuickStart({ appId }: { appId: string }) {
   const t = useT()
-  const commands = `bun add -g 21id-cli\n21id login\n21id init --app ${appId}\n21id dev\n21id deploy`
+  const { locale } = useLocale()
+  // From source until a release is out: these packages are not installed from a registry.
+  const commands = `git clone https://github.com/21id/serverless\ncd serverless && bun install\ncd packages/cli && bun link\ncd ../../..\n21id login\n21id init my-app --app ${appId}\ncd my-app\n21id dev\n21id deploy`
   return <Panel title={t('CLI quick start')} action={<CopyButton value={commands} />}>
     <p className="muted">{t('Build, test and publish a hosted app from your computer.')}</p>
     <pre tabIndex={0}>{commands}</pre>
-    <a className="button secondary" href="https://docs.21id.uz" target="_blank" rel="noopener noreferrer">{t('Open the developer docs')}</a>
+    <a className="button secondary" href={`https://docs.21id.uz/${locale === 'ru' ? 'ru' : 'en'}/cli-sdk/cli#install`} target="_blank" rel="noopener noreferrer">{t('Open the developer docs')}</a>
   </Panel>
 }
 
-export function MiniOwner({ id, account, name }: { id: string; account: string; name: string }) {
+/** The mini-app tab of an app. */
+export function MiniOwner({ id, account }: { id: string; account: string }) {
   const t = useT()
   const { locale } = useLocale()
   const settings = useResource(useCallback(() => api<MiniSettings>(`/apps/${encodeURIComponent(id)}/mini?lang=${locale}`, 'GET', undefined, account), [id, account, locale]))
   const data = settings.data
+  if (!data) return <Panel><LoadState error={settings.error} loading={t('Loading…')} retry={settings.reload} /></Panel>
   return <>
-    <Heading title={t('Mini-app: {name}', { name })} subtitle={t('Put your app inside 21ID, where students can open it.')}
-      action={data?.mini && <a className="button secondary" href={`/mini/${data.mini.slug}`}>{t('Open in 21ID')}</a>} />
-    <div className="stack">
-      {!data ? <Panel><LoadState error={settings.error} loading={t('Loading…')} retry={settings.reload} /></Panel> : <>
-        <SettingsForm id={id} account={account} settings={data} saved={settings.setData} />
-        {data.mini?.source === 'hosted' && <><QuickStart appId={id} /><Hosting id={id} account={account} /><Domains id={id} account={account} /></>}
-        {data.mini && <ApiLogs id={id} account={account} />}
-      </>}
-    </div>
+    <SettingsForm id={id} account={account} settings={data} saved={settings.setData} />
+    {data.mini?.source === 'hosted' && <><QuickStart appId={id} /><Hosting id={id} account={account} /><Domains id={id} account={account} /></>}
+    {data.mini && <><WidgetOwner id={id} account={account} /><ApiLogs id={id} account={account} /></>}
   </>
 }

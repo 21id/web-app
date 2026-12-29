@@ -5,6 +5,7 @@ import { messageLangs } from '../../api-admin'
 import type { Audience, AudienceCount, Broadcast, MessageButton, MessageLang, StudentFacets, Texts } from '../../api-admin'
 import { Button, Checkbox, Dialog, Panel } from '../../components/ui'
 import { localeNames, useT } from '../../i18n'
+import { useConfirm } from '../../components/use-confirm'
 import { AudiencePicker, TelegramPreview, useAudienceSummary } from './message-parts'
 import { MessageStatus } from './messages'
 import { Failure, Loaded, useAction, useResource } from './shared'
@@ -79,6 +80,7 @@ function Editor({ account, initial }: { account: string; initial?: Broadcast }) 
     return () => clearInterval(timer)
   }, [id, status, account])
 
+  const confirmation = useConfirm()
   const problems = problemsOf(draft)
   const dirty = !row || Object.keys(changesOf(row, draft)).length > 0
   const set = (change: Partial<Draft>) => { setDraft(value => ({ ...value, ...change })); setSentToMe(false) }
@@ -134,7 +136,7 @@ function Editor({ account, initial }: { account: string; initial?: Broadcast }) 
           <div><dt>{t('Failed')}</dt><dd>{row.counts.failed}</dd></div>
           <div><dt>{t('Blocked the bot')}</dt><dd>{row.counts.blocked}</dd></div>
         </dl>
-        {status === 'sending' && <div><Button variant="danger" icon={X} onClick={() => { if (window.confirm(t('Cancel sending? Messages already delivered stay; everyone still waiting gets nothing.'))) void action.run(async () => setRow(await api<Broadcast>(`/admin/broadcasts/${id}/cancel`, 'POST', undefined, account))) }}>{t('Cancel sending')}</Button></div>}
+        {status === 'sending' && <div><Button variant="danger" icon={X} onClick={() => confirmation.ask(t('Cancel sending? Messages already delivered stay; everyone still waiting gets nothing.'), () => { void action.run(async () => setRow(await api<Broadcast>(`/admin/broadcasts/${id}/cancel`, 'POST', undefined, account))) })}>{t('Cancel sending')}</Button></div>}
       </Panel>}
       <Panel title={t('Message')}>
         <div className="form">
@@ -180,11 +182,12 @@ function Editor({ account, initial }: { account: string; initial?: Broadcast }) 
         {!confirm && action.notice}
         {row && status !== 'sending' && status !== 'archived' && <div className="editor-end">
           {status === 'draft' && !row.is_default
-            ? <Button variant="danger" disabled={action.busy} onClick={() => { if (window.confirm(t('Delete this draft?'))) void action.run(async () => { await api(`/admin/broadcasts/${row.id}`, 'DELETE', undefined, account); location.assign('/admin/messages') }) }}>{t('Delete draft')}</Button>
-            : <Button disabled={action.busy} onClick={() => { if (window.confirm(t('Archive this message? New students will no longer get it.'))) void action.run(async () => { setRow(await api<Broadcast>(`/admin/broadcasts/${row.id}/archive`, 'POST', undefined, account)); setForNew(false) }) }}>{t('Archive')}</Button>}
+            ? <Button variant="danger" disabled={action.busy} onClick={() => confirmation.ask(t('Delete this draft?'), () => { void action.run(async () => { await api(`/admin/broadcasts/${row.id}`, 'DELETE', undefined, account); location.assign('/admin/messages') }) })}>{t('Delete draft')}</Button>
+            : <Button disabled={action.busy} onClick={() => confirmation.ask(t('Archive this message? New students will no longer get it.'), () => { void action.run(async () => { setRow(await api<Broadcast>(`/admin/broadcasts/${row.id}/archive`, 'POST', undefined, account)); setForNew(false) }) })}>{t('Archive')}</Button>}
         </div>}
       </Panel>
     </aside>
+    {confirmation.dialog}
     {confirm && <Dialog title={t(sendNow ? 'Send this message?' : 'Turn on for new students?')} close={() => setConfirm(undefined)}>
       <p className="confirm-title">{confirm.row.title}</p>
       <dl className="management-pairs">
