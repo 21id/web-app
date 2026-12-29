@@ -123,7 +123,8 @@ def test_enrollment_retry_needs_no_new_proof_until_it_succeeds(demo, monkeypatch
     monkeypatch.setattr(face_engine, "inspect", lambda *args: [1.0, 0.0])
     assert finish(demo, challenge, b"light").json() == {"status": "ready"}
     profile = app.state.db.web_profiles.find_one()
-    assert profile["face_consent_version"] == face.CONSENT_VERSION
+    # This page did not show the terminal switch.
+    assert profile["face_consent_version"] == face.CONSENT_WITHOUT_TERMINALS
     assert start(demo, enroll=True).json()["code"] == "reauth_required"
 
 
@@ -308,7 +309,9 @@ def test_not_me_signs_nobody_in(enrolled):
     [
         lambda db: None,
         # Enrolled before the consent text covered searching.
-        lambda db: db.web_profiles.update_one({}, {"$set": {"face_consent_version": 1}}),
+        lambda db: db.web_profiles.update_one(
+            {}, {"$set": {"face_consent_version": 1}}
+        ),
     ],
     ids=["stranger", "old consent"],
 )

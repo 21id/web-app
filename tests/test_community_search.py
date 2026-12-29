@@ -28,10 +28,10 @@ def test_search_covers_title_category_and_description_of_listed_chats(signed_in)
                 "title": "Chess",
                 "description": "Weekly blitz",
                 "category": "Games",
-                "listed": True,
+                "visibility": "public",
                 "invite_link": "https://t.me/+secret",
             },
-            {"community_id": "b", "title": "Chess private", "listed": False},
+            {"community_id": "b", "title": "Chess private", "listed": True},
         ]
     )
     for query in ("q=che", "q=blitz", "q=games", "category=Games"):
@@ -46,7 +46,7 @@ def test_search_pages_do_not_repeat(signed_in):
     c, db = signed_in
     db.chat.insert_many(
         [
-            {"community_id": str(n), "title": f"Club {n:02}", "listed": True}
+            {"community_id": str(n), "title": f"Club {n:02}", "visibility": "public"}
             for n in range(25)
         ]
     )

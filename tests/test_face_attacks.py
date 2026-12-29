@@ -9,14 +9,8 @@ import pytest
 
 from web21 import face_engine
 
-from tests.test_face_capture import (  # noqa: F401  (engine is a fixture)
-    Detector,
-    engine,
-    frames,
-    landmarks,
-    rejected,
-    script,
-)
+from .test_face_capture import Detector, landmarks, rejected, script
+from .test_face_capture import engine as engine
 
 # The passive checks as they are before the ``engine`` fixture stubs them out.
 check_live = face_engine._check_live

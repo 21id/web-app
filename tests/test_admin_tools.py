@@ -1,6 +1,8 @@
 """Broadcasts, notices, student management and history. Synthetic data only."""
 
 import asyncio
+import csv
+import io
 import os
 import re
 from datetime import timedelta
@@ -325,3 +327,12 @@ def test_overview_and_student_pages_answer(world):
     assert client.get(base + "/reports").json() == {"against": [], "made": []}
     pause = {"reason": "too many", "direction": "send", "until": "2099-01-01T00:00:00Z"}
     assert client.put(base + "/notification-pause", json=pause).status_code == 204
+
+
+def test_exported_values_never_become_formulas_in_any_locale(world):
+    client, db, me, other = world
+    db.user.update_one({"_id": other}, {"$set": {"wave_name": 'a;=1+1;"x",@y'}})
+    text = client.get("/api/admin/export/students.csv").text
+    for delimiter in (",", ";"):
+        for row in csv.reader(io.StringIO(text, newline=""), delimiter=delimiter):
+            assert not any(v.lstrip().startswith(("=", "@")) for v in row), row

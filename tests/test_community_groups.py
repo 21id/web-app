@@ -271,63 +271,24 @@ def test_assignment_rechecks_authority_inside_transaction(portal, monkeypatch):
     assert state.db.admin_audit.count_documents({"action": "community.groups"}) == 0
 
 
-def test_publication_is_explicit_and_global_admin_only(portal):
-    c, state, me, other = portal
-    seed(state, me, other)
-    path = "/api/admin/communities/synthetic-owned"
-    payload = dict(title="Owned", listed=True, category="Projects")
-    assert c.post(path + "/settings", json=payload).is_success
-    row = state.db.chat.find_one({"community_id": "synthetic-owned"})
-    assert not row.get("listed", False)
-    assert "category" not in row
-    state.settings.global_admin_ids = str(me)
-    assert c.post(path + "/settings", json=payload).is_success
-    row = state.db.chat.find_one({"community_id": "synthetic-owned"})
-    assert row["listed"] is True and row["category"] == "Projects"
-    state.settings.global_admin_ids = ""
-    assert c.post(path + "/settings", json={"title": "Still owned"}).is_success
-    row = state.db.chat.find_one({"community_id": "synthetic-owned"})
-    assert row["listed"] is True and row["category"] == "Projects"
-    assert c.get("/api/admin/communities/synthetic-private").status_code == 403
-
-
-def test_public_permalink_is_global_only_optional_and_validated(portal):
+def test_category_is_global_admin_only_and_settings_cannot_publish(portal):
     c, state, me, other = portal
     seed(state, me, other)
     path = "/api/admin/communities/synthetic-owned"
     query = {"community_id": "synthetic-owned"}
-    public_url = "https://t.me/synthetic_public"
-    payload = {"title": "Owned", "public_url": public_url}
+    payload = dict(title="Owned", category="Projects")
     assert c.post(path + "/settings", json=payload).is_success
-    assert "public_url" not in state.db.chat.find_one(query)
+    assert "category" not in state.db.chat.find_one(query)
     state.settings.global_admin_ids = str(me)
     assert c.post(path + "/settings", json=payload).is_success
-    assert c.get(path).json()["settings"]["public_url"] == public_url
-    assert c.post(path + "/settings", json={"title": "Old editor"}).is_success
-    assert state.db.chat.find_one(query)["public_url"] == public_url
-    for value in (
-        "",
-        "https://t.me/+secret",
-        "https://t.me/joinchat",
-        "https://t.me/joinchat/secret",
-        "https://t.me/public_name?start=secret",
-        "https://t.me/public_name#secret",
-        "https://t.me/public_name/42",
-        "http://t.me/public_name",
-        "https://evil.test/public_name",
-        "https://t.me/ab",
-        "tg://resolve?domain=public_name",
-    ):
-        assert (
-            c.post(
-                path + "/settings", json={**payload, "public_url": value}
-            ).status_code
-            == 422
-        )
-        assert state.db.chat.find_one(query)["public_url"] == public_url
+    assert state.db.chat.find_one(query)["category"] == "Projects"
+    # Publication has its own endpoints; the older switches are gone.
+    for old in ("is_public", "listed", "public_url", "visibility"):
+        body = {**payload, old: "https://t.me/synthetic_public"}
+        assert c.post(path + "/settings", json=body).status_code == 422
     state.settings.global_admin_ids = ""
-    assert c.post(path + "/settings", json={**payload, "public_url": None}).is_success
-    assert state.db.chat.find_one(query)["public_url"] == public_url
-    state.settings.global_admin_ids = str(me)
-    assert c.post(path + "/settings", json={**payload, "public_url": None}).is_success
-    assert state.db.chat.find_one(query)["public_url"] is None
+    assert c.post(path + "/settings", json={"title": "Still owned"}).is_success
+    row = state.db.chat.find_one(query)
+    assert row["category"] == "Projects" and row["title"] == "Still owned"
+    assert not {"is_public", "listed", "public_url", "visibility"} & set(row)
+    assert c.get("/api/admin/communities/synthetic-private").status_code == 403

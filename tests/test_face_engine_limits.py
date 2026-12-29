@@ -20,9 +20,7 @@ def engine_cfg():
 
 @pytest.fixture
 def ready_engine(monkeypatch, engine_cfg):
-    monkeypatch.setattr(
-        face_engine, "_ready", (engine_cfg, None, None, None, [])
-    )
+    monkeypatch.setattr(face_engine, "_ready", (engine_cfg, None, None, None, []))
     return engine_cfg
 
 

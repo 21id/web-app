@@ -153,7 +153,13 @@ def moved_picture(roll=0.0, yaw=0.0, pitch=0.0):
 
 @pytest.mark.parametrize(
     "tilt",
-    [{"roll": 30}, {"roll": -30}, {"yaw": 35}, {"pitch": -35}, {"roll": 22, "pitch": 30}],
+    [
+        {"roll": 30},
+        {"roll": -30},
+        {"yaw": 35},
+        {"pitch": -35},
+        {"roll": 22, "pitch": 30},
+    ],
 )
 def test_a_tilted_picture_of_a_face_is_not_a_turn(tilt):
     for asked in DIRECTIONS:

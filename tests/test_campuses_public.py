@@ -37,6 +37,13 @@ def test_small_groups_are_hidden_and_counts_are_cached(client):
         ]
     )
     db.web_tribes.insert_one({"campus": "TAS", "name": "Alpha"})
+    db.chat.insert_many(
+        [
+            {"community_id": "a", "owner_id": owner, "visibility": "public"},
+            {"community_id": "b", "owner_id": owner, "visibility": "private"},
+            {"community_id": "c", "owner_id": owner, "listed": True},
+        ]
+    )
     # A campus that is not shown adds nothing, not even to the totals.
     db.user.insert_many([student("21 Kazan") for _ in range(20)])
     db.web_tribes.insert_one({"campus": "21 Kazan", "name": "Beta"})
@@ -55,6 +62,7 @@ def test_small_groups_are_hidden_and_counts_are_cached(client):
     assert items["TAS"]["students"] == 12
     assert items["TAS"]["apps"] == 1
     assert items["TAS"]["tribes"] == 1
+    assert items["TAS"]["communities"] == 1
     assert items["SKD"]["students"] is None
     # The total must not reveal the hidden Samarkand count by subtraction.
     assert body["totals"]["students"] == 12

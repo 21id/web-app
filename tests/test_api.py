@@ -95,7 +95,9 @@ def test_session(client):
 def test_language_shared_with_bot(client):
     db = app.state.db
     client.post("/api/login", json=signed())
-    assert client.get("/api/me").json()["language"] == "en"
+    # Not chosen: the portal follows the browser, and nothing is stored for the guess.
+    assert client.get("/api/me").json()["language"] is None
+    assert "language" not in db.user.find_one()
     assert client.patch("/api/me/language", json={"language": "uz"}).is_success
     assert db.user.find_one()["language"] == "uz"
     assert client.get("/api/me").json()["language"] == "uz"
@@ -127,7 +129,7 @@ def test_devices(client):
     db.web_devices.update_one({}, {"$set": {"members." + str(second): 222}})
     assert client.post(f"/api/accounts/{second}/main").is_success
     assert client.get("/api/me").json()["nickname"] == "other"
-    client.delete("/api/devices/" + first["devices"][0]["id"])
+    client.delete("/api/accounts/" + str(second))
     assert client.get("/api/me").json()["nickname"] == "student"
     client.delete("/api/accounts/" + first["id"])
     assert client.get("/api/me").status_code == 401
@@ -395,7 +397,7 @@ def test_email_limit(demo):
     for _ in range(5):
         assert demo.post("/api/email/verify", json=body).status_code == 400
     body["code"] = start["demo_code"]
-    assert demo.post("/api/email/verify", json=body).status_code == 400
+    assert demo.post("/api/email/verify", json=body).status_code == 410
 
 
 def test_face_requires_local_verifier_and_fresh_proof(demo, monkeypatch):

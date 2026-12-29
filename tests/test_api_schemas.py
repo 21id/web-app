@@ -185,7 +185,7 @@ def test_console_answers(world, monkeypatch):
         "scopes": ["openid"],
         "client_type": "confidential",
     }
-    row = call("POST", "", model=shape.App, json=registration)
+    row = call("POST", "", 201, model=shape.App, json=registration)
     key = "/" + row["id"]
     call("PUT", key, json=registration)
     call("POST", key + "/testers", json={"nickname": "tester"})

@@ -135,17 +135,21 @@ def test_active_introspection_requires_approved_client_and_owner():
         notices.bearer(state, request)
 
 
-def test_send_is_private_opt_in_idempotent_and_revocable(monkeypatch):
+def test_send_is_private_idempotent_and_revocable(monkeypatch):
     owner, recipient = ObjectId(), ObjectId()
     db = mongomock.MongoClient(tz_aware=True).db
     app_id, template_id = str(uuid4()), str(uuid4())
     state = SimpleNamespace(db=db, redis=Mock())
     state.redis.set.return_value = True
+    state.redis.get.return_value = None
     request = SimpleNamespace(app=SimpleNamespace(state=state))
     application = {"_id": app_id, "owner": owner}
     monkeypatch.setattr(notices, "bearer", lambda state, request: application)
     monkeypatch.setattr(notices, "transaction", lambda db, operation: operation(None))
     db.user.insert_one({"_id": recipient, "nickname": "student", "is_verified": True})
+    db.user_blocks.insert_one(
+        {"user_id": recipient, "blocked_kind": "app", "blocked_id": app_id}
+    )
     db.web_app_notice_templates.insert_one(
         {
             "_id": template_id,
@@ -164,8 +168,8 @@ def test_send_is_private_opt_in_idempotent_and_revocable(monkeypatch):
     )
     assert notices.send(payload, request).model_dump() == {"status": "accepted"}
     assert db.web_delivery_outbox.count_documents({}) == 0
-    db.user.update_one({"_id": recipient}, {"$set": {"app_invites_opt_in": True}})
-    # Replaying an earlier request cannot silently start delivery after preference changes.
+    db.user_blocks.delete_many({})
+    # Replaying an earlier request cannot silently start delivery after an unblock.
     notices.send(payload, request)
     assert db.web_delivery_outbox.count_documents({}) == 0
     payload = payload.model_copy(update={"idempotency_key": uuid4()})
@@ -351,7 +355,7 @@ def test_ingress_fails_closed_before_database_access(monkeypatch):
     assert not state.db.mock_calls
 
 
-def test_preference_defaults_off_and_requires_boolean(monkeypatch):
+def test_preference_defaults_on_and_requires_boolean(monkeypatch):
     actor = ObjectId()
     state = SimpleNamespace(db=mongomock.MongoClient().db)
     state.db.user.insert_one({"_id": actor})
@@ -359,10 +363,10 @@ def test_preference_defaults_off_and_requires_boolean(monkeypatch):
         notices, "operator", lambda request, required=False: (state, actor)
     )
     request = SimpleNamespace()
-    assert notices.preference(request).app_invites_opt_in is False
+    assert notices.preference(request).app_messages is True
     with pytest.raises(ValidationError):
-        notices.Preference(app_invites_opt_in="true")
-    notices.set_preference(notices.Preference(app_invites_opt_in=True), request)
-    assert notices.preference(request).app_invites_opt_in is True
-    notices.set_preference(notices.Preference(app_invites_opt_in=False), request)
-    assert notices.preference(request).app_invites_opt_in is False
+        notices.Preference(app_messages="true")
+    notices.set_preference(notices.Preference(app_messages=False), request)
+    assert notices.preference(request).app_messages is False
+    notices.set_preference(notices.Preference(app_messages=True), request)
+    assert notices.preference(request).app_messages is True
