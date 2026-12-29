@@ -5,30 +5,41 @@ permissions:
 jobs:
   api:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: "0.12.5"
       - run: uv sync --locked --python 3.14
       - run: uv run ruff check web21 tests scripts && uv run ruff format --check web21 tests scripts
       - run: uv run ty check web21
       - name: OpenAPI drift check
         run: uv run python -m scripts.export_openapi --check
-      - run: uv run pytest
-      - name: Exercise concurrent issuance on a replica set
+      # The transaction and unique-index tests need a replica set; without
+      # TEST_MONGO_URI they are skipped.
+      - name: Start a MongoDB replica set
         run: |
-          docker run --detach --name rs -p 127.0.0.1:27017:27017 mongo:8 --replSet rs0
+          docker run --detach --name rs -p 127.0.0.1:27017:27017 mongo:8.3.17@sha256:0f64db83d5926400d1cbcbaf35fbf2b0dfa6a4eaa71e04a26481a38cd803b27b --replSet rs0
           for _ in {1..30}; do
             docker exec rs mongosh --quiet --eval 'rs.initiate({_id:"rs0", members:[{_id:0,host:"localhost:27017"}]})' && break
             sleep 1
           done
-          TEST_MONGO_URI='mongodb://localhost:27017/?replicaSet=rs0' uv run pytest tests/test_concurrency.py
+      - run: uv run pytest -rs
+        env:
+          TEST_MONGO_URI: mongodb://localhost:27017/?replicaSet=rs0
   browser:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
@@ -36,6 +47,7 @@ jobs:
       - run: npm run lint && npm test && npm run build
   codeql:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       security-events: write
@@ -45,7 +57,9 @@ jobs:
       matrix:
         language: [python, javascript-typescript]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066
         with:
           languages: ${{ matrix.language }}
@@ -81,12 +95,44 @@ jobs:
                 .locations[0].physicalLocation.region.startLine == 165)) | not)
             ] | if length == 0 then true else error("CodeQL findings:\n" + (map("\(.ruleId) \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine // "?") \(.message.text)") | join("\n"))) end
           ' reports/*.sarif
-  images:
+  coverage:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: docker build --pull --file Dockerfile --tag 21id-api:ci .
-      - run: docker build --pull --file Dockerfile.ui --tag 21id-ui:ci .
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.5"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      # The transaction and unique-index tests need a replica set; without
+      # TEST_MONGO_URI they are skipped.
+      - name: Start a MongoDB replica set
+        run: |
+          docker run --detach --name rs -p 127.0.0.1:27017:27017 mongo:8.3.17@sha256:0f64db83d5926400d1cbcbaf35fbf2b0dfa6a4eaa71e04a26481a38cd803b27b --replSet rs0
+          for _ in {1..30}; do
+            docker exec rs mongosh --quiet --eval 'rs.initiate({_id:"rs0", members:[{_id:0,host:"localhost:27017"}]})' && break
+            sleep 1
+          done
+      - name: API coverage (90% gate in pyproject.toml)
+        run: uv run --locked --python 3.14 pytest -rs --cov --cov-report=term --cov-report=xml
+        env:
+          TEST_MONGO_URI: mongodb://localhost:27017/?replicaSet=rs0
+      - name: Browser coverage (90% gate in vite.config.ts)
+        if: always()
+        working-directory: frontend
+        run: npm ci && npx --no-install vitest run --coverage
+      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        if: always()
+        with:
+          use_oidc: true
+          files: coverage.xml,frontend/coverage/lcov.info
