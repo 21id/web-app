@@ -2,16 +2,29 @@
 
 Frames arrive one at a time from the private room-identity endpoint. Nothing is
 persisted: no frame, crop or feature leaves this call. Per-camera ephemeral
-state keeps only the matched subject, face landmarks and deadlines, and is wiped
-on approve, deny, timeout or when the face disappears.
+state keeps only the matched nickname, face landmarks, deadlines, frame digests
+and the small grey face crops of the motion check, and is wiped on approve, deny,
+timeout or when the face disappears.
 
-Only verified accounts that enrolled a face AND separately opted in to room
-matching (``web_profiles.face_room_at``) can match. A match alone never
-approves: the person must also turn their head in a short random sequence of
-left/right moves, so a still photo is not enough.
+Only verified accounts that enrolled a face AND have room matching switched on
+(``web_profiles.face_room_at``) can match. A match alone never approves. The
+attempt starts from a face that looks ahead; the person then turns as asked
+``STEPS`` times, in a random order with both sides in it, and looks ahead again
+between the turns. All frames of the attempt must then pass the passive liveness
+checks of face sign-in. A missing model or a failing check denies.
 
-Statuses: ``idle`` (nothing to do), ``left``/``right`` (ask for that head turn),
-``approved`` (+subject, nickname) and ``denied``.
+This raises the effort of an attack with pictures. It is not certified
+presentation-attack detection, and it has not been measured with real door
+cameras.
+
+Every attempt that does not end in approval, also an abandoned one, starts a
+short cooldown for the camera and the matched student. A wrong turn, a replayed
+frame or a failed liveness check doubles the student's wait each time. A blocked
+student's attempts on other cameras end too. Cooldowns live in this process.
+
+Statuses: ``idle`` (nothing to show, also while waiting for the person to look
+ahead again), ``left``/``right`` (ask for that head turn), ``approved``
+(+subject, nickname) and ``denied``.
 
 ``left`` expects the nose to move towards the image's left edge. That is the
 person's own left only if the door camera delivers mirrored frames; browser
@@ -19,28 +32,57 @@ capture in ``face_engine`` is unmirrored and uses the opposite sign. Nothing in
 the camera firmware states which applies, so verify on the real device.
 """
 
+import hashlib
+import logging
 import math
 import re
 import secrets
 import time
+from collections import OrderedDict
+from itertools import product
 from threading import Lock
 
 from . import face_engine
+from .face import search_threshold
 
 MAX_CANDIDATES = 64
-STEPS = 2
+STEPS = 3
+# Both sides are in every sequence, so one turned picture is never enough.
+SEQUENCES = tuple(
+    s for s in product(("left", "right"), repeat=STEPS) if len(set(s)) == 2
+)
 STEP_SECONDS = 8.0
 SESSION_SECONDS = 25.0
 MIN_FRAME_GAP = 0.15
+# Most frames one attempt may use.
+MAX_ATTEMPT_FRAMES = 100
+# Nose offset (share of eye distance) of a face that looks ahead: the first frame,
+# and how close to it the head must come back between turns.
+FRONTAL_X = 0.07
+RETURN_X = 0.05
 DENY_COOLDOWN = 5.0
+# A student's cooldown doubles with every remembered strike, up to this.
+MAX_COOLDOWN = 300.0
+FAILURE_MEMORY = 900.0
 MAX_STATES = 256
+MAX_BLOCKS = 1024
+MAX_DIGESTS = 4096
 MARGIN = 0.05
 MIN_FACE_FRACTION = 0.18
 _NICK = re.compile(r"^[a-z]{1,8}$")
 _CAMERA = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 
 _lock = Lock()
+# Open attempts by camera.
 _states = {}
+# ("camera", id) or ("student", nickname) -> (blocked until, strikes, forget at).
+_blocks = OrderedDict()
+# Digests of frames used by any attempt: a live camera never repeats one.
+_digests = OrderedDict()
+
+
+class Busy(RuntimeError):
+    pass
 
 
 def _now():
@@ -59,7 +101,7 @@ def _clean(candidates):
 
 
 def _roster(settings, db, nicknames):
-    """Verified, face-enrolled, room-opted-in roster members: nick -> (subject, reference)."""
+    """Verified, face-enrolled, room-matching roster members: nick -> (subject, reference)."""
     users = db.user.find({"nickname": {"$in": nicknames}, "is_verified": True})
     by_id = {u["_id"]: u["nickname"] for u in users}
     if not by_id:
@@ -81,12 +123,13 @@ def _roster(settings, db, nicknames):
 
 
 def _analyze(settings, frame, horizontal, vertical):
-    """Return (landmarks, feature) for exactly one large, centered face, else None."""
+    """Return (landmarks, feature, liveness measures, digest) for exactly one large,
+    centered face, else None. Raises when a check cannot run."""
     import numpy as np
 
-    _, _, detector, recognizer, _ = face_engine._engine(settings)
+    _, detector, recognizer, _, spoof = face_engine._engine(settings)
     if not face_engine._decoder_slot.acquire(blocking=False):
-        raise RuntimeError("Face detector is busy")
+        raise Busy("Face detector is busy")
     try:
         if frame.ndim != 3 or frame.shape[2] != 3:
             return None
@@ -109,7 +152,12 @@ def _analyze(settings, frame, horizontal, vertical):
         if face_engine.pose(face) is None:
             return None
         feature = recognizer.feature(recognizer.alignCrop(frame, face)).flatten()
-        return [float(v) for v in face[4:14]], feature.tolist()
+        return (
+            [float(v) for v in face[4:14]],
+            feature.tolist(),
+            face_engine._measure(spoof, frame, face[:4]),
+            hashlib.sha256(frame.tobytes()).digest(),
+        )
     finally:
         face_engine._decoder_slot.release()
 
@@ -125,32 +173,82 @@ def _cosine(a, b):
 
 
 def _best(settings, feature, roster):
+    threshold = search_threshold(settings.face_threshold, len(roster))
     scored = sorted(
         ((_cosine(ref, feature), nick) for nick, (_, ref) in roster.items()),
         reverse=True,
     )
-    if not scored or scored[0][0] < settings.face_threshold:
+    if not scored or scored[0][0] < threshold:
         return None
     if len(scored) > 1 and scored[0][0] - scored[1][0] < MARGIN:
         return None
     return scored[0][1]
 
 
-def reset(camera_id=None):
+def reset():
     with _lock:
-        if camera_id is None:
-            _states.clear()
-        else:
-            _states.pop(camera_id, None)
+        _states.clear()
+        _blocks.clear()
+        _digests.clear()
 
 
-def _prune(now):
-    for key in [
-        k for k, s in _states.items() if s["expires"] <= now and not s.get("until")
-    ]:
-        del _states[key]
+def _blocked(kind, key, now):
+    entry = _blocks.get((kind, key))
+    return bool(entry) and now < entry[0]
+
+
+def _fail(camera_id, nickname, now, *, strike=False):
+    """End the attempt, if any, and start the cooldowns. Call with ``_lock`` held.
+
+    Only a ``strike`` (evidence of an attack) lengthens the student's wait: walking
+    past a camera or showing one picture must not lock a student out.
+    """
+    _states.pop(camera_id, None)
+    key = ("student", nickname)
+    until, strikes, forget = _blocks.pop(key, (0.0, 0, 0.0))
+    if now >= forget:
+        strikes = 0
+    wait = DENY_COOLDOWN
+    if strike:
+        strikes += 1
+        wait = min(DENY_COOLDOWN * 2 ** (strikes - 1), MAX_COOLDOWN)
+        forget = now + FAILURE_MEMORY
+    _blocks[key] = (max(until, now + wait), strikes, forget)
+    _blocks[("camera", camera_id)] = (now + DENY_COOLDOWN, 0, now)
+    while len(_blocks) > MAX_BLOCKS:
+        _blocks.popitem(last=False)
+
+
+def _abandon(camera_id, now):
+    with _lock:
+        state = _states.get(camera_id)
+        if state:
+            _fail(camera_id, state["nickname"], now)
+
+
+def _deny(camera_id, nickname, now, *, strike=False):
+    _fail(camera_id, nickname, now, strike=strike)
+    return {"status": "denied"}
+
+
+def _use(digest):
+    _digests[digest] = None
+    while len(_digests) > MAX_DIGESTS:
+        _digests.popitem(last=False)
+
+
+def _expire(now):
+    """Fail every attempt that ran out of time, as of when it did."""
+    for key, state in list(_states.items()):
+        ended = min(state["expires"], state["deadline"])
+        if ended <= now:
+            _fail(key, state["nickname"], ended)
+
+
+def _make_room(now):
     while len(_states) >= MAX_STATES:
-        _states.pop(next(iter(_states)))
+        key = next(iter(_states))
+        _fail(key, _states[key]["nickname"], now)
 
 
 def identify(settings, db, camera_id, frame, candidates, horizontal, vertical, mode):
@@ -169,88 +267,112 @@ def identify(settings, db, camera_id, frame, candidates, horizontal, vertical, m
         return {"status": "denied"}
     now = _now()
     with _lock:
+        _expire(now)
         state = _states.get(camera_id)
-        if state and state.get("until"):
-            if now < state["until"]:
-                return {"status": "idle"}
-            del _states[camera_id]
-            state = None
-        if state and (state["expires"] <= now or state["deadline"] <= now):
-            del _states[camera_id]
-            state = None
+        if _blocked("camera", camera_id, now):
+            return {"status": "idle"}
         if state and now - state["seen"] < MIN_FRAME_GAP:
             return {"status": "idle"}
         if state:
             state["seen"] = now
     nicks = _clean(candidates)
-    if not nicks:
-        reset(camera_id)
-        return {"status": "idle"}
-    roster = _roster(settings, db, nicks)
+    roster = _roster(settings, db, nicks) if nicks else {}
     if not roster:
-        reset(camera_id)
+        _abandon(camera_id, now)
         return {"status": "idle"}
-    result = _analyze(settings, frame, horizontal, vertical)
+    try:
+        result = _analyze(settings, frame, horizontal, vertical)
+    except Busy:
+        return {"status": "idle"}
+    except Exception:
+        logging.getLogger(__name__).warning("Door face check could not run")
+        _abandon(camera_id, now)
+        return {"status": "denied"}
     if result is None:
-        with _lock:
-            if camera_id in _states and not _states[camera_id].get("until"):
-                # Face lost mid-challenge: drop the progress instead of waiting.
-                del _states[camera_id]
+        # Face lost mid-challenge: the attempt is over.
+        _abandon(camera_id, now)
         return {"status": "idle"}
-    points, feature = result
+    points, feature, measure, digest = result
     nick = _best(settings, feature, roster)
     with _lock:
         state = _states.get(camera_id)
-        if state is not None and not state.get("until"):
-            if nick != state["nickname"] or nick not in roster:
-                return _deny(camera_id, now)
-            want = state["steps"][state["index"]]
-            seen = face_engine.seen_from(state["base"], points)
-            if seen is None:
-                return {"status": want}
-            delta = seen[0] - face_engine._shape(state["base"])[0]
-            if (want == "left" and delta < -face_engine.TURN_X) or (
-                want == "right" and delta > face_engine.TURN_X
-            ):
-                state["index"] += 1
-                if state["index"] >= len(state["steps"]):
-                    del _states[camera_id]
-                    return {
-                        "status": "approved",
-                        "subject": roster[nick][0],
-                        "nickname": nick,
-                    }
-                state["deadline"] = now + STEP_SECONDS
-                # Come back to the baseline before the next turn counts.
-                state["base"] = points
-                return {"status": state["steps"][state["index"]]}
-            if (want == "left" and delta > face_engine.TURN_X) or (
-                want == "right" and delta < -face_engine.TURN_X
-            ):
-                return _deny(camera_id, now)
-            return {"status": want}
-        if nick is None:
-            return {"status": "idle"}
-        _prune(now)
-        steps = []
-        for _ in range(STEPS):
-            steps.append(
-                secrets.choice(
-                    [d for d in ("left", "right") if not steps or d != steps[-1]]
-                )
-            )
-        _states[camera_id] = {
-            "nickname": nick,
-            "base": points,
-            "steps": steps,
-            "index": 0,
-            "seen": now,
-            "deadline": now + STEP_SECONDS,
-            "expires": now + SESSION_SECONDS,
-        }
-        return {"status": steps[0]}
+        if state is None:
+            return _start(camera_id, nick, points, measure, digest, now)
+        return _advance(camera_id, state, nick, points, measure, digest, roster, now)
 
 
-def _deny(camera_id, now):
-    _states[camera_id] = {"until": now + DENY_COOLDOWN, "expires": now + DENY_COOLDOWN}
-    return {"status": "denied"}
+def _start(camera_id, nick, points, measure, digest, now):
+    shape = face_engine._shape(points)
+    if (
+        nick is None
+        or shape is None
+        or abs(shape[0]) > FRONTAL_X
+        or digest in _digests
+        or _blocked("camera", camera_id, now)
+        or _blocked("student", nick, now)
+    ):
+        return {"status": "idle"}
+    _make_room(now)
+    _use(digest)
+    steps = secrets.choice(SEQUENCES)
+    _states[camera_id] = {
+        "nickname": nick,
+        "base": points,
+        "steps": steps,
+        "index": 0,
+        "returning": False,
+        "measures": [measure],
+        "seen": now,
+        "deadline": now + STEP_SECONDS,
+        "expires": now + SESSION_SECONDS,
+    }
+    return {"status": steps[0]}
+
+
+def _advance(camera_id, state, nick, points, measure, digest, roster, now):
+    name = state["nickname"]
+    if _blocked("student", name, now):
+        # Another camera's attempt failed: this one ends without a further cooldown.
+        del _states[camera_id]
+        return {"status": "denied"}
+    if digest in _digests:
+        return _deny(camera_id, name, now, strike=True)
+    if (
+        nick != name
+        or nick not in roster
+        or len(state["measures"]) >= MAX_ATTEMPT_FRAMES
+    ):
+        return _deny(camera_id, name, now)
+    _use(digest)
+    state["measures"].append(measure)
+    want = state["steps"][state["index"]]
+    waiting = {"status": "idle" if state["returning"] else want}
+    seen = face_engine.seen_from(state["base"], points)
+    if seen is None:
+        return waiting
+    delta = seen[0] - face_engine._shape(state["base"])[0]
+    if state["returning"]:
+        if abs(delta) > RETURN_X:
+            return waiting
+        state["returning"] = False
+        state["deadline"] = now + STEP_SECONDS
+        return {"status": want}
+    turned = -delta if want == "left" else delta
+    if turned < -face_engine.TURN_X:
+        return _deny(camera_id, name, now, strike=True)
+    if turned <= face_engine.TURN_X:
+        return waiting
+    state["index"] += 1
+    if state["index"] < len(state["steps"]):
+        state["returning"] = True
+        state["deadline"] = now + STEP_SECONDS
+        return {"status": "idle"}
+    try:
+        face_engine._judge(state["measures"])
+    except face_engine.CaptureError:
+        return _deny(camera_id, name, now, strike=True)
+    except Exception:
+        return _deny(camera_id, name, now)
+    del _states[camera_id]
+    _blocks.pop(("student", name), None)
+    return {"status": "approved", "subject": roster[name][0], "nickname": name}

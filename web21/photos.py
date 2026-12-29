@@ -4,22 +4,73 @@ from uuid import uuid4
 from fastapi import HTTPException
 from PIL import Image, ImageOps
 
+MAX_BYTES = 5 * 1024 * 1024
+
 
 def clean_photo(content: bytes):
-    if len(content) > 5 * 1024 * 1024:
+    if len(content) > MAX_BYTES:
         raise HTTPException(413, "Maximum photo size is 5 MiB")
     try:
         with Image.open(BytesIO(content), formats=["JPEG", "PNG", "WEBP"]) as image:
             if image.width * image.height > 24000000:
                 raise ValueError
             image.thumbnail((1600, 1600))
-            photo = ImageOps.exif_transpose(image).convert("RGB")
-            photo.info.clear()
+            layer = ImageOps.exif_transpose(image).convert("RGBA")
+            # JPEG has no transparency: without this, clear pixels turn black.
+            photo = Image.new("RGB", layer.size, "white")
+            photo.paste(layer, mask=layer)
             output = BytesIO()
             photo.save(output, format="JPEG", quality=90)
             return output.getvalue()
     except Image.DecompressionBombError, ValueError, OSError, SyntaxError:
         raise HTTPException(422, "Choose a JPEG, PNG or WebP photo") from None
+
+
+# The portrait on the card is 3:4 and about 29 mm wide: 600 pixels print sharply.
+CARD_WIDTH, CARD_HEIGHT = 600, 800
+CARD_PHOTO = {
+    "min_width": CARD_WIDTH,
+    "min_height": CARD_HEIGHT,
+    "ratio": "3:4",
+    "max_bytes": MAX_BYTES,
+    "formats": ["image/jpeg", "image/png", "image/webp"],
+}
+
+
+def refused(code, message, *rules):
+    detail = {"code": code, "message": message, **{r: CARD_PHOTO[r] for r in rules}}
+    return HTTPException(422, detail)
+
+
+def card_photo(content: bytes):
+    """A photo that can be printed: cropped to the card's portrait and large enough."""
+    clean = clean_photo(content)
+    with Image.open(BytesIO(clean)) as image:
+        width, height = image.size
+    if width < CARD_WIDTH or height < CARD_HEIGHT:
+        raise refused(
+            "photo_too_small",
+            "The photo is too small to print.",
+            "min_width",
+            "min_height",
+        )
+    if abs(width / height - 3 / 4) > 0.01:
+        raise refused("photo_wrong_shape", "Crop the photo to 3:4.", "ratio")
+    return clean
+
+
+def save_card_photo(state, uid, data):
+    """The student's photo for the card; the profile photo stays as it is."""
+    key = f"profiles/print/{uuid4()}.jpg"
+    bucket = state.settings.s3_bucket
+    body = card_photo(data)
+    state.s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType="image/jpeg")
+    old = state.db.web_profiles.find_one_and_update(
+        {"_id": uid}, {"$set": {"card_photo": key}}, upsert=True
+    )
+    # An order prints its own copy, so the replaced draft is not needed any more.
+    if old and old.get("card_photo"):
+        state.s3.delete_object(Bucket=bucket, Key=old["card_photo"])
 
 
 def upload(state, uid, data):

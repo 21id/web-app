@@ -4,24 +4,36 @@ import re
 import secrets
 from datetime import timedelta
 from typing import Literal
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 from uuid import UUID, uuid4
 
 import httpx
-from fastapi import APIRouter, Request
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pymongo.errors import DuplicateKeyError
 
 from . import api_schemas as shape
-from . import developers, mini_launch
-from .administration import revision
-from .apps import https_url
+from . import developers, mini_launch, sync_clients
+from .administration import global_role, revision
+from .apps import Application, https_url
 from .developers import Problem
 from .mini_state import end_mini
 from .onboarding import limited
 from .sessions import current, now
+from .widget_state import live_counts
 
 router = APIRouter(prefix="/api")
+PUBLIC_APPS = "/api/public/apps"
+# The directory's own host; it reads the list beside 21id.uz.
+DIRECTORY_ORIGIN = "https://21app.uz"
 Lang = Literal["en", "ru", "uz", "uz_new", "tg"]
 SPECIAL_SCOPES = frozenset({"school:students:read"})
 # Never requestable by an app: first-party, admin-granted, or meaningless here.
@@ -36,7 +48,7 @@ MAX_SLUGS = 5
 RESERVED_SLUGS = frozenset(
     "21id admin api app auth cdn deploy docs host internal mail ns1 ns2 runner "
     "static www account accounts billing help id login logout oauth official pay "
-    "portal secure security signin signup sso support verify".split()
+    "portal secure security signin signup sso support verify directory widgets".split()
 )
 # Names that read as ours anywhere inside another name.
 RESERVED_PARTS = ("21id", "21-id", "school21", "school-21")
@@ -309,16 +321,18 @@ def settings_view(state, row, lang):
     }
 
 
+def reserved_name(slug):
+    return slug in RESERVED_SLUGS or any(part in slug for part in RESERVED_PARTS)
+
+
 def check_config(state, payload: Config):
     def invalid(code, message):
         return Problem(422, code, message)
 
-    if (
-        not re.fullmatch(SLUG, payload.slug)
-        or payload.slug in RESERVED_SLUGS
-        or any(part in payload.slug for part in RESERVED_PARTS)
-    ):
+    if not re.fullmatch(SLUG, payload.slug):
         raise invalid("invalid_slug", "Choose another short name")
+    if reserved_name(payload.slug):
+        raise invalid("slug_reserved", "This short name is reserved")
     if payload.source == "external":
         try:
             https_url(payload.url)
@@ -339,6 +353,114 @@ def check_config(state, payload: Config):
     ):
         raise invalid("missing_reason", "Explain why you need each permission")
     return {**payload.model_dump(), "scopes": sorted(scopes), "scope_reasons": reasons}
+
+
+# One request for an app and its mini-app
+
+
+class NewMini(Config):
+    submit: bool = True
+
+
+class NewApplication(Application):
+    """`Application` whose addresses a hosted mini-app may leave to the server."""
+
+    url: str = Field("", max_length=1024)
+    domain: str = Field("", max_length=253)
+    redirect_uri: str = Field("", max_length=1024)
+    mini: NewMini | None = None
+
+    @model_validator(mode="after")
+    def validate_request(self):
+        return self  # `create` validates once the addresses are filled in.
+
+
+def application(settings, payload: NewApplication):
+    data = payload.model_dump(exclude={"mini"})
+    addresses = ("url", "domain", "redirect_uri")
+    mini = payload.mini
+    if mini and mini.source == "hosted" and not any(data[k] for k in addresses):
+        host = f"{mini.slug}.{settings.mini_hosting_domain}"
+        address = f"https://{host}/"
+        data.update(url=address, domain=host, redirect_uri=address)
+    if not all(data[k] for k in addresses):
+        raise Problem(422, "app_address_required", "Enter the addresses of the app")
+    try:
+        return Application.model_validate(data)
+    except ValidationError as error:
+        raise RequestValidationError(
+            [{**e, "loc": ("body", *e["loc"])} for e in error.errors()]
+        ) from None
+
+
+@router.post("/apps", status_code=201)
+def create(payload: NewApplication, request: Request):
+    uid = developers.actor(request)
+    state = request.app.state
+    apps = state.db.web_apps
+    if apps.count_documents({"owner": uid, "status": "pending"}) >= 10:
+        raise HTTPException(429, "Too many pending requests")
+    content = None
+    if mini := payload.mini:
+        content = check_config(state, Config(**mini.model_dump(exclude={"submit"})))
+    definition = application(state.settings, payload)
+    developers.check_scopes(state, definition.scopes, sandbox=True)
+    row = {
+        "_id": str(uuid4()),
+        "owner": uid,
+        "client_id": "",
+        "status": "pending",
+        "test_client_id": str(uuid4()),
+        "test_enabled": True,
+        "created_at": now(),
+        **definition.model_dump(),
+    }
+    if not content:
+        developers.provision(state, row)
+        apps.insert_one(row)
+    else:
+        row["mini"] = {
+            **content,
+            "status": "pending" if mini and mini.submit else "draft",
+        }
+        taken = Problem(409, "slug_taken", "This short name is taken")
+        if not reserve_slug(state.db, content["slug"], row["_id"]):
+            raise taken
+        saved = False
+        try:
+            developers.provision(state, row)
+            apps.insert_one(row)
+            saved = True
+        except DuplicateKeyError:
+            raise taken from None
+        finally:
+            if not saved:
+                state.db.mini_slugs.delete_one(
+                    {"_id": content["slug"], "app_id": row["_id"]}
+                )
+        notify_host(state)
+    developers.audit(request, "app.create", row["_id"])
+    return developers.present(state, row)
+
+
+class Directory(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    hidden: bool
+
+
+@router.patch("/apps/{key}/directory", status_code=204)
+def set_directory(key: UUID, payload: Directory, request: Request):
+    """The owner, a manager or an administrator takes an app off the public list."""
+    state = request.app.state
+    uid = developers.actor(request)
+    query: dict = {"_id": str(key)}
+    if not global_role(state, uid):
+        query["$or"] = [{"owner": uid}, {"manager_ids": uid}]
+    if not state.db.web_apps.update_one(
+        query, {"$set": {"directory_hidden": payload.hidden}}
+    ).matched_count:
+        raise HTTPException(404, "Application not found")
+    developers.audit(request, "app.directory", str(key), hidden=payload.hidden)
 
 
 @router.get("/apps/{key}/mini")
@@ -389,6 +511,9 @@ def save_settings(key: UUID, payload: Config, request: Request, lang: Lang = "en
             raise Problem(409, "revision_changed", "This changed. Reload and check.")
     except DuplicateKeyError:
         raise taken from None
+    if not live:
+        # The test client follows the draft with the next sync round.
+        sync_clients.mark(state.db, row["_id"])
     developers.audit(request, "app.mini.update", row["_id"])
     notify_host(state)
     return settings_view(state, state.db.web_apps.find_one({"_id": row["_id"]}), lang)
@@ -499,6 +624,87 @@ def catalogue(request: Request):
     return {"items": items}
 
 
+def public_authors(db, owners):
+    """Nicknames of the owners whose profile is public."""
+    public = db.web_public_profiles.distinct(
+        "_id", {"_id": {"$in": owners}, "enabled": True}
+    )
+    return {
+        u["_id"]: u["nickname"]
+        for u in db.user.find(
+            {"_id": {"$in": public}, "is_verified": True}, {"nickname": 1}
+        )
+    }
+
+
+def public_headers(request, response):
+    """CORS of the public app list: two exact origins, no credentials."""
+    origin = request.headers.get("Origin")
+    allowed = (request.app.state.settings.mini_public_origin, DIRECTORY_ORIGIN)
+    if origin in allowed:
+        response.headers["Access-Control-Allow-Origin"] = origin
+    response.headers.add_vary_header("Origin")
+
+
+def directory_entry(settings, row):
+    """What anyone may see of an approved app, or None when nothing opens yet."""
+    mini = row.get("mini")
+    shown = bool(mini) and listed(row)
+    if (
+        mini
+        and not shown
+        and mini["source"] == "hosted"
+        and row.get("domain") == f"{mini['slug']}.{settings.mini_hosting_domain}"
+    ):
+        return None  # Its only address is the unlisted mini-app.
+    if row.get("login_url"):
+        open_url, sign_in = row["login_url"], "direct"
+    elif shown:
+        open_url, sign_in = app_url(settings, mini), "direct"
+    else:
+        open_url, sign_in = row.get("url"), "site"
+    if not open_url:
+        return None
+    return {
+        "id": row["_id"],
+        "name": row["name"],
+        "description": row.get("description", ""),
+        "icon_url": settings.mini_issuer + icon(row) if row.get("icon") else "",
+        "has_mini": shown,
+        "mini_slug": mini["slug"] if shown else None,
+        "open_url": open_url,
+        "sign_in": sign_in,
+    }
+
+
+@router.get("/public/apps", responses=shape.ok(shape.PublicApps))
+def public_apps(request: Request):
+    """Every approved app. Names and descriptions have one language, as written."""
+    state = request.app.state
+    db = state.db
+    rows = sorted(
+        db.web_apps.find({"status": "approved", "directory_hidden": {"$ne": True}}),
+        key=lambda r: r["name"].lower(),
+    )
+    entries = [
+        (row["owner"], entry)
+        for row in rows
+        if (entry := directory_entry(state.settings, row))
+    ]
+    authors = public_authors(db, [owner for owner, _ in entries])
+    widgets = live_counts(db, [entry["id"] for _, entry in entries])
+    return {
+        "items": [
+            {
+                **entry,
+                "author": authors.get(owner),
+                "widgets": widgets.get(entry["id"], 0),
+            }
+            for owner, entry in entries
+        ]
+    }
+
+
 @router.get("/public/mini-apps", responses=shape.ok(shape.PublicMiniApps))
 def public_catalogue(request: Request):
     state = request.app.state
@@ -512,16 +718,7 @@ def public_catalogue(request: Request):
             }
         )
     )
-    owners = [r["owner"] for r in rows]
-    public = db.web_public_profiles.distinct(
-        "_id", {"_id": {"$in": owners}, "enabled": True}
-    )
-    names = {
-        u["_id"]: u["nickname"]
-        for u in db.user.find(
-            {"_id": {"$in": public}, "is_verified": True}, {"nickname": 1}
-        )
-    }
+    names = public_authors(db, [r["owner"] for r in rows])
     items = []
     for row in rows:
         entry = item(state.settings, row)
@@ -538,6 +735,19 @@ def public_catalogue(request: Request):
 class Launch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     lang: Lang | None = None
+    # A page of the app, asked for by its widget.
+    path: str | None = Field(None, max_length=200)
+
+    @field_validator("path")
+    @classmethod
+    def _path(cls, value):
+        """Stays inside the app, also once the app decodes it."""
+        for text in () if value is None else (value, unquote(value)):
+            if not re.fullmatch(r'/[^\s\x00-\x1f\x7f\\<>"#]*', text) or (
+                ".." in text or "//" in text
+            ):
+                raise ValueError("Use a plain path")
+        return value
 
 
 @router.post("/mini-apps/{key}/launch")
@@ -578,12 +788,13 @@ def launch(key: UUID, request: Request, payload: Launch | None = None):
     from . import mini_runtime
 
     url = app_url(state.settings, mini)
+    if payload and payload.path:
+        url = urljoin(url, payload.path)
     secret = state.settings.mini_runtime_token
     if mode == "test" and mini["source"] == "hosted" and secret:
         expires = issued + mini_runtime.PREVIEW_LIFETIME
-        url += "?21id_preview=" + mini_runtime.preview_token(
-            secret, row["_id"], expires
-        )
+        url += "&" if "?" in url else "?"
+        url += "21id_preview=" + mini_runtime.preview_token(secret, row["_id"], expires)
     return {"url": url, "data": data}
 
 

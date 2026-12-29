@@ -16,11 +16,12 @@ from urllib.parse import urlencode
 
 import httpx
 from bson import ObjectId
-from fastapi import APIRouter, Request
+from bson.errors import InvalidId
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
 from . import face_engine, security_events
-from .sessions import active_member, attach, session
+from .sessions import active_member, attach, full, session
 
 router = APIRouter(prefix="/api/signin")
 # state.verifier.nonce, so nothing is stored for anonymous visitors.
@@ -29,6 +30,7 @@ AGE = 900
 VALUES = re.compile(r"([\w-]{43})\.([\w-]{43})\.([\w-]{43})")
 CALLBACK = "/api/signin/callback"
 FAILED = "/?signin=failed"
+ACCOUNTS = "/settings/accounts"
 
 
 def redirect_uri(settings):
@@ -123,22 +125,50 @@ def credential_of(settings, claims, user):
     return None
 
 
+def failed(request, code):
+    """Back to a page, never a raw error. Somebody already signed in was adding an account."""
+    path = f"{ACCOUNTS}?signin={code}" if session(request) else FAILED
+    return RedirectResponse(path, status_code=302)
+
+
 @router.get("/callback")
 def callback(request: Request, code: str = "", state: str = "", error: str = ""):
     app = request.app.state
     settings, db = app.settings, app.db
-    # "Cancel" on a hosted page: there is no app to go back to, so start over.
     if error == "access_denied":
+        if session(request):
+            return failed(request, "cancelled")
+        # "Cancel" on a hosted page: there is no app to go back to, so start over.
         return RedirectResponse(router.prefix + "/start", status_code=302)
+    if error:
+        return failed(request, "failed")
     found = VALUES.fullmatch(request.cookies.get(COOKIE, ""))
-    if not found or not code or not secrets.compare_digest(state, found[1]):
-        return RedirectResponse(FAILED, status_code=302)
+    if (
+        not found
+        or not code
+        or not secrets.compare_digest(state.encode(), found[1].encode())
+    ):
+        return failed(request, "expired")
     try:
         claims = checked(settings, claims_of(settings, code, found[2]), found[3])
         user = db.user.find_one({"_id": ObjectId(claims["sub"]), "is_verified": True})
-    except httpx.HTTPError, KeyError, ValueError, TypeError:
+    except (
+        httpx.HTTPError,
+        LookupError,
+        ValueError,
+        TypeError,
+        AttributeError,
+        InvalidId,
+    ) as problem:
         logging.getLogger(__name__).warning("portal sign-in was not completed")
-        return RedirectResponse(FAILED, status_code=302)
+        reason = "failed"
+        if isinstance(problem, httpx.HTTPStatusError):
+            # Hydra refuses a code that was used or is too old.
+            used = problem.response.status_code == 400
+            reason = "expired" if used else "unavailable"
+        elif isinstance(problem, httpx.HTTPError):
+            reason = "unavailable"
+        return failed(request, reason)
     credential = user and credential_of(settings, claims, user)
     if not credential or not active_member(db, user, credential):
         security_events.write(
@@ -148,8 +178,15 @@ def callback(request: Request, code: str = "", state: str = "", error: str = "")
             subject_id=user["_id"] if user else None,
             request=request,
         )
-        return RedirectResponse(FAILED, status_code=302)
+        return failed(request, "failed")
+    old = session(request)
+    if full(old, user):
+        return failed(request, "account_limit")
     response = RedirectResponse("/", status_code=302)
-    attach(request, response, user, credential, session(request))
+    try:
+        attach(request, response, user, credential, old)
+    except HTTPException:
+        # The session changed in another tab at this moment.
+        return failed(request, "failed")
     response.delete_cookie(COOKIE, secure=True, httponly=True, samesite="lax")
     return response

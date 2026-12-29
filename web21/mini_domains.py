@@ -1,4 +1,4 @@
-"""Custom domains of hosted mini-apps: claim, DNS proof, daily re-check."""
+"""Custom domains of hosted mini-apps: claim, DNS proof, re-checks."""
 
 import asyncio
 import logging
@@ -13,7 +13,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 from pymongo.errors import DuplicateKeyError
 
-from . import developers, mini_apps, security_events
+from . import developers, mini_apps, security_events, sync_clients
 from .apps import LABEL
 from .developers import Problem
 from .onboarding import limited
@@ -23,6 +23,12 @@ router = APIRouter(prefix="/api")
 MAX_PER_APP = 5
 REMOVE_AFTER = timedelta(days=7)
 RECHECK = timedelta(days=1)
+# A little under the hour between two rounds, so that no round skips a failing domain.
+RECHECK_FAILING = timedelta(minutes=50)
+# Without its TXT proof for this long, a domain is no longer a sign-in address. Both must hold:
+# silent DNS confirms nothing, and one miss a day after another is not a day of misses.
+UNREGISTER_AFTER = timedelta(days=1)
+MIN_MISSING = 12
 # Second-level labels that form public suffixes under country domains (co.uk, com.uz).
 GENERIC = frozenset("ac co com edu gov in info int mil ne net or org sch".split())
 
@@ -53,11 +59,13 @@ def normalize(settings, value):
 
 
 def lookup(name, kind):
-    """Record values; empty when the name has none or DNS does not answer."""
+    """Record values, empty when the name has none; None when DNS does not answer."""
     try:
         answer = dns.resolver.resolve(name, kind, lifetime=3)
-    except dns.exception.DNSException:
+    except dns.resolver.NXDOMAIN, dns.resolver.NoAnswer:
         return []
+    except dns.exception.DNSException:
+        return None
     if kind == "TXT":
         return [b"".join(r.strings).decode(errors="replace") for r in answer]
     return [r.to_text() for r in answer]
@@ -71,7 +79,7 @@ def addresses(settings, slug):
     configured = [
         ip.strip() for ip in settings.mini_apps_host_ips.split(",") if ip.strip()
     ]
-    return configured or lookup(target(settings, slug), "A")
+    return configured or lookup(target(settings, slug), "A") or []
 
 
 def view(settings, row, slug, expected=None):
@@ -95,8 +103,11 @@ def check(state, row, slug):
     expected = addresses(state.settings, slug)
     found = lookup(name, "A")
     proofs = lookup("_21id." + name, "TXT")
+    silent = proofs is None
+    proofs = proofs or []
+    proven = "21id-verify=" + row["token"] in proofs
     error = None
-    if "21id-verify=" + row["token"] not in proofs:
+    if not proven:
         error = "txt_missing"
     elif not found or not set(found) <= set(expected):
         error = "dns_mismatch"
@@ -120,6 +131,15 @@ def check(state, row, slug):
             remove_domain(db, row, "failing")
             return None
         values |= {"status": "failing", "failing_since": since}
+        if not proven and not silent:
+            missing = row.get("proof_missing_since") or stamp
+            checks = row.get("proof_missing_checks", 0) + 1
+            values |= {"proof_missing_since": missing, "proof_missing_checks": checks}
+            if stamp - missing >= UNREGISTER_AFTER and checks >= MIN_MISSING:
+                values["unregistered"] = True
+    if proven:
+        lost = ("proof_missing_since", "proof_missing_checks", "unregistered")
+        unset |= dict.fromkeys(lost, "")
     try:
         db.mini_domains.update_one(
             {"_id": row["_id"]},
@@ -127,12 +147,18 @@ def check(state, row, slug):
         )
     except DuplicateKeyError:
         raise Problem(409, "domain_taken", "Another app uses this domain") from None
-    return {**row, **values}
+    result = {**{k: v for k, v in row.items() if k not in unset}, **values}
+    if (not error and row["status"] == "pending") or (
+        row.get("unregistered") != result.get("unregistered")
+    ):
+        sync_clients.mark(db, row["app_id"])
+    return result
 
 
 def remove_domain(db, row, reason):
     """Removal nobody asked for is recorded for the app's owner."""
     db.mini_domains.delete_one({"_id": row["_id"]})
+    sync_clients.mark(db, row["app_id"])
     app = db.web_apps.find_one({"_id": row["app_id"]}, {"owner": 1}) or {}
     security_events.write(
         db,
@@ -210,6 +236,7 @@ def verify(key: UUID, domain: str, request: Request):
     record = owned_domain(state.db, row["_id"], domain)
     limited(state, f"domain-verify:{row['_id']}:{record['domain']}", 5)
     result = check(state, record, slug)
+    sync_clients.sync_client(state, row["_id"])
     if not result:
         raise Problem(404, "domain_not_found", "Domain not found")
     developers.audit(request, "app.domain.verify", row["_id"])
@@ -223,12 +250,14 @@ def remove(key: UUID, domain: str, request: Request):
     state = request.app.state
     record = owned_domain(state.db, row["_id"], domain)
     state.db.mini_domains.delete_one({"_id": record["_id"], "app_id": row["_id"]})
+    sync_clients.mark(state.db, row["_id"])
+    sync_clients.sync_client(state, row["_id"])
     developers.audit(request, "app.domain.remove", row["_id"])
     mini_apps.notify_host(state)
 
 
 def reverify(state):
-    """Check what was not checked for a day; drop stale unproven claims."""
+    """Check what is due, failing domains every hour; drop stale unproven claims."""
     db = state.db
     db.mini_domains.delete_many(
         {"verified_at": None, "created_at": {"$lte": now() - REMOVE_AFTER}}
@@ -236,7 +265,10 @@ def reverify(state):
     changed = False
     due = {
         "verified_at": {"$ne": None},
-        "checked_at": {"$lte": now() - RECHECK},
+        "$or": [
+            {"checked_at": {"$lte": now() - RECHECK}},
+            {"status": "failing", "checked_at": {"$lte": now() - RECHECK_FAILING}},
+        ],
     }
     for row in list(db.mini_domains.find(due).limit(500)):
         app = mini_apps.mini_app(db, row["app_id"])

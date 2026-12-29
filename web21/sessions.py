@@ -268,6 +268,57 @@ def device_label(user_agent: str):
     return f"{browser} on {system}" if system else browser
 
 
+def renew(request, response, user, method):
+    """Record a new proof of the active account; every account stays as it was."""
+    db = request.app.state.db
+    device = session(request)
+    secret = secrets.token_urlsafe(32)
+    stamp = now()
+    if (
+        not device
+        or not db.web_devices.update_one(
+            {
+                "_id": device["_id"],
+                "secret": device["secret"],
+                "members." + str(user["_id"]): {"$exists": True},
+            },
+            {
+                "$set": {
+                    "secret": hashlib.sha256(secret.encode()).hexdigest(),
+                    "last_seen": stamp,
+                    "face_reauth": {"subject": user["_id"], "at": stamp},
+                }
+            },
+        ).matched_count
+    ):
+        raise HTTPException(409, "Device changed")
+    response.set_cookie(
+        COOKIE,
+        secret,
+        max_age=int((device["expires"] - stamp).total_seconds()),
+        secure=True,
+        httponly=True,
+        samesite="lax",
+    )
+    security_events.write(
+        db,
+        action="auth.reauth",
+        actor_id=user["_id"],
+        subject_id=user["_id"],
+        request=request,
+        method=method,
+    )
+    return {"valid_until": stamp + RECENT}
+
+
+def sign_out(request, response):
+    """Forget this browser, with every account linked in it."""
+    device = session(request)
+    if device:
+        request.app.state.db.web_devices.delete_one({"_id": device["_id"]})
+    response.delete_cookie(COOKIE, secure=True, httponly=True, samesite="lax")
+
+
 def _method(credential):
     return "telegram" if isinstance(credential, int) else credential.partition(":")[0]
 
@@ -328,7 +379,7 @@ def login(payload: Login, request: Request, response: Response):
     # A new Mini App launch is not permission to link an unrelated account.
     if payload.init_data and old and old["members"].get(key) != telegram:
         old = None
-    if old and len(old["members"]) >= 8 and key not in old["members"]:
+    if full(old, user):
         raise HTTPException(409, "Remove an account first")
     try:
         db.web_proofs.insert_one(
@@ -349,11 +400,45 @@ def login(payload: Login, request: Request, response: Response):
     )
 
 
+def full(old, user):
+    """Whether this browser has no room for one more account."""
+    return bool(
+        old and len(old["members"]) >= 8 and str(user["_id"]) not in old["members"]
+    )
+
+
+def welcome(db, user):
+    """Open the first-run window for a student the portal has never seen.
+
+    Called before the session is stored: afterwards everybody has a device. A row of its
+    own, so that a student without a profile still has none.
+    """
+    uid = user["_id"]
+    used = (
+        db.web_cards.find_one({"_id": uid}, {"_id": 1})
+        or db.web_devices.find_one({f"members.{uid}": {"$exists": True}}, {"_id": 1})
+        or db.security_events.find_one(
+            {
+                "subject_id": uid,
+                "action": "auth.signin",
+                "outcome": "ok",
+                "service": "web",
+            },
+            {"_id": 1},
+        )
+    )
+    if not used:
+        db.web_welcomes.update_one(
+            {"_id": uid}, {"$setOnInsert": {"open": True}}, upsert=True
+        )
+
+
 def attach(request, response, user, credential, old, launch=None):
     db = request.app.state.db
     key = str(user["_id"])
-    if old and len(old["members"]) >= 8 and key not in old["members"]:
+    if full(old, user):
         raise HTTPException(409, "Remove an account first")
+    welcome(db, user)
     secret = secrets.token_urlsafe(32)
     values = {
         "secret": hashlib.sha256(secret.encode()).hexdigest(),

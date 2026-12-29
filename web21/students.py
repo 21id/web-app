@@ -225,7 +225,7 @@ def act(nickname: str, payload: Action, request: Request):
     other = target["_id"]
     if other == uid:
         raise problem(422, "self_action", "You can't do this to yourself.")
-    if paused(db, uid, None):
+    if paused(db, uid):
         raise problem(
             403,
             "sender_paused",

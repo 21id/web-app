@@ -1,37 +1,51 @@
 """Student-safe community projections."""
 
-import re
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from .communities import STAFF, member_of, presented, visible_query
 from .sessions import current
 
 router = APIRouter(prefix="/api/peers")
 
 
-def public_permalink(value):
-    if (
-        isinstance(value, str)
-        and re.fullmatch(r"https://t\.me/[A-Za-z][A-Za-z0-9_]{4,31}", value)
-        and value.rsplit("/", 1)[-1].lower() != "joinchat"
-    ):
-        return value
-    return None
+class Published(BaseModel):
+    visibility: Literal["public", "private"]
+    link: Literal["open", "request", "none"] = Field(
+        description="`open`: this student can read it at `/api/communities/{id}/link`"
+    )
+    url: str | None = Field(None, description="Link of a public community")
+    logo_url: str | None = None
 
 
-class Chat(BaseModel):
+class Chat(Published):
     id: str
     title: str
-    url: str | None = None
     campuses: list[str] | None = None
 
 
-class Membership(BaseModel):
+class Membership(Published):
     id: str
     title: str
     joined_at: datetime | None = None
+
+
+FIELDS = dict.fromkeys(
+    (
+        "community_id",
+        "title",
+        "description",
+        "category",
+        "visibility",
+        "telegram_link",
+        "logo",
+        *STAFF,
+    ),
+    1,
+)
 
 
 class Category(BaseModel):
@@ -70,21 +84,21 @@ def translations(group):
 @router.get("/chats", response_model=list[Membership])
 def chats(request: Request):
     uid = current(request)[2]["_id"]
-    db = request.app.state.db
+    state = request.app.state
+    db = state.db
+    mine = member_of(db, uid)
     result = []
     for membership in db.community_membership.find(
         {"user_id": uid, "is_current": True}
     ):
-        row = db.chat.find_one(
-            {"community_id": membership["community_id"]},
-            {"community_id": 1, "title": 1},
-        )
+        row = db.chat.find_one({"community_id": membership["community_id"]}, FIELDS)
         if row:
             result.append(
                 Membership(
                     id=row["community_id"],
                     title=row.get("title") or "Telegram group",
                     joined_at=membership.get("joined_at"),
+                    **presented(state, uid, row, mine),
                 )
             )
     return result
@@ -93,11 +107,9 @@ def chats(request: Request):
 @router.get("/useful", response_model=list[Category], response_model_exclude_none=True)
 def useful(request: Request):
     uid = current(request)[2]["_id"]
-    db = request.app.state.db
-    mine = {
-        m.get("community_id")
-        for m in db.community_membership.find({"user_id": uid, "is_current": True})
-    }
+    state = request.app.state
+    db = state.db
+    mine = member_of(db, uid)
     memberships = {}
     campuses = {}
     definitions = {}
@@ -120,27 +132,17 @@ def useful(request: Request):
                 campuses.setdefault(key, set()).add(name)
     groups = {}
     for row in db.chat.find(
-        {"listed": {"$ne": False}},
-        {
-            "community_id": 1,
-            "title": 1,
-            "category": 1,
-            "public_url": 1,
-            "listed": 1,
-        },
+        visible_query(state, uid, mine),
+        FIELDS,
         # Creation order, whichever index the filter uses.
         sort=[("_id", 1)],
     ):
-        key = row.get("community_id")
-        url = public_permalink(row.get("public_url"))
-        listed = row.get("listed")
-        if not key or not (listed is True or (listed is None and (url or key in mine))):
-            continue
+        key = row["community_id"]
         chat = Chat(
             id=key,
             title=row.get("title") or "Telegram group",
-            url=url,
             campuses=sorted(campuses[key]) if key in campuses else None,
+            **presented(state, uid, row, mine),
         )
         if key in memberships:
             targets = [(gid, definitions[gid]) for gid in memberships[key]]

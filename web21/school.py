@@ -227,6 +227,14 @@ def own_data(
         actor=user["_id"],
     )
     if resource == "profile":
+        if not isinstance(data, dict) or not data:
+            raise HTTPException(
+                502,
+                {
+                    "code": "school_profile_unavailable",
+                    "message": "School 21 has no profile data right now. Try again later.",
+                },
+            )
         data = {key: value for key, value in data.items() if key not in HIDDEN}
     return data
 

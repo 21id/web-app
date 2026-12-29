@@ -1,13 +1,13 @@
 """Administrator review of mini-apps: listing, hiding, order and special access."""
 
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Query, Request
 from pydantic import Field
 from pymongo.errors import DuplicateKeyError
 
-from . import mini_apps, sessions
+from . import mini_apps, sessions, sync_clients
 from .administration import (
     Input,
     Reason,
@@ -121,6 +121,9 @@ def decide(key: UUID, payload: Decision, request: Request):
         "mini.review_reason": payload.reason,
         "mini.reviewed_at": now(),
     }
+    if approve:
+        # Saved with the decision, so a Hydra failure cannot lose it.
+        values["client_sync"] = str(uuid4())
     unset = {}
     moved = False
     if change:
@@ -152,6 +155,8 @@ def decide(key: UUID, payload: Decision, request: Request):
             raise revision_changed()
     except DuplicateKeyError:
         raise problem(409, "slug_taken", "This short name is taken") from None
+    if approve:
+        sync_clients.sync_client(state, row["_id"])
     if moved:
         end_mini(db, app_id=row["_id"])
     audit(

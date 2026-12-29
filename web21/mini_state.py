@@ -1,4 +1,4 @@
-"""Ending mini-app sessions. No imports from the app, so any module may call it."""
+"""Ending mini-app sessions and dropping what widgets stored. No imports from the app, so any module may call it."""
 
 
 def end_mini(db, *, user_id=None, app_id=None):
@@ -12,3 +12,4 @@ def end_mini(db, *, user_id=None, app_id=None):
         raise ValueError("Name a student or an app")
     db.mini_sessions.delete_many(query)
     db.mini_launches.delete_many(query)
+    db.web_widget_data.delete_many(query)

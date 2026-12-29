@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
 
 from . import face_engine, security_events
-from .client_ip import client_ip, ip_group
+from .client_ip import address_scale, client_ip, ip_group
 from .mini_state import end_mini
 from .sessions import attach, current, now, require_recent, revoke_cli, session
 
@@ -56,6 +56,18 @@ class Challenge(BaseModel):
     challenge: str = Field(min_length=1, max_length=8192)
 
 
+def busy(seconds):
+    """`retry_after` is the longest wait: the whole window."""
+    return HTTPException(
+        429,
+        {
+            "code": "rate_limited",
+            "message": "Please wait before trying again.",
+            "retry_after": seconds,
+        },
+    )
+
+
 def limited(state, key, seconds):
     if getattr(state, "synthetic_demo", False):
         return
@@ -64,7 +76,17 @@ def limited(state, key, seconds):
     except RedisError:
         raise HTTPException(503, "Sign-in temporarily unavailable") from None
     if not ok:
-        raise HTTPException(429, "Please wait before trying again.")
+        raise busy(seconds)
+
+
+def limited_address(state, name, address, seconds):
+    """`limited` per network address; a campus address gets more uses, not none."""
+    key = name + ":" + digest(ip_group(address))
+    scale = address_scale(state.settings, address)
+    if scale == 1:
+        limited(state, key, seconds)
+    elif spend_budget(state, key, seconds) > scale:
+        raise busy(seconds)
 
 
 def check_budget(state, key, limit):
@@ -197,6 +219,11 @@ def record_event(db, nick, event, outcome):
 
 @router.post("/email/start")
 def start(payload: Nickname, request: Request, response: Response):
+    return send_code(request, response, payload.nickname.lower(), "email")
+
+
+def send_code(request, response, nick, method, **extra):
+    """Mail a one-use code; `method` ties it to its purpose."""
     state = request.app.state
     cfg = state.settings
     demo = getattr(state, "synthetic_demo", False)
@@ -208,21 +235,22 @@ def start(payload: Nickname, request: Request, response: Response):
         and len(cfg.otp_key) >= 32
     ):
         raise HTTPException(503, "School email sign-in is not configured")
-    nick = payload.nickname.lower()
-    source = digest(ip_group(client_ip(request)))
+    address = client_ip(request)
+    source = digest(ip_group(address))
     check_budget(state, f"email-fail:{nick}:{source}", FAILURES_PER_SOURCE)
     sends = (
         (f"email-send:{nick}:{source}", SENDS_PER_SOURCE),
         ("email-send:" + nick, SENDS_PER_NICKNAME),
-        ("email-send-ip:" + source, SENDS_PER_IP),
+        ("email-send-ip:" + source, SENDS_PER_IP * address_scale(cfg, address)),
     )
     for key, limit in sends:
         check_budget(state, key, limit)
+    # The address first: its refusal must not use up the nickname's turn.
+    limited_address(state, "email-ip", address, 3)
     limited(state, f"email:{nick}:{source}", 60)
-    limited(state, "email-ip:" + source, 3)
     for key, _ in sends:
         spend_budget(state, key)
-    row = begin(request, response, nick, "email", tries=5)
+    row = begin(request, response, nick, method, tries=5, **extra)
     code = f"{secrets.randbelow(1000000):06d}"
     state.db.web_logins.update_one(
         {"_id": row["_id"]}, {"$set": {"mac": mac(state, row["_id"], code)}}
@@ -276,9 +304,19 @@ def complete(request, response, row):
 
 @router.post("/email/verify")
 def verify(payload: Code, request: Request, response: Response):
+    row = check_code(request, payload, "email")
+    if not request.app.state.db.web_logins.update_one(
+        match(request, payload.id), {"$set": {"state": "verified"}}
+    ).modified_count:
+        raise HTTPException(410, "Code already used")
+    return complete(request, response, row)
+
+
+def check_code(request, payload, method):
+    """The matching challenge, or a refusal that says how many tries are left."""
     state = request.app.state
-    query = {**match(request, payload.id), "method": "email", "tries": {"$gt": 0}}
-    address = digest(ip_group(client_ip(request)))
+    query = {**match(request, payload.id), "method": method, "tries": {"$gt": 0}}
+    address = client_ip(request)
     # A valid challenge is bounded by its own `tries`, so a correct code is never
     # refused for failures elsewhere; the nickname+IP budget stops new challenges.
     row = state.db.web_logins.find_one_and_update(query, {"$inc": {"tries": -1}})
@@ -287,9 +325,19 @@ def verify(payload: Code, request: Request, response: Response):
     ):
         if not row:
             # An unknown id guesses nothing: throttle it, never charge the shared address.
-            limited(state, "email-unknown:" + address, 1)
+            limited_address(state, "email-unknown", address, 1)
+            own = {k: v for k, v in query.items() if k not in ("expires_at", "tries")}
+            if state.db.web_logins.find_one(own, {"_id": 1}):
+                raise HTTPException(
+                    410,
+                    {
+                        "code": "email_code_expired",
+                        "message": "This code no longer works. Request a new one.",
+                    },
+                )
         else:
-            spend_budget(state, f"email-fail:{row['nickname']}:{address}")
+            source = digest(ip_group(address))
+            spend_budget(state, f"email-fail:{row['nickname']}:{source}")
             record_event(state.db, row["nickname"], "email.verify", "failed")
             user = state.db.user.find_one({"nickname": row["nickname"]}, {"_id": 1})
             security_events.write(
@@ -300,12 +348,15 @@ def verify(payload: Code, request: Request, response: Response):
                 request=request,
                 method="email",
             )
-        raise HTTPException(400, "Invalid or expired code")
-    if not state.db.web_logins.update_one(
-        match(request, payload.id), {"$set": {"state": "verified"}}
-    ).modified_count:
-        raise HTTPException(410, "Code already used")
-    return complete(request, response, row)
+        raise HTTPException(
+            400,
+            {
+                "code": "email_code_invalid",
+                "message": "Invalid or expired code",
+                "attempts_left": row["tries"] - 1 if row else 0,
+            },
+        )
+    return row
 
 
 @router.post("/email/status")

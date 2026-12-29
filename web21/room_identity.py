@@ -15,9 +15,10 @@ from typing import Literal
 import cv2
 import numpy as np
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
-from .onboarding import digest, limited
+from .developers import Problem
+from .onboarding import digest, limited, spend_budget
 from .sessions import now
 
 router = APIRouter(prefix="/api/room-identity")
@@ -27,6 +28,8 @@ MAX_SIDE = 1280
 MIN_SIDE = 32
 MAX_CANDIDATES = 200
 CODE_TTL = 60
+# Named checks as (scope, window seconds, allowed): one student, then everybody.
+RESOLVE_BUDGETS = (("room-resolve:{nickname}", 60, 10), ("room-resolve", 60, 120))
 CODE_PREFIX = "21room:"
 STATUSES = ("idle", "left", "right", "approved", "denied")
 _NICK = re.compile(r"[a-z]{1,8}")
@@ -257,8 +260,73 @@ def resolve(request: Request, nickname: str = Query(pattern=r"^[a-zA-Z]{1,8}$"))
     _identity_auth(request)
     user = _verified(request.app.state.db, nickname=nickname.lower())
     if not user:
-        raise HTTPException(404, "Not found")
+        raise unknown_student()
+    return subject_of(user)
+
+
+def unknown_student():
+    return Problem(404, "student_not_found", "Student not found")
+
+
+def subject_of(user):
     return {"subject": str(user["_id"]), "nickname": user["nickname"].lower()}
+
+
+class Resolve(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    nickname: str = Field(pattern=r"^[a-zA-Z]{1,8}$")
+    purpose: Literal["face"]
+    app_id: str | None = Field(
+        None, max_length=80, description="The app this terminal works for"
+    )
+
+
+def _blocked(db, uid, app_id):
+    app = db.web_apps.find_one({"client_id": app_id}, {"_id": 1}) or {}
+    return bool(
+        db.user_blocks.find_one(
+            {
+                "user_id": uid,
+                "blocked_kind": "app",
+                "blocked_id": {"$in": [app_id, app.get("_id", app_id)]},
+            }
+        )
+    )
+
+
+@router.post("/resolve")
+def resolve_face(payload: Resolve, request: Request):
+    """Whether a terminal can recognise this one named student, and if not, why.
+
+    `/frame` never answers this: over a roster the reason would point at a passer-by.
+    """
+    _identity_auth(request)
+    state = request.app.state
+    nickname = payload.nickname.lower()
+    for key, window, allowed in RESOLVE_BUDGETS:
+        if spend_budget(state, key.format(nickname=nickname), window) > allowed:
+            raise Problem(
+                429,
+                "rate_limited",
+                "Please wait before trying again.",
+                headers={"Retry-After": str(window)},
+                retry_after=window,
+            )
+    user = _verified(state.db, nickname=nickname)
+    if not user:
+        raise unknown_student()
+    if payload.app_id and _blocked(state.db, user["_id"], payload.app_id):
+        raise Problem(403, "student_blocked", "This student blocked the app.")
+    profile = state.db.web_profiles.find_one({"_id": user["_id"]}) or {}
+    if "face_reference" not in profile:
+        raise Problem(409, "face_not_enrolled", "Face ID is not set up.")
+    if "face_room_at" not in profile:
+        raise Problem(
+            409,
+            "face_recognition_refused",
+            "This student turned off recognition at terminals.",
+        )
+    return subject_of(user)
 
 
 class Issue(BaseModel):

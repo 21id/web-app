@@ -10,6 +10,7 @@ import time
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from bson import ObjectId
@@ -27,10 +28,11 @@ from . import (
     school,
     security_events,
     students,
+    widget_state,
 )
 from .developers import DOCS_FRESH, Problem
 from .onboarding import digest
-from .platform_auth import introspect, scopes_of
+from .platform_auth import introspect, require_manager, scopes_of
 from .platform_auth import student as find_student
 from .sessions import now
 
@@ -39,6 +41,8 @@ GLOBAL_PER_SECOND = 3
 DAILY, DAILY_SPECIAL, DAILY_UNLISTED = 5000, 50000, 200
 # Actions of the host that change what runs, or what it can reach.
 FRESH_ACTIONS = frozenset({"deploy", "rollback", "secrets", "secrets.write"})
+# An app that runs elsewhere deploys only its widgets here.
+EXTERNAL_ACTIONS = frozenset({"read", "deploy"})
 # Gateway calls share the worker threads with the portal; a slow School 21 must not
 # take them all.
 SCHOOL_SLOTS = threading.BoundedSemaphore(6)
@@ -258,18 +262,14 @@ def authorize(payload: Authorize, request: Request):
     state = request.app.state
     claims = introspect(state, payload.access_token)
     user = find_student(state.db, claims.get("sub")) if claims else None
-    if (
-        not user
-        or claims["client_id"]
-        not in (state.settings.cli_client_id, state.settings.docs_client_id)
-        or "apps:manage" not in scopes_of(claims)
-    ):
+    if not user:
         raise Problem(401, "invalid_token", "Sign in with the 21ID CLI or docs")
+    require_manager(state, claims)
     row = mini_apps.mini_app(state.db, payload.app_id)
     uid = user["_id"]
     allowed = bool(
         row
-        and row["mini"]["source"] == "hosted"
+        and (row["mini"]["source"] == "hosted" or payload.action in EXTERNAL_ACTIONS)
         and row["status"] not in ("suspended", "rejected")
         and (uid == row.get("owner") or uid in row.get("manager_ids", []))
     )
@@ -303,12 +303,19 @@ def authorize(payload: Authorize, request: Request):
     }
 
 
+def origin_of(url):
+    """The only place a widget of an external app may get its data from."""
+    parts = urlsplit(url or "")
+    return f"{parts.scheme}://{parts.netloc}"
+
+
 @router.get("/apps")
 def hosted_apps(request: Request):
     db = request.app.state.db
     domains: dict[str, list[str]] = {}
     for row in db.mini_domains.find({"status": {"$in": ["verified", "failing"]}}):
         domains.setdefault(row["app_id"], []).append(row["domain"])
+    pinned, served = widget_state.pins(db), widget_state.served(db)
     return {
         "items": [
             {
@@ -322,8 +329,13 @@ def hosted_apps(request: Request):
                 else row["mini"]["status"],
                 "hidden": bool(row["mini"].get("hidden")),
                 "domains": sorted(domains.get(row["_id"], [])),
+                "external": origin_of(row["mini"]["url"])
+                if row["mini"]["source"] == "external"
+                else None,
+                "pinned_deployments": pinned.get(row["_id"], []),
+                "widget_deployments": served.get(row["_id"], []),
             }
-            for row in db.web_apps.find({"mini.source": "hosted"})
+            for row in db.web_apps.find({"mini": {"$exists": True}})
         ]
     }
 

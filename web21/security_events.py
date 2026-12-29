@@ -172,8 +172,8 @@ def mine(request: Request, after: str | None = Query(default=None, max_length=80
 
 @router.post("/sessions/end")
 def end_sessions(request: Request, response: Response):
-    """End every portal and sign-in session of the active account, this one included."""
-    from .sessions import current, end_all
+    """End every session of the active account, and this browser for all its accounts."""
+    from .sessions import current, end_all, sign_out
 
     user = current(request)[2]
     event = {
@@ -187,5 +187,6 @@ def end_sessions(request: Request, response: Response):
     except HTTPException:
         write(request.app.state.db, outcome="failed", **event)
         raise
+    sign_out(request, response)
     write(request.app.state.db, **event)
-    return {"ok": True}
+    return {"ok": True, "signed_out": True}

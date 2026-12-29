@@ -46,6 +46,15 @@ def status(request: Request):
     return progress(request.app.state.db, user)
 
 
+@router.post("/finish", status_code=204)
+def finish(request: Request):
+    """Close the first-run window, also when steps were skipped. No card is issued."""
+    uid = current(request)[2]["_id"]
+    request.app.state.db.web_welcomes.update_one(
+        {"_id": uid}, {"$set": {"open": False}}, upsert=True
+    )
+
+
 @router.post("/complete", response_model=Onboarding)
 def complete(request: Request):
     user = current(request)[2]

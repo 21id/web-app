@@ -38,7 +38,7 @@ def snapshot(state, uid):
         "surname": " ".join(
             (profile.get("surname") or user.get("surname", "")).split()
         ),
-        "photo": (profile.get("photo") or "").strip(),
+        "photo": (profile.get("card_photo") or profile.get("photo") or "").strip(),
         "nickname": user.get("nickname", ""),
         "campus": (user.get("campus") or {}).get("short_name", ""),
     }
@@ -189,18 +189,24 @@ def refresh_details(key: str, payload: Apply, request: Request):
         )
         stamp = now()
         for order in orders:
+            if order["status"] == "cancelled":
+                continue
             if order.get("printed_at") or order["status"] in ("printed", "delivered"):
                 raise HTTPException(409, "Card has already been printed")
             series = db.web_issuance_series.find_one(
                 {"_id": order["series_id"]}, session=session
             )
-            if not series or series["details_deadline"] <= stamp:
+            # A rejected photo has to be replaceable, or a paid order would be stuck.
+            if order.get("photo_status") != "rejected" and (
+                not series or series["details_deadline"] <= stamp
+            ):
                 raise HTTPException(409, "Photo and name deadline has passed")
             # Serialize against checkout/fulfillment transactions on this order.
+            changed: dict = {"$set": {"details_updated_at": stamp}}
+            changed["$set"]["photo_status"] = "pending"
+            changed["$unset"] = {"photo_reason": "", "photo_reviewed_at": ""}
             db.web_card_orders.update_one(
-                {"_id": order["_id"]},
-                {"$set": {"details_updated_at": stamp}},
-                session=session,
+                {"_id": order["_id"]}, changed, session=session
             )
         if current.get("printed_at"):
             raise HTTPException(409, "Card has already been printed")
@@ -288,23 +294,26 @@ def unset_legacy_numbers(db, keys: list[str], *, dry_run: bool = True):
     return transaction(db, commit)
 
 
+def standing(orders):
+    """Orders that still count: a cancelled, unpaid one released the card."""
+    return [
+        order
+        for order in orders
+        if order.get("status") != "cancelled" or order.get("payment_status") == "paid"
+    ]
+
+
 def actions(row, orders):
     """Administrator actions `transition` accepts for this card right now."""
     status = row.get("status", "submitted")
-    delivered = all(order.get("status") == "delivered" for order in orders)
+    orders = standing(orders)
     # A reserved or paid order has to be delivered or resolved before closing.
-    closable = all(
-        order.get("status") == "delivered"
-        or (
-            order.get("status") == "cancelled" and order.get("payment_status") != "paid"
-        )
-        for order in orders
-    )
+    delivered = all(order.get("status") == "delivered" for order in orders)
     own_stock = not orders and bool(row.get("uid"))
     provisioned = bool(row.get("key_ref"))
     result = []
     if status == "submitted":
-        result = ["approve"] + (["reject"] if closable else [])
+        result = ["approve"] + (["reject"] if delivered else [])
     elif status == "approved" and own_stock:
         result = ["produce"]
     elif status == "production":
@@ -314,7 +323,7 @@ def actions(row, orders):
             result = ["issue"]
     elif status == "issued" and provisioned and delivered:
         result = ["activate"]
-    if closable and status in ("approved", "production", "issued", "active"):
+    if delivered and status in ("approved", "production", "issued", "active"):
         result += ["revoke", "replace"]
     return result
 
@@ -351,7 +360,7 @@ def transition(key: str, payload: Transition, request: Request):
         sessions.require_recent(request)
     subject = row.get("subject")
     audit(state, actor, "card.request." + action, key, subject=subject)
-    orders = list(
+    orders = standing(
         state.db.web_card_orders.find({"application_id": {"$in": [key, row["_id"]]}})
     )
     if action in ("reject", "revoke", "replace"):
@@ -360,14 +369,7 @@ def transition(key: str, payload: Transition, request: Request):
             if "issuance_order_id" in row
             else {"$exists": False}
         )
-        if any(
-            order.get("status") != "delivered"
-            and (
-                order.get("status") != "cancelled"
-                or order.get("payment_status") == "paid"
-            )
-            for order in orders
-        ):
+        if any(order.get("status") != "delivered" for order in orders):
             raise HTTPException(409, "Deliver or resolve the reserved paid order first")
     if payload.uid and row.get("uid") and payload.uid.upper() != row["uid"].upper():
         raise HTTPException(409, "Card UID cannot be changed")

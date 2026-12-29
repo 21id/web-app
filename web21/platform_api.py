@@ -417,11 +417,19 @@ for method, path, handler, status, responses in (
     (
         "POST",
         "",
-        developers.create,
-        200,
-        shape.ok(shape.App)
+        mini_apps.create,
+        201,
+        shape.ok(shape.App, 201)
         | shape.console(
-            plain={422: ["Unknown permission"], 429: ["Too many pending requests"]},
+            {
+                409: [("slug_taken", "This short name is taken")],
+                422: [
+                    ("app_address_required", "Enter the addresses of the app"),
+                    ("slug_reserved", "This short name is reserved"),
+                    ("missing_reason", "Explain why you need each permission"),
+                ],
+            },
+            {422: ["Unknown permission"], 429: ["Too many pending requests"]},
             app=False,
         ),
     ),
@@ -446,7 +454,10 @@ for method, path, handler, status, responses in (
                     ("slug_limit", "This app has used too many short names"),
                     ("revision_changed", "This changed. Reload and check."),
                 ],
-                422: [("missing_reason", "Explain why you need each permission")],
+                422: [
+                    ("missing_reason", "Explain why you need each permission"),
+                    ("slug_reserved", "This short name is reserved"),
+                ],
             }
         ),
     ),
