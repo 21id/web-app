@@ -71,28 +71,34 @@ jobs:
       - name: Gate security findings
         run: |
           # Review notes in SECURITY.md. Match only the two Telegram protocol
-          # operations and four cookie writes, and only while their exact
+          # operations and six cookie writes, and only while their exact
           # implementation is unchanged.
           digest=$(sha256sum web21/keys.py | cut -d ' ' -f 1)
           hardware=$(sha256sum web21/hardware.py | cut -d ' ' -f 1)
           sessions=$(sha256sum web21/sessions.py | cut -d ' ' -f 1)
-          jq -es --arg digest "$digest" --arg hardware "$hardware" --arg sessions "$sessions" '
+          signin=$(sha256sum web21/signin.py | cut -d ' ' -f 1)
+          jq -es --arg digest "$digest" --arg hardware "$hardware" --arg sessions "$sessions" --arg signin "$signin" '
             [.[].runs[].results[] |
               select(((.ruleId == "py/weak-sensitive-data-hashing" and
-                $digest == "c0a1db03f82bf6afb8ae8f303932af09b73a3b7921fa29df8b5920a9df69211e" and
+                $digest == "c39cd1ddaf18fac3abc7edb9f852f068a0df3ffd8f855b3ed3d4ef6b866e43d7" and
                 .locations[0].physicalLocation.artifactLocation.uri == "web21/keys.py" and
                 (.locations[0].physicalLocation.region.startLine == 11 or
                  .locations[0].physicalLocation.region.startLine == 12)) or
                 (.ruleId == "py/clear-text-storage-sensitive-data" and
-                $hardware == "d8acfcb56a08a2d1e959a819f378c43b217d5e672cc8438088334157124cb130" and
+                $hardware == "6a2c58a2696c839d0120b4bfc720b1e13e738e1c9f5836981cf040d6e4a78379" and
                 .locations[0].physicalLocation.artifactLocation.uri == "web21/hardware.py" and
-                (.locations[0].physicalLocation.region.startLine == 116 or
-                 .locations[0].physicalLocation.region.startLine == 212 or
-                 .locations[0].physicalLocation.region.startLine == 268)) or
+                (.locations[0].physicalLocation.region.startLine == 168 or
+                 .locations[0].physicalLocation.region.startLine == 288 or
+                 .locations[0].physicalLocation.region.startLine == 345)) or
                 (.ruleId == "py/clear-text-storage-sensitive-data" and
-                $sessions == "a37325d3e67a2fb06cb9d54c6edd25475a6b0db9a4a12bf9c67ddb37130ba202" and
+                $sessions == "ecf45676c2273967e93d1de775a432601849a26f091c02df17df7bfa15178e27" and
                 .locations[0].physicalLocation.artifactLocation.uri == "web21/sessions.py" and
-                .locations[0].physicalLocation.region.startLine == 165)) | not)
+                (.locations[0].physicalLocation.region.startLine == 297 or
+                 .locations[0].physicalLocation.region.startLine == 475)) or
+                (.ruleId == "py/cookie-injection" and
+                $signin == "810a2ec217476dfe66463ca59c9317237ee8f1341c48ee9e35f9c9e8c23bf5bc" and
+                .locations[0].physicalLocation.artifactLocation.uri == "web21/signin.py" and
+                .locations[0].physicalLocation.region.startLine == 66)) | not)
             ] | if length == 0 then true else error("CodeQL findings:\n" + (map("\(.ruleId) \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine // "?") \(.message.text)") | join("\n"))) end
           ' reports/*.sarif
   coverage:

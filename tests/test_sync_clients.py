@@ -116,14 +116,20 @@ def test_approving_a_hosted_app_registers_its_address(world):
     assert world.decide(key).status_code == 204
     registered = world.oauth.clients[key]
     # The exact address `connect()` sends, with the browser's token request allowed.
-    assert STATS in registered["redirect_uris"]
-    assert "https://stats.21app.uz" in registered["allowed_cors_origins"]
+    # What was typed or added by hand stays.
+    assert registered["redirect_uris"] == [
+        "https://stats.example.com/callback",
+        "https://by-hand.example.com/",
+        STATS,
+    ]
+    assert registered["allowed_cors_origins"] == [
+        "https://stats.example.com",
+        "https://stats.21app.uz",
+    ]
     assert {"openid", "profile", "directory:read", "messages:send"} == set(
         registered["scope"].split()
     )
-    # What was typed, added by hand or decided by a reviewer stays.
-    assert "https://stats.example.com/callback" in registered["redirect_uris"]
-    assert "https://by-hand.example.com/" in registered["redirect_uris"]
+    # What a reviewer decided stays.
     assert registered["metadata"] == {"security_reviewed": True}
     assert (
         STATS in world.oauth.clients[world.row(key)["test_client_id"]]["redirect_uris"]
@@ -153,9 +159,10 @@ def test_a_new_short_name_replaces_the_old_address(world):
         {"$set": {"mini.change": {**sample(world.row(key)), "slug": "numbers"}}},
     )
     assert world.decide(key).status_code == 204
-    uris = world.oauth.clients[key]["redirect_uris"]
-    assert "https://numbers.21app.uz/" in uris and STATS not in uris
-    assert "https://stats.example.com/callback" in uris
+    assert world.oauth.clients[key]["redirect_uris"] == [
+        "https://stats.example.com/callback",
+        "https://numbers.21app.uz/",
+    ]
 
 
 def sample(row):
@@ -192,7 +199,10 @@ def test_a_change_during_a_sync_is_not_lost(world, monkeypatch):
     assert world.row(key)["client_sync"]
     monkeypatch.setattr(sync_clients, "apply", patch)
     sync_clients.sync_pending(app.state)
-    assert "https://later.21app.uz/" in world.oauth.clients[key]["redirect_uris"]
+    assert world.oauth.clients[key]["redirect_uris"] == [
+        "https://stats.example.com/callback",
+        "https://later.21app.uz/",
+    ]
 
 
 def test_verified_domains_come_and_go(world, monkeypatch):
@@ -452,9 +462,14 @@ def test_backfill_shows_then_adds_and_never_removes(world, capsys):
     assert not world.oauth.writes and "client_addresses" not in world.row(key)
 
     assert run(world, key, True) == 0
-    assert STATS in world.oauth.clients[key]["redirect_uris"]
-    assert "https://by-hand.example.com/" in world.oauth.clients[key]["redirect_uris"]
-    assert "https://other.21app.uz/" not in world.oauth.clients[other]["redirect_uris"]
+    assert world.oauth.clients[key]["redirect_uris"] == [
+        "https://stats.example.com/callback",
+        "https://by-hand.example.com/",
+        STATS,
+    ]
+    assert world.oauth.clients[other]["redirect_uris"] == [
+        "https://stats.example.com/callback"
+    ]
     world.oauth.writes.clear()
     assert run(world, key, True) == 0
     assert not world.oauth.writes
@@ -474,5 +489,12 @@ def test_the_directory_also_signs_in_from_the_apps_domain(world):
     other = world.registered(slug="numbers")
     world.decide(ours)
     world.decide(other)
-    assert "https://21app.uz/" in world.oauth.clients[ours]["redirect_uris"]
-    assert "https://21app.uz/" not in world.oauth.clients[other]["redirect_uris"]
+    assert world.oauth.clients[ours]["redirect_uris"] == [
+        "https://stats.example.com/callback",
+        "https://directory.21app.uz/",
+        "https://21app.uz/",
+    ]
+    assert world.oauth.clients[other]["redirect_uris"] == [
+        "https://stats.example.com/callback",
+        "https://numbers.21app.uz/",
+    ]
