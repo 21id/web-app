@@ -38,6 +38,15 @@ def browser(agent="Mozilla/5.0 (Windows NT 10.0) Firefox/140.0"):
     )
 
 
+def email_or_login(nickname):
+    """Another browser, signed in as another student of the demo."""
+    who = browser()
+    row = who.post("/api/email/start", json={"nickname": nickname}).json()
+    body = {"id": row["id"], "code": row["demo_code"]}
+    assert who.post("/api/email/verify", json=body).is_success
+    return who
+
+
 def request(peer, forwarded=""):
     return SimpleNamespace(
         client=SimpleNamespace(host=peer),
@@ -156,7 +165,10 @@ def test_end_all_sessions(client):  # noqa: F811
     client.post("/api/login", json=signed())
     other = browser()
     other.post("/api/login", json=signed(mini=True))
-    assert client.post("/api/me/sessions/end").json() == {"ok": True}
+    assert client.post("/api/me/sessions/end").json() == {
+        "ok": True,
+        "signed_out": True,
+    }
     assert client.get("/api/me").status_code == 401
     assert other.get("/api/me").status_code == 401
     assert app.state.db.security_events.find_one({"action": "auth.sessions.end_all"})

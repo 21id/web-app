@@ -3,7 +3,7 @@
 import sys
 from datetime import timedelta
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import mongomock
 import pytest
@@ -14,6 +14,13 @@ from fastapi.testclient import TestClient
 import web21
 from web21 import issuance
 from web21.sessions import now
+
+
+def digital_cards(actor, other):
+    return [
+        {"_id": actor, "student_id": "01 001 001", "document": "DTAS 900001"},
+        {"_id": other, "student_id": "01 001 002", "document": "DTAS 900002"},
+    ]
 
 
 @pytest.fixture
@@ -32,9 +39,20 @@ def portal(monkeypatch):
         ]
     )
     state.db.web_campuses.insert_one({"_id": "TAS", "code": "TAS"})
+    # Both already have their digital card, whose number is printed on the physical one.
+    state.db.web_cards.insert_many([dict(card) for card in digital_cards(actor, other)])
+    state.db.web_profiles.insert_one(
+        {
+            "_id": actor,
+            "name": "Synthetic",
+            "surname": "Student",
+            "card_photo": "synthetic.jpg",
+        }
+    )
     application = state.db.physical_cards.insert_one(
         {
             "subject": actor,
+            "open_subject": actor,
             "status": "submitted",
             "details": {
                 "name": "Synthetic",
@@ -43,6 +61,9 @@ def portal(monkeypatch):
             },
         }
     ).inserted_id
+    state.s3 = MagicMock()
+    state.s3.generate_presigned_url.return_value = "https://files.test/photo"
+    state.settings = SimpleNamespace(global_admin_ids="", s3_bucket="synthetic")
     state.multicard = Mock()
     state.multicard.create.return_value = {
         "uuid": "synthetic-payment",
@@ -72,6 +93,10 @@ def portal(monkeypatch):
     return TestClient(app), state, actor, other, str(application), keys
 
 
+def approve_photo(state):
+    state.db.web_card_orders.update_many({}, {"$set": {"photo_status": "approved"}})
+
+
 def make_series(c, **changes):
     payload = dict(
         name="Synthetic series",
@@ -99,15 +124,17 @@ def make_series(c, **changes):
     return series
 
 
-def buy(c, series, application, **changes):
+def buy(c, series, **changes):
+    """Order with the student's current card details."""
     return c.post(
-        "/api/issuance/checkout",
+        "/api/issuance/orders",
         json={
             "series_id": series["id"],
-            "application_id": application,
             "pickup_campus": "TAS",
             "offer_version": "v1",
-            "agree": True,
+            "details_version": c.get("/api/issuance/card").json()["version"],
+            "agree_offer": True,
+            "agree_print": True,
             "method": "uzum",
             **changes,
         },
@@ -117,14 +144,14 @@ def buy(c, series, application, **changes):
 def test_payment_is_owner_bound_idempotent_and_allocates_once(portal):
     c, state, actor, other, application, keys = portal
     series = make_series(c)
-    created = buy(c, series, application)
+    created = buy(c, series)
     assert created.status_code == 200, created.text
     order = created.json()
     assert order["status"] == "reserved"
     assert order["payment_view_url"] is None
     assert "document" not in state.db.physical_cards.find_one()
     assert state.db.web_counters.count_documents({}) == 0
-    assert buy(c, series, application).json()["id"] == order["id"]
+    assert buy(c, series).json()["id"] == order["id"]
     state.multicard.create.assert_called_once()
     assert state.db.web_card_orders.find_one()["agreed_by"] == actor
     path = f"/api/issuance/orders/{order['id']}"
@@ -162,7 +189,7 @@ def test_payment_is_owner_bound_idempotent_and_allocates_once(portal):
 def test_fiscal_line_uses_series_price_and_frozen_campus(portal):
     c, state, actor, other, application, keys = portal
     series = make_series(c, price_tiyin=27500)
-    order = buy(c, series, application).json()
+    order = buy(c, series).json()
     state.multicard.create.assert_called_once_with(
         27500, "uzum", [{**state.issuance_ofd, "price": 27500, "qty": 1}]
     )
@@ -180,7 +207,7 @@ def test_payment_retains_legacy_document_without_allocating(portal, nested):
         {"_id": ObjectId(application)},
         {"$set": {field: "ATAS000123", "key_ref": "synthetic-existing"}},
     )
-    order = buy(c, make_series(c), application).json()
+    order = buy(c, make_series(c)).json()
     assert c.post(f"/api/issuance/orders/{order['id']}/refresh").status_code == 200
     physical = state.db.physical_cards.find_one()
     assert physical["document"] == physical["details"]["document"] == "ATAS000123"
@@ -189,7 +216,7 @@ def test_payment_retains_legacy_document_without_allocating(portal, nested):
 
 def test_key_failure_keeps_paid_order_and_retries_once_per_pass(portal):
     c, state, actor, other, application, keys = portal
-    order = buy(c, make_series(c), application).json()
+    order = buy(c, make_series(c)).json()
     keys.prepare.side_effect = HTTPException(503, "Synthetic vault unavailable")
     issuance.reconcile_pending(state)
     assert keys.prepare.call_count == 1
@@ -219,7 +246,7 @@ def test_resume_is_owner_scoped_and_public_series_only_active(portal):
     c, state, actor, other, application, keys = portal
     series = make_series(c)
     assert [row["id"] for row in c.get("/api/issuance/series").json()] == [series["id"]]
-    order = buy(c, series, application).json()
+    order = buy(c, series).json()
     assert c.get("/api/issuance/orders").json() == [order]
     assert (
         c.get("/api/issuance/orders", headers={"X-Synthetic-Other": "yes"}).json() == []
@@ -241,7 +268,7 @@ def test_checkout_requires_valid_pickup_code_before_reserving(portal):
     c, state, actor, other, application, keys = portal
     series = make_series(c)
     state.db.web_campuses.update_one({}, {"$set": {"code": "invalid"}})
-    assert buy(c, series, application).status_code == 409
+    assert buy(c, series).status_code == 409
     assert state.db.web_card_orders.count_documents({}) == 0
     assert state.db.web_counters.count_documents({}) == 0
     state.multicard.create.assert_not_called()
@@ -250,21 +277,15 @@ def test_checkout_requires_valid_pickup_code_before_reserving(portal):
 def test_unconfirmed_payment_keeps_inventory_and_timer_settles(portal):
     c, state, actor, other, application, keys = portal
     series = make_series(c)
-    order = buy(c, series, application).json()
+    order = buy(c, series).json()
     state.multicard.status.return_value = {"status": "draft", "receipt_url": None}
     assert (
         c.post(f"/api/issuance/orders/{order['id']}/refresh").json()["status"]
         == "reserved"
     )
     assert state.db.web_issuance_series.find_one()["reserved"] == 1
-    second = state.db.physical_cards.insert_one(
-        {
-            "subject": actor,
-            "status": "submitted",
-            "details": {"name": "S", "surname": "T", "photo": "p"},
-        }
-    ).inserted_id
-    assert buy(c, series, str(second)).status_code == 409
+    assert buy(c, series).json()["id"] == order["id"]
+    state.multicard.create.assert_called_once()
     state.multicard.status.return_value = {"status": "success", "receipt_url": None}
     issuance.reconcile_pending(state)
     assert state.db.web_card_orders.find_one()["status"] == "paid"
@@ -274,10 +295,11 @@ def test_unconfirmed_payment_keeps_inventory_and_timer_settles(portal):
 def test_fulfillment_requires_uid_and_vault_and_never_activates(portal):
     c, state, actor, other, application, keys = portal
     series = make_series(c)
-    order = buy(c, series, application).json()
+    order = buy(c, series).json()
     c.post(f"/api/issuance/orders/{order['id']}/refresh")
     path = f"/api/admin/issuance/orders/{order['id']}"
     admin = {"X-Synthetic-Admin": "yes"}
+    approve_photo(state)
     assert c.post(path + "/fulfillment", json={"status": "bought"}).status_code == 403
     assert (
         c.post(
@@ -342,28 +364,29 @@ def test_fulfillment_requires_uid_and_vault_and_never_activates(portal):
     assert physical["printed_at"] == state.db.web_card_orders.find_one()["printed_at"]
     assert physical["uid"] == uid
     assert "activated_at" not in physical
-    assert state.db.web_cards.count_documents({}) == 0
+    assert list(state.db.web_cards.find()) == digital_cards(actor, other)
 
 
 @pytest.mark.parametrize("surname", [None, "", "absent"])
-def test_checkout_accepts_name_and_photo_without_surname(portal, surname):
+def test_order_accepts_name_and_photo_without_surname(portal, surname):
     c, state, actor, other, application, keys = portal
     update = (
-        {"$unset": {"details.surname": ""}}
+        {"$unset": {"surname": ""}}
         if surname == "absent"
-        else {"$set": {"details.surname": surname}}
+        else {"$set": {"surname": surname}}
     )
-    state.db.physical_cards.update_one({"_id": ObjectId(application)}, update)
-    assert buy(c, make_series(c), application).status_code == 200
+    state.db.web_profiles.update_one({"_id": actor}, update)
+    assert buy(c, make_series(c)).status_code == 200
 
 
-@pytest.mark.parametrize("missing", ["name", "photo"])
-def test_checkout_requires_name_and_photo(portal, missing):
+@pytest.mark.parametrize("missing, field", [("name", "name"), ("photo", "card_photo")])
+def test_order_requires_name_and_photo(portal, missing, field):
     c, state, actor, other, application, keys = portal
-    state.db.physical_cards.update_one(
-        {"_id": ObjectId(application)}, {"$unset": {f"details.{missing}": ""}}
-    )
-    assert buy(c, make_series(c), application).status_code == 409
+    state.db.web_profiles.update_one({"_id": actor}, {"$unset": {field: ""}})
+    response = buy(c, make_series(c))
+    assert response.status_code == 409
+    codes = {"name": "details_changed", "photo": "photo_required"}
+    assert response.json()["detail"]["code"] == codes[missing]
     state.multicard.create.assert_not_called()
 
 
@@ -380,8 +403,9 @@ def test_print_preserves_preexisting_hardware_and_terminal_status(
 ):
     c, state, actor, other, application, keys = portal
     series = make_series(c)
-    order = buy(c, series, application).json()
+    order = buy(c, series).json()
     assert c.post(f"/api/issuance/orders/{order['id']}/refresh").status_code == 200
+    approve_photo(state)
     path = f"/api/admin/issuance/orders/{order['id']}"
     admin = {"X-Synthetic-Admin": "yes"}
     assert (
@@ -433,22 +457,17 @@ def test_print_preserves_preexisting_hardware_and_terminal_status(
     assert physical["printed_at"] == state.db.web_card_orders.find_one()["printed_at"]
 
 
-def test_checkout_rejects_foreign_application_and_consent_tampering(portal):
+def test_order_rejects_consent_and_term_tampering(portal):
     c, state, actor, other, application, keys = portal
     series = make_series(c)
-    foreign = state.db.physical_cards.insert_one(
-        {
-            "subject": other,
-            "status": "submitted",
-            "details": {"name": "Synthetic", "surname": "Other", "photo": "other.jpg"},
-        }
-    ).inserted_id
-    assert buy(c, series, str(foreign)).status_code == 409
-    assert buy(c, series, application, agree=False).status_code == 422
-    assert buy(c, series, application, offer_version="old").status_code == 409
-    assert buy(c, series, application, pickup_campus="OTHER").status_code == 422
-    assert buy(c, series, application, price_tiyin=1).status_code == 422
-    assert buy(c, series, application, method="payme").status_code == 422
+    assert buy(c, series, agree_offer=False).status_code == 422
+    assert buy(c, series, agree_print=False).status_code == 422
+    assert buy(c, series, details_version="old").status_code == 409
+    assert buy(c, series, offer_version="old").status_code == 409
+    assert buy(c, series, pickup_campus="OTHER").status_code == 422
+    assert buy(c, series, price_tiyin=1).status_code == 422
+    assert buy(c, series, application_id=application).status_code == 422
+    assert buy(c, series, method="payme").status_code == 422
     state.multicard.create.assert_not_called()
     assert state.db.web_card_orders.count_documents({}) == 0
     assert state.db.web_issuance_series.find_one()["reserved"] == 0
@@ -460,8 +479,8 @@ def test_ambiguous_creation_holds_reservation_and_does_not_retry(portal):
     c, state, actor, other, application, keys = portal
     series = make_series(c)
     state.multicard.create.side_effect = MulticardError("Synthetic unavailable")
-    assert buy(c, series, application).status_code == 503
-    existing = buy(c, series, application)
+    assert buy(c, series).status_code == 503
+    existing = buy(c, series)
     assert existing.status_code == 200
     assert existing.json()["payment_status"] == "unknown"
     state.multicard.create.assert_called_once()
@@ -477,10 +496,10 @@ def test_terminal_cards_cannot_checkout_or_fulfill(portal, terminal):
     c, state, actor, other, application, keys = portal
     series = make_series(c)
     state.db.physical_cards.update_one({}, {"$set": {"status": terminal}})
-    assert buy(c, series, application).status_code == 409
+    assert buy(c, series).status_code == 409
     state.multicard.create.assert_not_called()
     state.db.physical_cards.update_one({}, {"$set": {"status": "submitted"}})
-    order = buy(c, series, application).json()
+    order = buy(c, series).json()
     physical = state.db.physical_cards.find_one()
     assert physical["issuance_order_id"] == order["id"]
     assert physical["status"] == "approved"
@@ -518,7 +537,7 @@ def ambiguous_order(portal):
 
     c, state, actor, other, application, keys = portal
     state.multicard.create.side_effect = MulticardError("Synthetic unavailable")
-    assert buy(c, make_series(c), application).status_code == 503
+    assert buy(c, make_series(c)).status_code == 503
     return state.db.web_card_orders.find_one()
 
 
@@ -610,9 +629,13 @@ def test_admin_terms_audience_and_deadline_controls(portal):
     ).inserted_id
     state.db.physical_cards.insert_one({"subject": unverified, "status": "submitted"})
     series = make_series(c)
-    assert (
-        state.db.web_delivery_outbox.count_documents({"kind": "issuance_notice"}) == 2
-    )
+    queued = list(state.db.web_delivery_outbox.find({"kind": "card_series"}))
+    # The bot words it and checks the series again when it sends.
+    assert {(row["subject"], row["series_id"]) for row in queued} == {
+        (actor, series["id"]),
+        (other, series["id"]),
+    }
+    assert len(queued) == 2 and all("text" not in row for row in queued)
     repeat = c.post(
         f"/api/admin/issuance/series/{series['id']}/announce",
         headers={"X-Synthetic-Admin": "yes"},
@@ -639,5 +662,5 @@ def test_admin_terms_audience_and_deadline_controls(portal):
     state.db.web_issuance_series.update_one(
         {}, {"$set": {"details_deadline": now() - timedelta(seconds=1)}}
     )
-    assert buy(c, series, application).status_code == 409
+    assert buy(c, series).status_code == 409
     state.multicard.create.assert_not_called()

@@ -575,3 +575,38 @@ def test_explicit_legacy_cleanup_unsets_only_safe_number_fields(application):
     assert db.physical_cards.find_one({"_id": linked}) == linked_before
     assert db.web_counters.find_one()["value"] == 900
     assert unset_legacy_numbers(db, ids, dry_run=False) == 0
+
+
+def test_a_cancelled_order_does_not_hold_the_application(application):
+    c, state, me, _, _ = application
+    row = submit(application)
+    key = str(row["_id"])
+    past = now() - timedelta(days=1)
+    state.db.web_issuance_series.insert_one({"_id": "s", "details_deadline": past})
+    state.db.web_card_orders.insert_one(
+        {
+            "_id": "old",
+            "owner": me,
+            "application_id": key,
+            "series_id": "s",
+            "status": "cancelled",
+            "payment_status": "pending",
+        }
+    )
+    # The deadline of a cancelled series order no longer freezes the details.
+    assert c.patch("/api/physical/" + key, json=approval(c)).status_code == 200
+    state.settings.global_admin_ids = str(me)
+    state.db.web_card_orders.insert_one(
+        {
+            "_id": "new",
+            "owner": me,
+            "application_id": key,
+            "status": "delivered",
+            "payment_status": "paid",
+        }
+    )
+    state.db.physical_cards.update_one(
+        {"_id": row["_id"]}, {"$set": {"status": "production", "key_ref": "x"}}
+    )
+    issued = c.post("/api/physical/" + key, json={"action": "issue"})
+    assert issued.status_code == 200, issued.text

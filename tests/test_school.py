@@ -1,6 +1,7 @@
 from unittest.mock import Mock
 
 import httpx
+import pytest
 
 from web21.main import app
 
@@ -169,3 +170,18 @@ def test_empty_body_is_no_data_not_an_outage(client, monkeypatch):
     assert (response.status_code, response.json()) == (200, None)
     tribes = client.get("/api/school/tribes").json()
     assert tribes["membership"] is None
+
+
+@pytest.mark.parametrize("body", [b"", b"{}", b"[]"])
+def test_empty_profile_is_an_outage_of_school21_not_ours(client, monkeypatch, body):
+    transport = httpx.Client(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, content=body))
+    )
+    monkeypatch.setattr("web21.school.httpx.stream", transport.stream)
+    configure(monkeypatch)
+    app.state.redis = Mock()
+    app.state.redis.set.return_value = True
+    assert client.post("/api/login", json=signed()).is_success
+    response = client.get("/api/school/me/profile")
+    assert response.status_code == 502
+    assert response.json()["code"] == "school_profile_unavailable"

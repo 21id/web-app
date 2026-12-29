@@ -50,6 +50,9 @@ class FakeRedis:
     def expire(self, key, seconds):
         pass
 
+    def delete(self, key):
+        self.values.pop(key, None)
+
 
 class World:
     def __init__(self, client):
@@ -419,15 +422,22 @@ def test_deploy_authorization(world):
         "user_id": str(world.me),
         "app": None,
     }
-    assert ask(world.token("other", "apps:manage")).status_code == 401
-    assert ask(world.token("21id-cli", "openid")).status_code == 401
+
+    def refusal(token):
+        answer = ask(token)
+        return answer.status_code, answer.json()["code"]
+
+    # A good token without the right is told so; signing in again would not help it.
+    assert refusal(world.token("21id-cli", "openid")) == (403, "insufficient_scope")
+    assert refusal(world.token("other", "apps:manage")) == (403, "client_not_allowed")
+    assert refusal("expired-or-unknown") == (401, "invalid_token")
     # The docs studio deploys under the same rules, the recent sign-in included.
     docs = world.token("21id-docs", "openid", "apps:manage")
     assert ask(docs).json()["code"] == "recent_sign_in_required"
     world.tokens[docs]["ext"] = {"auth_time": int(now().timestamp())}
     assert ask(docs).json()["allowed"] is True
     assert ask(docs, world.app()).json()["allowed"] is False
-    assert ask(world.token("21id-docs", "openid")).status_code == 401
+    assert refusal(world.token("21id-docs", "openid")) == (403, "insufficient_scope")
 
 
 def test_edit_of_an_approved_app_waits_beside_the_live_one(world):
@@ -872,6 +882,44 @@ def test_runtime_limits_and_unknown_methods(world):
             mini_runtime._busy[key] = 1
 
 
+def test_a_widget_opens_a_page_of_its_own_app(world):
+    hosted = world.app(owner=world.me)
+    outside = {"source": "external", "url": "https://planner.example.com/app/"}
+    external = world.app(owner=world.me, mini=outside)
+    draft = world.app(owner=world.me, mini={"status": "draft"})
+    root = world.launch(hosted).json()["url"]
+    page = "/peers?campus=a&day=1"
+    assert world.launch(hosted, path=page).json()["url"] == root + page[1:]
+    assert (
+        world.launch(external, path="/peers").json()["url"]
+        == "https://planner.example.com/peers"
+    )
+    assert world.launch(external).json()["url"] == outside["url"]
+    assert (
+        "/peers?campus=a&day=1&21id_preview="
+        in (world.launch(draft, path=page).json()["url"])
+    )
+    assert "/peers?21id_preview=" in world.launch(draft, path="/peers").json()["url"]
+    for path in (
+        "",
+        "peers",
+        "//evil.example",
+        "/%2fevil.example",
+        "/\\evil.example",
+        "/%5cevil.example",
+        "https://evil.example/",
+        "/../admin",
+        "/%2e%2e/admin",
+        "/a b",
+        "/a%0d%0ab",
+        "/a\n",
+        "/a%00",
+        "/a#b",
+        "/" + "a" * 200,
+    ):
+        assert world.launch(hosted, path=path).status_code == 422, path
+
+
 def test_unlisted_launch_carries_the_preview_token(world):
     listed = world.app(owner=world.me)
     draft = world.app(owner=world.me, mini={"status": "draft"})
@@ -898,4 +946,4 @@ def test_names_that_look_like_ours_are_reserved(world, slug):
         f"/api/apps/{key}/mini",
         json={"source": "hosted", "slug": slug, "scopes": []},
     )
-    assert response.json()["code"] == "invalid_slug"
+    assert response.json()["code"] == "slug_reserved"

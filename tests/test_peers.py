@@ -7,6 +7,10 @@ from web21.main import app
 from .test_api import client as client
 from .test_login import signed
 
+# How a community without a Telegram link is presented.
+PRIVATE = {"visibility": "private", "link": "none"}
+PUBLIC = {"visibility": "public", "link": "none"}
+
 
 @pytest.fixture
 def peers(client):
@@ -44,16 +48,21 @@ def test_chat_memberships_and_listings_do_not_leak_private_groups(peers):
             {
                 "community_id": "listed",
                 "title": "Useful",
-                "listed": True,
+                "visibility": "public",
                 "category": "Campus",
                 "invite_link": "secret",
                 "owner_id": other,
             },
-            {"community_id": "uncategorized", "title": "Hidden", "listed": True},
+            {
+                "community_id": "uncategorized",
+                "title": "Hidden",
+                "visibility": "public",
+            },
             {
                 "community_id": "unlisted",
                 "title": "Hidden",
-                "listed": False,
+                "visibility": "private",
+                "listed": True,
                 "category": "Campus",
             },
         ]
@@ -77,6 +86,9 @@ def test_chat_memberships_and_listings_do_not_leak_private_groups(peers):
             "id": "own",
             "title": "Private group",
             "joined_at": joined.isoformat().replace("+00:00", "Z"),
+            "url": None,
+            "logo_url": None,
+            **PRIVATE,
         }
     ]
     expected_other = {
@@ -89,47 +101,50 @@ def test_chat_memberships_and_listings_do_not_leak_private_groups(peers):
             "uz": "Boshqa hamjamiyatlar",
         },
         "chats": [
-            {"id": "own", "title": "Private group"},
-            {"id": "uncategorized", "title": "Hidden"},
+            {"id": "own", "title": "Private group", **PRIVATE},
+            {"id": "uncategorized", "title": "Hidden", **PUBLIC},
         ],
     }
     result = c.get("/api/peers/useful").json()
     assert result == [
-        {"category": "Campus", "chats": [{"id": "listed", "title": "Useful"}]},
+        {
+            "category": "Campus",
+            "chats": [{"id": "listed", "title": "Useful", **PUBLIC}],
+        },
         expected_other,
     ]
     # Former, non-member, explicitly unlisted and invite links stay suppressed.
     text = str(result)
     for hidden in ("left", "Former group", "Other account group", "unlisted", "secret"):
         assert hidden not in text
-    db.chat.update_one({"community_id": "listed"}, {"$set": {"listed": False}})
+    db.chat.update_one({"community_id": "listed"}, {"$set": {"visibility": "private"}})
     assert c.get("/api/peers/useful").json() == [expected_other]
 
 
-def test_useful_groups_publish_only_listed_public_permalinks(peers):
+def test_useful_groups_publish_only_public_permalinks(peers):
     c, db, uid, other = peers
     db.chat.insert_many(
         [
             {
                 "community_id": "grouped",
                 "title": "Grouped",
-                "listed": True,
+                "visibility": "public",
                 "category": "Old",
-                "public_url": "https://t.me/synthetic_public",
+                "telegram_link": "https://t.me/synthetic_public",
                 "invite_link": "https://t.me/+secret",
             },
             {
                 "community_id": "legacy",
                 "title": "Legacy",
-                "listed": True,
+                "visibility": "public",
                 "category": "Fallback",
                 "invite_link": "https://t.me/legacy_invite",
             },
             {
                 "community_id": "private",
                 "title": "Private",
-                "listed": False,
-                "public_url": "https://t.me/private_group",
+                "visibility": "private",
+                "telegram_link": "https://t.me/private_group",
             },
         ]
     )
@@ -158,6 +173,8 @@ def test_useful_groups_publish_only_listed_public_permalinks(peers):
     chat = {
         "id": "grouped",
         "title": "Grouped",
+        "visibility": "public",
+        "link": "open",
         "url": "https://t.me/synthetic_public",
         "campuses": ["Campus", "Second campus"],
     }
@@ -168,7 +185,10 @@ def test_useful_groups_publish_only_listed_public_permalinks(peers):
             "kind": "campus",
             "chats": [chat],
         },
-        {"category": "Fallback", "chats": [{"id": "legacy", "title": "Legacy"}]},
+        {
+            "category": "Fallback",
+            "chats": [{"id": "legacy", "title": "Legacy", **PUBLIC}],
+        },
         {
             "category": "Projects",
             "group_id": "synthetic-b",
@@ -191,29 +211,37 @@ def test_useful_groups_publish_only_listed_public_permalinks(peers):
         "http://t.me/public_name",
     ):
         db.chat.update_one(
-            {"community_id": "grouped"}, {"$set": {"public_url": unsafe}}
+            {"community_id": "grouped"}, {"$set": {"telegram_link": unsafe}}
         )
         result = c.get("/api/peers/useful").json()
         assert result[0]["chats"] == [
             {
                 "id": "grouped",
                 "title": "Grouped",
+                "visibility": "public",
+                "link": "request",
                 "campuses": ["Campus", "Second campus"],
             }
         ]
-        assert "private" not in str(result)
+        assert "private" not in str(result) and "secret" not in str(result)
 
 
 def test_useful_other_defaults_translations_and_duplicate_labels(peers):
     c, db, uid, other = peers
     db.chat.insert_many(
         [
-            {"community_id": "u1", "title": "Unclassified", "listed": True},
-            {"community_id": "u2", "title": "Empty", "listed": True, "category": " "},
+            {"community_id": "u1", "title": "Unclassified", "visibility": "public"},
+            {
+                "community_id": "u2",
+                "title": "Empty",
+                "visibility": "public",
+                "category": " ",
+            },
             {
                 "community_id": "d1",
                 "title": "Default public",
-                "public_url": "https://t.me/default_public",
+                "visibility": "public",
+                "telegram_link": "https://t.me/default_public",
             },
             {
                 "community_id": "d2",
@@ -223,16 +251,17 @@ def test_useful_other_defaults_translations_and_duplicate_labels(peers):
             {
                 "community_id": "d3",
                 "title": "Default legacy invite",
-                "public_url": "https://t.me/+secret",
+                "listed": True,
+                "public_url": "https://t.me/default_legacy",
             },
             {
                 "community_id": "x",
                 "title": "Hidden",
-                "listed": False,
-                "public_url": "https://t.me/hidden_group",
+                "visibility": "private",
+                "telegram_link": "https://t.me/hidden_group",
             },
-            {"community_id": "g1", "title": "G1", "listed": True},
-            {"community_id": "g2", "title": "G2", "listed": True},
+            {"community_id": "g1", "title": "G1", "visibility": "public"},
+            {"community_id": "g2", "title": "G2", "visibility": "public"},
         ]
     )
     db.web_community_groups.insert_many(
@@ -254,32 +283,34 @@ def test_useful_other_defaults_translations_and_duplicate_labels(peers):
         "group_id": "a",
         "kind": "project",
         "names": {"ru": "Одинаково"},
-        "chats": [{"id": "g1", "title": "G1"}],
+        "chats": [{"id": "g1", "title": "G1", **PUBLIC}],
     }
-    assert by_id["b"]["chats"] == [{"id": "g2", "title": "G2"}]
+    assert by_id["b"]["chats"] == [{"id": "g2", "title": "G2", **PUBLIC}]
     other_group = by_id["other-communities"]
     assert other_group["category"] == "Other communities"
     assert other_group["names"]["ru"] and other_group["kind"] == "other"
     assert other_group["chats"] == [
-        {"id": "u1", "title": "Unclassified"},
-        {"id": "u2", "title": "Empty"},
+        {"id": "u1", "title": "Unclassified", **PUBLIC},
+        {"id": "u2", "title": "Empty", **PUBLIC},
         {
             "id": "d1",
             "title": "Default public",
+            "visibility": "public",
+            "link": "open",
             "url": "https://t.me/default_public",
         },
     ]
     assert "hidden" not in str(result).lower() and "secret" not in str(result)
 
 
-def test_useful_unset_listed_visible_only_to_current_members(peers):
+def test_useful_private_communities_visible_only_to_current_members(peers):
     c, db, uid, other = peers
     db.chat.insert_many(
         [
-            {"community_id": "m", "title": "Mine", "public_url": None},
+            {"community_id": "m", "title": "Mine"},
             {"community_id": "f", "title": "Former"},
             {"community_id": "n", "title": "Nonmember"},
-            {"community_id": "e", "title": "Opted out", "listed": False},
+            {"community_id": "e", "title": "Unlisted before", "listed": False},
         ]
     )
     db.community_membership.insert_many(
@@ -291,4 +322,7 @@ def test_useful_unset_listed_visible_only_to_current_members(peers):
         ]
     )
     result = c.get("/api/peers/useful").json()
-    assert [ch for g in result for ch in g["chats"]] == [{"id": "m", "title": "Mine"}]
+    assert [ch for g in result for ch in g["chats"]] == [
+        {"id": "m", "title": "Mine", **PRIVATE},
+        {"id": "e", "title": "Unlisted before", **PRIVATE},
+    ]
