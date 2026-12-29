@@ -10,3 +10,4 @@
 !frontend/*.ts
 !frontend/index.html
 !nginx.conf
+!nginx.campus.conf
