@@ -125,6 +125,79 @@ describe('app window', () => {
   })
 })
 
+describe('the Telegram back button', () => {
+  let press_: () => void
+  let post: ReturnType<typeof vi.fn>
+
+  beforeEach(async () => {
+    granted = true
+    window.Telegram = { WebApp: { initData: '', ready: vi.fn(), expand: vi.fn(), BackButton: { show: vi.fn(), hide: vi.fn(), onClick: handler => { press_ = handler }, offClick: vi.fn() } } }
+    await open('/mini/demo')
+    post = vi.spyOn(frame()!.contentWindow!, 'postMessage').mockImplementation(() => undefined) as never
+    await act(async () => { frame()!.dispatchEvent(new Event('load')) })
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  const tap = async (wait: number) => {
+    await act(async () => { press_() })
+    await act(async () => { vi.advanceTimersByTime(wait) })
+  }
+  const canGoBack = async (from = origin) => {
+    await send({ type: '21id:back-state', canGoBack: true }, from)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  }
+  const answer = async (from: string) => act(async () => {
+    window.dispatchEvent(new MessageEvent('message', { data: { type: '21id:back-handled' }, origin: from, source: frame()!.contentWindow }))
+  })
+
+  it('asks the app and stays open once the app has handled it', async () => {
+    await canGoBack()
+    await tap(100)
+    expect(post).toHaveBeenCalledWith({ type: '21id:back' }, origin)
+    await answer(origin)
+    await act(async () => { vi.advanceTimersByTime(2000) })
+    expect(frame()).not.toBeNull()
+  })
+
+  it('closes when the app does not answer in time, however often it is pressed', async () => {
+    await canGoBack()
+    await tap(300)
+    await tap(199)
+    expect(frame()).not.toBeNull()
+    await act(async () => { vi.advanceTimersByTime(1) })
+    expect(frame()).toBeNull()
+  })
+
+  it('ignores a state and an answer from another origin', async () => {
+    await canGoBack()
+    await tap(0)
+    await answer('https://evil.example')
+    await act(async () => { vi.advanceTimersByTime(500) })
+    expect(frame()).toBeNull()
+  })
+
+  it('closes at once when another origin claimed there is a page to go back to', async () => {
+    await canGoBack('https://evil.example')
+    await tap(0)
+    expect(post).not.toHaveBeenCalled()
+    expect(frame()).toBeNull()
+  })
+
+  it('forgets the state when the frame reloads', async () => {
+    await canGoBack()
+    await act(async () => { frame()!.dispatchEvent(new Event('load')) })
+    await tap(0)
+    expect(post).not.toHaveBeenCalled()
+    expect(frame()).toBeNull()
+  })
+
+  it('leaves the close button alone', async () => {
+    await send({ type: '21id:back-state', canGoBack: true }, origin)
+    await press('Close app')
+    expect(frame()).toBeNull()
+  })
+})
+
 describe('a page asked for by a widget', () => {
   it('launches at that page once, and refuses an answer for another origin', async () => {
     granted = true

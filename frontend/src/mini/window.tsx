@@ -15,6 +15,8 @@ import './mini.css'
 
 /** An app that has neither loaded nor said it is ready by now is reported as failed. */
 const loadLimit = 20_000
+/** How long an app has to take over the Back button before the window closes instead. */
+const backLimit = 500
 
 type Phase =
   | { kind: 'launching' }
@@ -64,6 +66,17 @@ export function MiniWindow({ app, account, student, close, from, closing, closed
   const probe = useRef<HTMLDivElement>(null)
   const data = useRef('')
   const sent = useRef(false)
+  // The origin of a page that can go back itself, and the wait for its answer.
+  const back = useRef('')
+  const unanswered = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const answered = useCallback(() => {
+    clearTimeout(unanswered.current)
+    unanswered.current = undefined
+  }, [])
+  const resetBack = useCallback(() => {
+    back.current = ''
+    answered()
+  }, [answered])
   // A widget may have asked for one page of this app.
   const [path] = useState(() => openPath(takeOpenPath(app.slug), app.url))
   // Only the newest launch may change the window.
@@ -146,6 +159,8 @@ export function MiniWindow({ app, account, student, close, from, closing, closed
       if (message.type === 'close') close()
       else if (message.type === 'open-link') setLink(message.url)
       else if (message.type === 'refresh') void refresh()
+      else if (message.type === 'back-state') back.current = message.canGoBack ? origin : ''
+      else if (message.type === 'back-handled') answered()
       else {
         setPhase(current => current.kind === 'running' ? { ...current, loaded: true } : current)
         // Launch data is single use, so a second "ready" (the app reloaded itself) gets a new one.
@@ -155,7 +170,10 @@ export function MiniWindow({ app, account, student, close, from, closing, closed
     }
     window.addEventListener('message', receive)
     return () => { active = false; window.removeEventListener('message', receive) }
-  }, [origin, app.id, account, locale, close, t])
+  }, [origin, app.id, account, locale, close, t, answered])
+
+  // Another frame starts with nothing to go back to.
+  useEffect(() => resetBack, [origin, resetBack])
 
   const waiting = phase.kind === 'running' && !phase.loaded
   useEffect(() => {
@@ -186,12 +204,19 @@ export function MiniWindow({ app, account, student, close, from, closing, closed
   }, [closing, closed, from])
 
   useEffect(() => {
-    const back = window.Telegram?.WebApp?.BackButton
-    if (!back) return
-    back.onClick(close)
-    back.show()
-    return () => { back.offClick(close); back.hide() }
-  }, [close])
+    const button = window.Telegram?.WebApp?.BackButton
+    if (!button) return
+    function press() {
+      if (!back.current) return close()
+      // A second press while waiting changes nothing: the first one still closes on time.
+      if (unanswered.current !== undefined) return
+      unanswered.current = setTimeout(close, backLimit)
+      frame.current?.contentWindow?.postMessage({ type: '21id:back' }, back.current)
+    }
+    button.onClick(press)
+    button.show()
+    return () => { button.offClick(press); button.hide(); answered() }
+  }, [close, answered])
 
   async function report(reason: string) {
     setBusy(true)
@@ -232,7 +257,7 @@ export function MiniWindow({ app, account, student, close, from, closing, closed
         agree={chosen => { void agree(chosen, phase.scopes) }} cancel={close} />}
       {phase.kind === 'running' && <iframe ref={frame} key={phase.attempt} title={app.name} src={phase.url} data-loaded={phase.loaded}
         sandbox="allow-scripts allow-same-origin allow-forms allow-popups" allow="" referrerPolicy="no-referrer"
-        onLoad={() => setPhase(current => current.kind === 'running' ? { ...current, loaded: true } : current)} />}
+        onLoad={() => { resetBack(); setPhase(current => current.kind === 'running' ? { ...current, loaded: true } : current) }} />}
     </div>
     <div ref={probe} className="mini-probe" aria-hidden />
     {link && <Dialog title={t('Open this link?')} close={() => setLink('')}>
