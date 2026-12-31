@@ -13,7 +13,7 @@ For a production release follow [ops/deploy](../ops/deploy/README.md).
 5. For local work run `uv run python -m scripts.run_local [--port 8000]` and `cd frontend && npm run dev`. Every address defaults to this machine, `.env` files are not read, and it does not start while a setting names another host; `--allow-host HOST` permits one on purpose. Plain `uvicorn web21.main:app --no-access-log` keeps the production defaults. Real Telegram sign-in needs HTTPS and a domain registered in BotFather.
 6. In Docker, attach Hydra and auth-api (port 8000) to the external network `21id`, and run `docker network create 21id-internal` for the [mini-app host](mini-apps.md#runtime-api). Then `docker compose up -d --build`. End TLS in front of `127.0.0.1:8080`, keep the original path and limit requests by the real client address.
 
-Redis, SMTP with STARTTLS and `OTP_KEY` (a separate secret of at least 32 characters, the same on every replica) are needed for email codes. Hydra needs PKCE enforcement and public and pairwise subjects: [auth-api deployment](https://github.com/21id/auth-api/blob/main/docs/deployment.md).
+Redis, SMTP with STARTTLS and `OTP_KEY` (a separate secret of at least 32 characters, the same on every replica) are needed for email codes. Hydra needs PKCE enforcement and public and pairwise subjects: `docs/deployment.md` in the [auth-api repository](https://github.com/21id/auth-api).
 
 ## Mongo permissions
 
@@ -120,6 +120,7 @@ Before approving an app check who owns the domain, the callback and the scopes. 
 
 - **Email.** A six-digit code goes only to the school mailbox of the nickname: five tries in five minutes, in the same browser. A wrong code answers `400 email_code_invalid` with `attempts_left` (0 means request a new one); a code with no tries or time left answers `410 email_code_expired`. A new student waits until the bot worker has checked School 21.
 - **Telegram** is optional. A one-use link of three minutes attaches an existing account through @id_21bot.
+- **Sign in with Telegram** uses a link to the bot (`BOT_USERNAME`), so the bot must be running and share the portal's database. The request lives five minutes until it is answered in the bot and ten more for the email code, in `web_telegram_signins` (TTL index; the portal role needs read and write, the bot role too). Pressing the matching number only hands over a nickname, linked or not: the school email code must prove it (the message names the device and time). Signing in connects nothing: the student is then offered "Connect Telegram?" for five minutes, which never replaces a link or takes it from another student. A second Telegram account opening the same link makes the request unusable. The holder of the connected Telegram has a separate budget of 10 codes a day, so strangers who spend the nickname's cannot lock the student out. The bot's "This was not me" queues `web_signin_revocations`. From the student's connected Telegram (decided at sign-in) it signs the account out everywhere, ends app and command-line access and takes back what was added since; from any other it ends only the session that request opened and what that session added. The portal retries until done (look for "A sign-in was not undone yet" in its log), and then the bot says so. The bot role needs write on `web_logins`, `web_devices`, `web_handoffs` and `web_signin_revocations`; the portal role needs read and write on the last. Limits: 10 requests per browser and 60 per address (more on campus) in ten minutes, and 10 opened per Telegram account. The Telegram widget, and so the BotFather domain, is still needed to confirm identity.
 - **QR.** A student opens a code of the sign-in page with the scanner, from an image or by link. It lives 120 seconds and signs in only the device that shows it. The QR on a student card is a public profile link and cannot approve a sign-in.
 - **Passkey on a phone.** The portal's own sign-in page shows a two-minute code for a phone that has a passkey. Both devices must use the same HTTPS address.
 - **Face ID** is off by default. Its head movements are **not a validated protection against recordings or masks**. Read [camera sign-in](camera-sign-in.md) before turning it on.
@@ -149,3 +150,55 @@ cd frontend && npm run lint && npm test && npm run build
 ```
 
 With `TEST_MONGO_URI` of a disposable replica set the concurrency tests run too; they create and drop their own database. CI also builds both images and runs CodeQL.
+
+## Account deletion and backups
+
+Deletion removes data from the live database, the bucket and Redis. Older backups still hold it until they expire: keep database and bucket backups for a fixed, short period, and turn on expiry for old object versions if the bucket is versioned.
+
+A finished request keeps only its dates, its source and a hash of the old record id. After restoring a backup, repeat the deletions before the portal and the bot are opened to students:
+
+```
+python -m web21.account_deletion ledger > ledger.json   # before the restore, from the current database
+python -m web21.account_deletion replay ledger.json     # after the restore
+```
+
+Keep a current copy of the ledger with the backups, in case the current database is lost. The running portal then erases the queued accounts. Requests that were still waiting at the time of the backup come back as they were; compare them with the current `account_deletions` collection and cancel those the students had cancelled.
+
+The portal role needs delete rights on every collection listed in `INVENTORY` in `web21/account_deletion.py`, and the storage key needs delete rights on the bucket.
+
+## Stuck deletions
+
+A request must finish within a day of becoming due. The portal checks every 30 seconds: it logs an error, mails the global administrators once a day (needs SMTP) and marks the request `stuck` in administration. To check by hand (exit status 1 means something is stuck):
+
+```
+python -m web21.account_deletion stuck
+```
+
+`error_code` and `steps` show where it stopped. `deletion_blocked`: the student became an owner again during the wait. `bot` `waiting`: the bot is down or cannot reach Telegram. Otherwise fix the named service and retry the request.
+
+## Data of removed hosted apps
+
+Withdrawing a hosted app, or deleting its owner's account, asks the app host to erase it (`DELETE /internal/apps/{id}`) and repeats until the host confirms. The app stays in `retired_apps` until then, and the owner's deletion is not finished.
+
+`python -m web21.account_deletion stuck` also lists apps not erased after a day. Usually the host is down or `MINI_HOST_URL` / `HOST_INTERNAL_TOKEN` are wrong. Host backups hold the data until they expire. Only a row with `manual: true` (an app id the host cannot accept) needs work by hand: remove the app's data on the host, then delete the row from `retired_apps`.
+
+## Card photo leftovers and export files
+
+Run once after the release, then whenever wanted. It touches only `profiles/print/`: print portraits older than 7 days that no record in the database names. It lists them; `--apply` deletes and prints each deleted key.
+
+```
+python -m web21.account_deletion orphan-photos
+python -m web21.account_deletion orphan-photos --apply
+```
+
+If more than a fifth of the old portraits look unused, it stops and asks for `--apply --confirm <exact number>`. Check the list and that the command points at the right database first: against an empty or wrong database every portrait looks unused.
+
+Export files are removed by the portal when their link expires. Also give the bucket a lifecycle rule that expires `exports/` after 1 day, for files a stopped process left behind.
+
+## Pauses that follow a deleted account
+
+An administrator's sending pause or a student's own pause follows a re-registration for at most about six months (180 days, to the start of the next month), also when it had no end. It is removed when it ends.
+
+## Terminal room grants (smart-device)
+
+The terminals keep room grants with the student's nickname and no end date, and the portal cannot see them. When a deletion is requested (administration shows the nickname until it completes), remove that nickname's grants in the smart-device administration. Also review its grants from time to time for students who no longer use 21ID.

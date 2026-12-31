@@ -79,7 +79,7 @@ boolean or number. Secrets are set in Dokploy only.
 | auth-api | `TRUSTED_PROXIES` | Proxy CIDRs, see below. Required: auth-api does not start in staging or production without it. |
 | Hydra | `SERVE_PUBLIC_CORS_ALLOWED_ORIGINS` | `https://docs.21id.uz` (replaces the old list). Keep the other `SERVE_PUBLIC_CORS_*` values from auth-api's `docs/deployment.md`. |
 | web-app | `TELEGRAM_BOT_ID` | The bot's public number (the part of the token before the colon), for the Telegram sign-in button. Not a secret. |
-| auth-api | `GEOIP_DATABASE_PATH` | Optional `.mmdb` file, mounted read-only. |
+| auth-api, web-app | `GEOIP_DATABASE_PATH` | Optional `.mmdb` city database, the same file for both, mounted read-only. See [GeoIP database](#geoip-database). |
 | auth-api | `FACE_SIGNIN_ENABLED` | `false`; must match web `FACE_ENABLED`. |
 | auth-api | `DOCS_CLIENT_ID` | `21id-docs`; same value as web-app. |
 | auth-api | `LIMIT_TARGET_STARTS`, `KNOWN_SOURCE_SECONDS` | Sign-in limits; defaults `10`, `2592000`. |
@@ -101,6 +101,15 @@ must trust that network; with it empty, every visitor shares one address and one
 
 Check: sign in from a phone on mobile data; the Telegram request must show that phone's IP, not
 a `10.`, `172.` or `192.168.` address.
+
+## GeoIP database
+
+Sign-in messages say approximately where a request comes from. The database is not in the
+repositories or the images: the operator downloads a MaxMind-format city database (for example
+MaxMind GeoLite2 City or DB-IP City Lite) under its own licence, which may require attribution,
+keeps it on the server and mounts it read-only into auth-api and web-api. Lookups are local; no
+address is sent anywhere. To update it, replace the file (monthly is enough) and restart both
+services. A missing or broken file only removes the place from the messages.
 
 ## Public bridge routes
 

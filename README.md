@@ -17,7 +17,7 @@ Latest releases are created from the _main branch_.
 
 You can find our plans for the future releases, needed fixes, mentioned bugs and 
 other things in the repository
-[Project section](https://github.com/orgs/21id/projects/3)
+[Issues](https://github.com/21id/web-app/issues)
 
 
 ## Contact us
@@ -25,3 +25,7 @@ other things in the repository
 - [21ID GitHub Organization](https://github.com/21id)
 - [Emil aka. lunnaholy (kristana)](https://t.me/lunnaholy)
 - [Aleksey aka. megaplov aka. (daemonpr)](https://t.me/megaplov)
+
+## License
+
+[MIT](./LICENSE). Not covered: the 21ID and School 21 names, logos and card artwork, and third-party fonts and images, which keep their own terms.
