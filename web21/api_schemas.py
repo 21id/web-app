@@ -208,6 +208,9 @@ class MiniContent(Shape):
     slug: str = Field(description="Short name")
     scopes: list[str] = Field(description="Permissions of the mini-app")
     scope_reasons: dict[str, str] | None = Field(description="Why each is needed")
+    optional_scopes: list[str] = Field(
+        description="Permissions a student may decline; the rest are required"
+    )
 
 
 class MiniChange(MiniContent):
@@ -411,6 +414,7 @@ _MINI = {
         "slug": "rooms",
         "scopes": ["openid"],
         "scope_reasons": {},
+        "optional_scopes": [],
         "change": None,
         "status": "draft",
         "review_reason": "",

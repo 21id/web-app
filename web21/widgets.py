@@ -602,10 +602,12 @@ def consent_state(db, app, content, user_id):
     needed = set(content["scopes"]) - mini_apps.NO_CONSENT
     if not content.get("data"):
         return "none"
-    asked = mini_apps.required_scopes(app["mini"])
-    if not asked:
+    if not mini_apps.consent_scopes(app["mini"]):
         return "none"
-    answered = asked <= mini_apps.consented(db, app["_id"], user_id)
+    answered = mini_apps.answered(
+        app["mini"],
+        db.mini_consents.find_one({"app_id": app["_id"], "user_id": user_id}),
+    )
     allowed = needed <= mini_apps.allowed_scopes(db, app["_id"], user_id)
     return "granted" if answered and allowed else "required"
 

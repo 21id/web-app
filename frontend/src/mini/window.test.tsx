@@ -82,6 +82,22 @@ describe('consent', () => {
     expect(frame()).not.toBeNull()
   })
 
+  it('lists required permissions without a box and grants them in one action', async () => {
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      const path = url.split('?')[0]
+      calls.push({ path, method: init.method!, body: init.body ? JSON.parse(init.body as string) : undefined })
+      if (path === '/api/mini-apps') return json(200, { items: [app] })
+      if (path.endsWith('/consent')) { granted = true; return json(204, null) }
+      return granted ? json(200, { url: app.url, data: 'signed' }) : json(409, { code: 'consent_required', scopes: [{ ...scope, locked: true }] })
+    })
+    await open('/mini/demo')
+    expect(host.querySelector('.consent-required')?.textContent).toContain('Comes with the app')
+    expect(host.querySelector('input[name=scope]')).toBeNull()
+    await press('Allow and open')
+    expect(calls.find(call => call.path.endsWith('/consent'))).toMatchObject({ body: { scopes: ['email'], asked: ['email'] } })
+    expect(frame()).not.toBeNull()
+  })
+
   it('cancel closes the window without granting', async () => {
     await open('/mini/demo')
     await press('Cancel')
