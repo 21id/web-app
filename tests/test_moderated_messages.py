@@ -24,7 +24,7 @@ from web21.sessions import now
 
 from .test_api import client as client
 from .test_login import signed
-from .test_mini_apps import World
+from .test_mini_apps import World, admin
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_MONGO_URI"), reason="Requires a real MongoDB"
@@ -516,3 +516,120 @@ def test_a_real_tribe_is_accepted_with_a_cold_cache(world, monkeypatch):
     assert submit("Otters").status_code == 200
     unknown = submit("otters")
     assert unknown.status_code == 404 and unknown.json()["code"] == "audience_empty"
+
+
+def admin_ask(world, key, session, method, params=None):
+    return ask(world, key, session, "admin_" + method, params)
+
+
+def admin_calls(message):
+    return (
+        ("list", {}),
+        ("update", {"id": message, "text": "Changed", "revision": 0}),
+        ("delete", {"id": message, "revision": 0}),
+    )
+
+
+def test_only_a_global_administrator_of_a_granted_app_moderates(world):
+    author = add_student(world.db, SECRET)
+    key, session = moderated_app(world)
+    message = deliver(world, key, author)
+
+    def refused(app_id, token, code):
+        for method, params in admin_calls(message):
+            answer = admin_ask(world, app_id, token, method, params)
+            assert answer.status_code == 403 and answer.json()["code"] == code
+            assert SECRET not in answer.text and "Guess me" not in answer.text
+
+    # An ordinary student, and the app's own administrator, are not enough.
+    app.state.settings.global_admin_ids = str(ObjectId())
+    refused(key, session, "admin_required")
+    world.db.web_apps.update_one(
+        {"_id": key}, {"$set": {"owner": world.me, "manager_ids": [world.me]}}
+    )
+    refused(key, session, "admin_required")
+    admin(world)
+    world.db.web_apps.update_one({"_id": key}, {"$set": {"special_scopes": []}})
+    refused(key, session, "insufficient_scope")
+    assert world.db.moderated_messages.find_one()["text"] == "Guess me"
+    assert not world.db.admin_audit.count_documents({})
+
+
+def test_a_moderator_edits_and_removes_only_its_apps_items(world):
+    admin(world)
+    author = add_student(world.db, SECRET)
+    key, session = moderated_app(world)
+    other, other_session = moderated_app(world)
+    message = deliver(world, key, author)
+    for method, params in admin_calls(message)[1:]:
+        missing = admin_ask(world, other, other_session, method, params)
+        assert missing.status_code == 404 and "Guess me" not in missing.text
+    assert admin_ask(world, other, other_session, "list").json()["items"] == []
+
+    listed = admin_ask(world, key, session, "list", {"q": "guess"}).json()["items"]
+    assert [(i["id"], i["author"], i["revision"]) for i in listed] == [
+        (message, {"nickname": SECRET}, 0)
+    ]
+    assert admin_ask(world, key, session, "list", {"q": ".*"}).json()["items"] == []
+    change = {"id": message, "text": "Kinder words", "revision": 0}
+    item = admin_ask(world, key, session, "update", change).json()
+    assert (item["text"], item["edited"], item["revision"]) == ("Kinder words", True, 1)
+    for method, params in (("update", change), ("delete", {**change, "text": None})):
+        params = {k: v for k, v in params.items() if v is not None}
+        stale = admin_ask(world, key, session, method, params)
+        assert stale.status_code == 409 and stale.json()["code"] == "revision_changed"
+    seen = ask(world, key, session, "received").json()["items"][0]
+    assert seen["text"] == "Kinder words" and seen["edited"] is True
+    assert "author" not in seen
+
+    for status in ("approved", "sending"):
+        world.db.moderated_messages.update_one(
+            {"_id": message}, {"$set": {"status": status}}
+        )
+        for method, params in admin_calls(message)[1:]:
+            busy = admin_ask(world, key, session, method, {**params, "revision": 1})
+            assert busy.status_code == 409 and busy.json()["code"] == "busy"
+    world.db.moderated_messages.update_one(
+        {"_id": message}, {"$set": {"status": "sent"}}
+    )
+    removal = {"id": message, "revision": 1}
+    assert admin_ask(world, key, session, "delete", removal).json() == {"ok": True}
+    assert ask(world, key, session, "received").json()["items"] == []
+    guess = {"id": message, "nickname": SECRET}
+    assert ask(world, key, session, "guess", guess).status_code == 404
+    row = world.db.moderated_messages.find_one({"_id": message})
+    assert (row["status"], row["text"]) == ("removed", "")
+    again = admin_ask(world, key, session, "update", {**change, "revision": 2})
+    assert again.json()["code"] == "not_editable"
+    trail = repr(list(world.db.admin_audit.find())) + repr(
+        list(world.db.security_events.find())
+    )
+    for word in ("moderated.list", "moderated.update", "moderated.delete"):
+        assert word in trail
+    assert "Kinder words" not in trail and "Guess me" not in trail
+
+
+def test_a_removed_tree_item_leaves_the_wall_and_the_author_sees_why(world):
+    admin(world)
+    add_student(world.db, SECRET)
+    key, session = moderated_app(world)
+    first = body(audience={"type": "tree"}, text="A wish")
+    message = ask(world, key, session, "submit", first).json()["id"]
+    long = {"id": message, "text": "x" * 201, "revision": 0}
+    assert admin_ask(world, key, session, "update", long).status_code == 422
+    change = {**long, "text": "A better wish"}
+    assert admin_ask(world, key, session, "update", change).status_code == 200
+    # The author's retry is still the same submission.
+    assert ask(world, key, session, "submit", first).json()["id"] == message
+    mine = ask(world, key, session, "mine").json()["items"][0]
+    assert mine["edited"] is True and mine["text"] == "A better wish"
+    world.db.moderated_messages.update_one(
+        {"_id": message}, {"$set": {"status": "sent", "decided_at": now()}}
+    )
+    assert ask(world, key, session, "wall").json()["items"][0]["edited"] is True
+    removal = {"id": message, "revision": 1}
+    assert admin_ask(world, key, session, "delete", removal).status_code == 200
+    assert ask(world, key, session, "wall").json()["items"] == []
+    mine = ask(world, key, session, "mine").json()["items"][0]
+    assert (mine["status"], mine["text"]) == ("removed", "")
+    assert ask(world, key, session, "submit", first).json()["id"] == message

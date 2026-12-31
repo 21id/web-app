@@ -37,6 +37,7 @@ from . import (
     students,
     widget_state,
 )
+from .administration import global_role
 from .developers import DOCS_FRESH, Problem
 from .onboarding import digest
 from .platform_auth import introspect, require_manager, scopes_of
@@ -469,6 +470,21 @@ ID_METHODS: dict[str, tuple] = {
             ("received", moderated_messages.Listing, moderated_messages.received),
             ("guess", moderated_messages.Guess, moderated_messages.guess),
             ("wall", moderated_messages.Listing, moderated_messages.wall),
+            (
+                "admin_list",
+                moderated_messages.AdminListing,
+                moderated_messages.admin_list,
+            ),
+            (
+                "admin_update",
+                moderated_messages.AdminUpdate,
+                moderated_messages.admin_update,
+            ),
+            (
+                "admin_delete",
+                moderated_messages.AdminDelete,
+                moderated_messages.admin_delete,
+            ),
         )
     },
 }
@@ -657,6 +673,11 @@ def identity(ctx, method, params):
     )
     if revoked or scope not in ctx.scopes:
         raise insufficient(scope)
+    # An app's own list of administrators is not enough for other students' words.
+    if method.startswith("moderated.admin_") and not global_role(
+        ctx.state, ctx.user["_id"]
+    ):
+        raise Problem(403, "admin_required", "Global administrators only")
     return handler(ctx, parsed(model, params))
 
 
