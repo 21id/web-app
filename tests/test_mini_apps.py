@@ -862,7 +862,10 @@ def test_school_call_without_data_returns_null(world, monkeypatch):
     assert (response.status_code, response.json()) == (200, None)
 
 
-def test_runtime_limits_and_unknown_methods(world):
+def test_runtime_limits_and_unknown_methods(world, monkeypatch):
+    # The limits count per clock minute; the calls below must not straddle two.
+    started = mini_runtime.time.time()
+    monkeypatch.setattr(mini_runtime.time, "time", lambda: started)
     key = world.app()
     logs = world.db.mini_api_logs
 
