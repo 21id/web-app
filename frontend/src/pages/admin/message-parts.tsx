@@ -1,3 +1,4 @@
+import { AppWindow, ArrowUpRight, Sticker } from 'lucide-react'
 import { pickText, chooseCampus, toggle } from '../../api-admin'
 import type { Audience, MessageButton, MessageLang, Parallel, StudentFacets, Texts } from '../../api-admin'
 import { CampusEmblem } from '../../components/campus-emblem'
@@ -47,7 +48,7 @@ export function AudiencePicker({ audience, facets, disabled, change }: { audienc
 }
 
 /** How the bot's message will look in the chat. */
-export function TelegramPreview({ texts, button, lang }: { texts: Texts; button: MessageButton | null; lang: MessageLang }) {
+export function TelegramPreview({ texts, buttons, lang }: { texts: Texts; buttons: MessageButton[][]; lang: MessageLang }) {
   const t = useT()
   const text = pickText(texts, lang)
   return <div className="telegram" aria-label={t('Preview')}>
@@ -55,7 +56,14 @@ export function TelegramPreview({ texts, button, lang }: { texts: Texts; button:
     <div className="telegram-chat">
       {text ? <div className="telegram-bubble"><p>{text}</p><time aria-hidden>12:00</time></div>
         : <p className="telegram-empty">{t('Write a message to see it here.')}</p>}
-      {text && button?.url && <span className="telegram-button">{pickText(button.labels, lang) || t('Button label')}</span>}
+      {text && buttons.map((row, index) => <div key={index} className="telegram-row">{row.map((button, column) => {
+        const Kind = button.type === 'web_app' ? AppWindow : ArrowUpRight
+        return <span key={column} className="telegram-button" data-style={button.style}>
+          {button.icon_custom_emoji_id && <Sticker size={14} aria-label={t('Custom emoji')} />}
+          <span>{pickText(button.labels, lang) || t('Button label')}</span>
+          <Kind className="telegram-kind" size={11} aria-hidden />
+        </span>
+      })}</div>)}
     </div>
     {text && !texts[lang] && <p className="muted">{t('No text in this language. Students see the text shown here.')}</p>}
   </div>

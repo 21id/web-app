@@ -9,7 +9,9 @@ import { useConfirm } from '../../components/use-confirm'
 import { StudentActivity, StudentSignIns } from './sign-ins'
 import { EditProfile, StudentControls } from './student-edit'
 import { Access, Notes, Reports, Security, StudentCards, StudentCommunities, StudentMessages } from './student-tabs'
+import { InvitationAndCodes } from './invitation'
 import { Failure, Form, Loaded, Pager, useAction, useResource, useSearchState, when, words } from './shared'
+import { StartDeletion } from './deletions'
 
 type Filters = Record<typeof studentFilterKeys[number], string>
 
@@ -178,7 +180,7 @@ export function StudentActions({ account, student, done }: { account: string; st
 
 const studentTabs = [
   ['overview', 'Overview'], ['sign-ins', 'Sign-ins'], ['activity', 'Activity'], ['security', 'Security'], ['access', 'Apps and access'],
-  ['communities', 'Communities'], ['messages', 'Messages'], ['cards', 'Cards'], ['notes', 'Notes'],
+  ['communities', 'Communities'], ['messages', 'Messages'], ['invitation', 'Invitation and codes'], ['cards', 'Cards'], ['notes', 'Notes'],
 ] as const
 type StudentTab = typeof studentTabs[number][0]
 
@@ -229,6 +231,7 @@ export function StudentPage({ account, id }: { account: string; id: string }) {
         <EditProfile account={account} student={student} done={resource.reload} />
         <StudentControls account={account} student={student} done={resource.reload} />
         <StudentActions account={account} student={student} done={resource.reload} />
+        <StartDeletion account={account} id={student.id} nickname={student.nickname} />
         <Reports account={account} id={student.id} />
       </div>}
       {tab === 'sign-ins' && <StudentSignIns account={account} id={student.id} keep={keep} />}
@@ -237,6 +240,7 @@ export function StudentPage({ account, id }: { account: string; id: string }) {
       {tab === 'access' && <Access account={account} id={student.id} />}
       {tab === 'communities' && <StudentCommunities account={account} id={student.id} />}
       {tab === 'messages' && <StudentMessages account={account} id={student.id} />}
+      {tab === 'invitation' && <InvitationAndCodes key={student.id} account={account} student={student} />}
       {tab === 'cards' && <StudentCards account={account} id={student.id} nickname={student.nickname} />}
       {tab === 'notes' && <Notes account={account} id={student.id} />}
     </>}</Loaded>

@@ -12,7 +12,7 @@ import { SignInLog } from './sign-ins'
 import { EditProfile } from './student-edit'
 
 const message: Broadcast = {
-  id: 'm1', title: 'Exam week', texts: { en: 'Good luck' }, button: null,
+  id: 'm1', title: 'Exam week', texts: { en: 'Good luck' }, buttons: [],
   audience: { campuses: [], waves: [], parallels: [] }, is_default: false, position: null, status: 'draft',
   created_by: 'boss', created_at: '2026-01-02T03:00:00Z', started_at: null, finished_at: null, revision: 3,
   counts: { total: 0, delivered: 0, failed: 0, blocked: 0 },

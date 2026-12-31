@@ -80,7 +80,7 @@ describe('Telegram', () => {
     login((_options, done) => done(answer))
     routes['GET /config'] = { telegram_bot_id: '42' }
     const signIn = vi.fn(async () => undefined)
-    await show(<TelegramLogin signIn={signIn} />)
+    await show(<TelegramLogin label="Sign in with Telegram" signIn={signIn} />)
     await click('Sign in with Telegram')
     await shows('Telegram sign-in was cancelled.')
     answer = { id: 1 }
@@ -89,7 +89,7 @@ describe('Telegram', () => {
     const open = window.open
     window.open = () => null
     login(() => { window.open('x') })
-    await show(<TelegramLogin key="2" signIn={signIn} />)
+    await show(<TelegramLogin key="2" label="Sign in with Telegram" signIn={signIn} />)
     await until(() => !button('Sign in with Telegram').disabled, 'ready')
     await click('Sign in with Telegram')
     await shows('Allow pop-ups for this site, then try again.')
@@ -97,15 +97,13 @@ describe('Telegram', () => {
     reset()
   })
 
-  it('hides or explains itself when it is not set up', async () => {
+  it('hides or explains itself when it cannot be used', async () => {
     login(() => undefined)
     routes['GET /config'] = {}
-    await show(<TelegramLogin signIn={vi.fn()} />)
+    await show(<TelegramLogin label="Sign in with Telegram" signIn={vi.fn()} />)
     expect(find('Sign in with Telegram')).toBeUndefined()
-    await show(<TelegramLogin key="2" primary signIn={vi.fn()} />)
-    await shows('This way to sign in is unavailable right now.')
     routes['GET /config'] = offline()
-    await show(<TelegramLogin key="3" signIn={vi.fn()} />)
+    await show(<TelegramLogin key="3" label="Sign in with Telegram" signIn={vi.fn()} />)
     await shows('Telegram login is unavailable.')
     reset()
   })
@@ -125,7 +123,7 @@ describe('Telegram', () => {
 
 describe('the hosted sign-in methods', () => {
   const view = (method: 'email' | 'face' | 'passkey' | 'id_card' | 'telegram', extra: object = {}) =>
-    <SignIn method={method} challenge="c h" appName="Lunch" signIn={vi.fn()} complete={vi.fn(async () => undefined)} error="" waiting={false} {...extra} />
+    <SignIn method={method} challenge="c h" appName="Lunch" complete={vi.fn(async () => undefined)} error="" {...extra} />
 
   it('signs in with a school email code', async () => {
     history.replaceState(null, '', '/signin#nickname=neo')
@@ -156,11 +154,9 @@ describe('the hosted sign-in methods', () => {
     await shows('This way to sign in is unavailable right now.')
   })
 
-  it('shows the offered button, or that it is signing in', async () => {
-    await show(view('passkey', { hardware: true }))
+  it('shows the offered button, or why it cannot', async () => {
+    await show(view('passkey', { hardware: true, error: 'Refused' }))
     expect(find('Sign in with a passkey')).toBeTruthy()
-    await show(view('passkey', { waiting: true, error: 'Refused' }))
-    await shows('Signing in…')
     await shows('Refused')
   })
 })

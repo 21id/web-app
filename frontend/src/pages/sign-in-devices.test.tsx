@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { button, click, dialog, field, find, fire, held, offline, page, refusal, reply, routes, sent, setup, settle, show, shows, submit, type, until, writes } from '../../test/harness'
-import { choose, fakeCamera, fakeCanvas, fakeImages, fakePasskeys, FakeStream } from '../../test/media'
+import { choose, fakeCamera, fakeCanvas, fakeImages, fakePasskeys, FakeStream, noCamera } from '../../test/media'
 import { HardwareDevices, HardwareLogin } from './hardware'
 import { ScanPage } from './scan'
 
@@ -12,6 +12,7 @@ vi.mock('jsqr', () => ({ default: decode }))
 setup()
 
 const token = 'a'.repeat(43)
+const publicUrl = 'https://21id.uz/neo'
 const options = { ceremony: 'c1', publicKey: {} }
 const poll = () => settle(1850)
 
@@ -143,7 +144,7 @@ async function approve(preview: object = request, hardware = false) {
   history.replaceState(null, '', `/scan#${token}`)
   routes['GET /auth/scopes'] = scopeList
   routes['POST /qr/preview'] = preview
-  await show(<ScanPage account="a1" nickname="neo" hardware={hardware} />)
+  await show(<ScanPage account="a1" nickname="neo" hardware={hardware} publicUrl={publicUrl} />)
 }
 
 describe('approving a sign-in by QR code', () => {
@@ -223,7 +224,7 @@ describe('approving a sign-in by QR code', () => {
     await shows('Return to the other device to continue in the portal.')
     await click('Scan another code')
     await approve({ ...request, purpose: 'portal_passkey' })
-    await show(<ScanPage key="again" account="a1" nickname="neo" />)
+    await show(<ScanPage key="again" account="a1" nickname="neo" publicUrl={publicUrl} />)
     await shows('Passkey sign-in is unavailable')
   })
 })
@@ -233,7 +234,7 @@ describe('getting the code onto this device', () => {
     history.replaceState(null, '', url)
     routes['GET /auth/scopes'] = () => reply(500)
     routes['POST /qr/preview'] = request
-    await show(<ScanPage account="a1" nickname="neo" />)
+    await show(<ScanPage account="a1" nickname="neo" publicUrl={publicUrl} />)
   }
 
   it('accepts only a 21ID link, pasted or arriving in the address', async () => {
@@ -279,8 +280,65 @@ describe('getting the code onto this device', () => {
     expect(stream.stopped).toBe(true)
   })
 
+  it.each([
+    ['NotAllowedError', 'Camera access was denied.'],
+    ['NotFoundError', 'No camera found.'],
+    ['NotReadableError', 'Unable to open the camera.'],
+  ])('explains a %s from the camera', async (name, message) => {
+    fakeCamera(async () => { throw new DOMException('x', name) })
+    await open()
+    await click('Open camera')
+    await shows(message)
+  })
+
+  it('says when the page cannot ask for a camera', async () => {
+    vi.stubGlobal('isSecureContext', false)
+    await open()
+    await click('Open camera')
+    await shows('The camera needs a secure (HTTPS) connection.')
+    await click('Stop camera')
+    vi.stubGlobal('isSecureContext', true)
+    noCamera()
+    await click('Open camera')
+    await shows('This app can’t use the camera.')
+  })
+
+  it('releases the camera when stopped and shows the student’s own QR', async () => {
+    const stream = new FakeStream()
+    fakeCamera(async () => stream)
+    fakeCanvas()
+    decode.mockReturnValue(null)
+    await open()
+    await click('Open camera')
+    await until(() => Boolean(document.querySelector('video')?.srcObject), 'streaming')
+    await click('Show my QR')
+    expect(stream.stopped).toBe(true)
+    expect(dialog()?.querySelector('a')?.getAttribute('href')).toBe(publicUrl)
+  })
+
+  it('falls back to the in-app camera when Telegram’s scanner throws, and offers it by hand', async () => {
+    const stream = new FakeStream()
+    const camera = fakeCamera(async () => stream)
+    fakeCanvas()
+    decode.mockReturnValue({ data: 'https://elsewhere.example' })
+    const popup = vi.fn()
+    Object.assign(window, { Telegram: { WebApp: { initData: 'x', isVersionAtLeast: () => true, showScanQrPopup: popup } } })
+    await open()
+    expect(camera).not.toHaveBeenCalled()
+    popup.mockImplementation(() => { throw new Error('WebAppMethodUnsupported') })
+    await click('Scan QR code')
+    // Camera values pass the same check as Telegram's.
+    await until(() => page().includes('This is not a 21ID sign-in QR code'), 'read by the fallback')
+    expect(stream.stopped).toBe(true)
+    decode.mockReturnValue({ data: `${location.origin}/scan#${token}` })
+    await click('Use in-app camera')
+    await until(() => page().includes('Approve sign-in?'), 'opened by hand')
+    expect(camera).toHaveBeenCalledTimes(2)
+    delete (window as { Telegram?: unknown }).Telegram
+  })
+
   it('explains a camera that does not open and can be stopped', async () => {
-    fakeCamera(async () => { throw new Error('denied') })
+    fakeCamera(async () => { throw new Error('broken') })
     await open()
     await click('Open camera')
     await shows('Unable to open the camera.')

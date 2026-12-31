@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { ArrowLeft, BadgeCheck, Camera, ChevronRight, Fingerprint, Globe, Link2, MessageCircle, Pencil, Phone, ScanFace, Send, Settings, Smartphone } from 'lucide-react'
+import { Database, ArrowLeft, BadgeCheck, Camera, ChevronRight, Fingerprint, Globe, Link2, MessageCircle, Pencil, Phone, ScanFace, Send, Settings, Smartphone } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { api } from '../api'
 import type { Save, Student } from '../api'
@@ -115,6 +115,7 @@ export function ProfilePage({ student, save, reload, busy, error, faceAvailable,
           <LinkRow href={settingsHref('security')} icon={Smartphone} title={t('Devices')} detail={t('Signed in: {count}', { count: student.devices.length })} />
         </ul>
       </Panel>
+      <Panel title={t('Your data and account')}><ul className="todo"><LinkRow href={`${settingsHref('apps')}#data`} icon={Database} title={t('Data and account')} detail={t('Download your data or delete your account')} /></ul></Panel>
       <Panel><ul className="todo"><LinkRow href={settingsHref('preferences')} icon={Settings} title={t('Settings')} detail={t('Language, theme, accounts and apps')} /></ul></Panel>
     </div>
     {editing && <Dialog title={t('Personal information')} close={() => setEditing(false)}><form className="form" onSubmit={update}>

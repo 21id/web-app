@@ -1,6 +1,6 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { ExternalLink, Globe2, Info, RotateCw } from 'lucide-react'
+import { Globe2, Info, RotateCw } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { api } from '../api'
 import type { Student } from '../api'
@@ -10,6 +10,7 @@ import { settingsHref } from '../settings-routes'
 import { CardArtwork, cardCode, CardFront, cardNames, CardPortrait, CardValue, missing } from './card-front'
 import type { IssuedCard } from './card-front'
 import { PhysicalCard } from './card-order'
+import { PublicQrDialog } from '../components/public-qr-dialog'
 import { useT } from '../i18n'
 import './card.css'
 
@@ -141,7 +142,6 @@ export function CardPage({ student, reload }: { student: Student; reload: () => 
   const [shareOpen, setShareOpen] = useState(false)
   const [verificationInfo, setVerificationInfo] = useState(false)
   const publicUrl = student.public_profile.url
-  const publish = <a className="button primary" href={settingsHref('public-profile')}><Globe2 size={17} aria-hidden />{t('Publish profile')}</a>
   const [tilt, setTilt] = useState(0)
   const [turn, setTurn] = useState(0)
   const [dragAngle, setDragAngle] = useState<number>()
@@ -212,15 +212,7 @@ export function CardPage({ student, reload }: { student: Student; reload: () => 
         <Button icon={RotateCw} variant="primary" aria-controls="student-card" onClick={flip}>{back ? t('Show front') : publicUrl ? t('Show back & QR') : t('Show back')}</Button>
         <Button icon={Globe2} onClick={() => setShareOpen(true)}>{t('Public profile')}</Button>
       </div>
-      {shareOpen && <Dialog title={t('Share public profile')} className="public-qr-dialog" close={() => setShareOpen(false)}>
-        {!publicUrl ? <><p className="muted">{t('Nobody can open this page yet.')} {t('People see “Profile not found” until you publish it.')}</p>{publish}</> : <>
-        <div className="public-share-qr">
-          <QRCodeSVG value={publicUrl} size={248} marginSize={4} level="H" title={t('Public profile QR for {name}', { name: student.nickname })}
-            imageSettings={student.photo_url ? { src: student.photo_url, width: 44, height: 44, excavate: true } : undefined} />
-        </div>
-        <a href={publicUrl} className="button primary" target="_blank" rel="noopener noreferrer"><ExternalLink size={17} aria-hidden />{t('Open in a new tab')}</a>
-        </>}
-      </Dialog>}
+      {shareOpen && <PublicQrDialog nickname={student.nickname} photo={student.photo_url} url={publicUrl} close={() => setShareOpen(false)} />}
       <Panel className="verification-panel" title={t('Single-use verification')} action={<button className="icon-button" type="button" aria-label={t('About single-use verification')} onClick={() => setVerificationInfo(true)}><Info size={22} aria-hidden /></button>}>
         <VerificationCode account={student.id} />
         {verificationInfo && <Dialog title={t('Single-use verification')} close={() => setVerificationInfo(false)}>

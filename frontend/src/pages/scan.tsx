@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { authorize } from './hardware'
-import { Fingerprint, AppWindow, Check, CircleCheck, ImagePlus, ScanLine, ShieldAlert, X } from 'lucide-react'
+import { Fingerprint, AppWindow, Camera, Check, CircleCheck, ImagePlus, QrCode, ScanLine, ShieldAlert, X } from 'lucide-react'
 import { api, RequestError } from '../api'
 import type { QrPreview } from '../api'
+import { PublicQrDialog } from '../components/public-qr-dialog'
 import { QrCamera, readQrImage } from '../components/qr-camera'
 import { Button, ErrorMessage, Heading, Panel } from '../components/ui'
 import { useLocale, useT } from '../i18n'
@@ -166,12 +167,14 @@ function telegramScanner() {
   return app?.initData && app.showScanQrPopup && app.isVersionAtLeast?.('6.4') ? app : undefined
 }
 
-export function ScanPage({ account, nickname, hardware }: { hardware?: boolean; account: string; nickname: string }) {
+export function ScanPage({ account, nickname, hardware, photo, publicUrl }: { hardware?: boolean; account: string; nickname: string; photo?: string; publicUrl: string | null }) {
   const t = useT()
   const [token, setToken] = useState(() => qrToken(location.hash))
   // Opening this page on a phone means "scan now": no extra tap for the camera.
   const [camera, setCamera] = useState(() => !location.hash && !telegramScanner() && Boolean(window.matchMedia?.('(pointer: coarse)').matches))
   const [reading, setReading] = useState(false)
+  const [sharing, setSharing] = useState(false)
+  const [fallback, setFallback] = useState(false)
   const [error, setError] = useState(() => location.hash && !qrToken(location.hash) ? invalidLink : '')
   const upload = useRef<HTMLInputElement>(null)
 
@@ -195,13 +198,23 @@ export function ScanPage({ account, nickname, hardware }: { hardware?: boolean; 
 
   const scanInTelegram = useCallback(() => {
     const app = telegramScanner()
-    app?.showScanQrPopup?.({ text: t('Point at the sign-in code on the other screen') }, value => {
-      // Another code keeps the scanner open.
-      if (!scanToken(value, location.origin)) return false
-      scan(value)
-      app.closeScanQrPopup?.()
-      return true
-    })
+    if (!app) return
+    setCamera(false)
+    setFallback(false)
+    setError('')
+    try {
+      app.showScanQrPopup?.({ text: t('Point at the sign-in code on the other screen') }, value => {
+        // Another code keeps the scanner open.
+        if (!scanToken(value, location.origin)) return false
+        scan(value)
+        app.closeScanQrPopup?.()
+        return true
+      })
+    } catch {
+      // Some clients offer the method and refuse the call.
+      setFallback(true)
+      setCamera(true)
+    }
   }, [scan, t])
   const opened = useRef(false)
   useEffect(() => {
@@ -231,16 +244,18 @@ export function ScanPage({ account, nickname, hardware }: { hardware?: boolean; 
       if (location.hash) history.replaceState(history.state, '', `${location.pathname}${location.search}`)
       setToken('')
     }} /> : <Panel className="scan-panel">
+      {camera && fallback && <p className="muted" role="status">{t('Telegram’s scanner didn’t open. The in-app camera is used instead.')}</p>}
       {camera && <QrCamera onScan={scan} />}
       <div className="scan-actions">
-        {telegramScanner() && <Button icon={ScanLine} variant="primary" disabled={reading} onClick={() => { setCamera(false); setError(''); scanInTelegram() }}>{t('Scan QR code')}</Button>}
-        {!telegramScanner() && <Button icon={ScanLine} variant={camera ? 'secondary' : 'primary'} disabled={reading} onClick={() => { setCamera(!camera); setError('') }}>{camera ? t('Stop camera') : t('Open camera')}</Button>}
+        {telegramScanner() && <Button icon={ScanLine} variant="primary" disabled={reading} onClick={scanInTelegram}>{t('Scan QR code')}</Button>}
+        <Button icon={telegramScanner() ? Camera : ScanLine} variant={camera || telegramScanner() ? 'secondary' : 'primary'} disabled={reading} onClick={() => { setCamera(!camera); setFallback(false); setError('') }}>{camera ? t('Stop camera') : telegramScanner() ? t('Use in-app camera') : t('Open camera')}</Button>
         <Button icon={ImagePlus} disabled={reading} onClick={() => upload.current?.click()}>{reading ? t('Reading image…') : t('Upload QR image')}</Button>
         <input ref={upload} type="file" accept="image/*" hidden onChange={event => {
           const file = event.currentTarget.files?.[0]
           event.currentTarget.value = ''
           if (file) void loadImage(file)
         }} />
+        <Button icon={QrCode} onClick={() => { setCamera(false); setSharing(true) }}>{t('Show my QR')}</Button>
       </div>
       <form className="form scan-link" onSubmit={event => {
         event.preventDefault()
@@ -251,5 +266,6 @@ export function ScanPage({ account, nickname, hardware }: { hardware?: boolean; 
       </form>
       <ErrorMessage>{error && t(error)}</ErrorMessage>
     </Panel>}
+    {sharing && <PublicQrDialog nickname={nickname} photo={photo} url={publicUrl} close={() => setSharing(false)} />}
   </>
 }

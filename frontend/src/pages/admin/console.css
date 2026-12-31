@@ -130,7 +130,24 @@ a.campus-name strong { color: var(--accent-text); }
 .telegram-bubble { max-width: 92%; padding: 8px 11px 5px; border-radius: 14px 14px 14px 4px; background: var(--surface); border: 1px solid var(--line); }
 .telegram-bubble p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; font-size: .9rem; }
 .telegram-bubble time { display: block; text-align: end; color: var(--muted); font-size: .68rem; }
-.telegram-button { width: 92%; padding: 9px; border-radius: 10px; text-align: center; background: var(--accent-soft); color: var(--accent-text); font-weight: 700; font-size: .84rem; overflow-wrap: anywhere; }
+.telegram-row { display: flex; gap: 4px; width: 92%; }
+.telegram-button { position: relative; display: flex; flex: 1; min-width: 0; align-items: center; justify-content: center; gap: 4px; padding: 9px 16px; border-radius: 10px; text-align: center; background: var(--accent-soft); color: var(--accent-text); font-weight: 700; font-size: .84rem; overflow-wrap: anywhere; }
+.telegram-button > span { min-width: 0; }
+.telegram-kind { position: absolute; top: 3px; inset-inline-end: 3px; }
+.telegram-button[data-style=primary] { background: var(--id21-action); color: var(--id21-action-ink); }
+.telegram-button[data-style=success] { background: var(--id21-ok-bg); color: var(--id21-ok); }
+.telegram-button[data-style=danger] { background: var(--id21-danger-bg); color: var(--id21-danger); }
+.button-builder { display: grid; gap: 12px; }
+.button-builder fieldset { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 10px 12px 12px; border: 1px solid var(--line); border-radius: var(--id21-radius-card); }
+.row-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.button-fields { display: grid; gap: 8px; justify-items: start; }
+.button-fields .field-grid { width: 100%; }
+.button-fields + .button-fields { padding-top: 12px; border-top: 1px solid var(--line); }
+.button-fields label { display: grid; gap: 6px; min-width: 0; }
+.button-fields input, .button-fields select { width: 100%; min-width: 0; }
+.dialog.letter-dialog { width: min(720px, calc(100vw - 24px)); max-width: none; }
+.letter { width: 100%; height: 65dvh; border: 1px solid var(--line); border-radius: var(--id21-radius-card); background: white; }
+.sign-in-code { font-family: var(--id21-font-mono, monospace); font-size: 1.1rem; letter-spacing: .12em; user-select: all; }
 .telegram-empty { color: var(--muted); font-size: .86rem; }
 .live-count strong { font-family: var(--id21-font-mono); font-size: 1.8rem; margin-inline-end: 6px; }
 .live-count small { display: block; }

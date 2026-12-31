@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Send, X } from 'lucide-react'
 import { api } from '../../api'
-import { messageLangs } from '../../api-admin'
+import { isMiniAppHost, messageLangs } from '../../api-admin'
 import type { Audience, AudienceCount, Broadcast, MessageButton, MessageLang, StudentFacets, Texts } from '../../api-admin'
 import { Button, Checkbox, Dialog, Panel } from '../../components/ui'
 import { localeNames, useT } from '../../i18n'
 import { useConfirm } from '../../components/use-confirm'
+import { ButtonBuilder } from './button-builder'
 import { AudiencePicker, TelegramPreview, useAudienceSummary } from './message-parts'
 import { MessageStatus } from './messages'
 import { Failure, Loaded, useAction, useResource } from './shared'
@@ -14,13 +15,17 @@ const textLimit = 3500
 const tabNames: Record<MessageLang, string> = { en: 'EN', ru: 'RU', uz: 'UZ', uz_new: 'UZ new', tg: 'TG' }
 const length = (text: string) => [...text].length
 
-type Draft = { title: string; texts: Texts; url: string; labels: Texts; audience: Audience }
-const empty: Draft = { title: '', texts: {}, url: '', labels: {}, audience: { campuses: [], waves: [], parallels: [] } }
-const draftOf = (row: Broadcast): Draft => ({ title: row.title, texts: row.texts, url: row.button?.url ?? '', labels: row.button?.labels ?? {}, audience: row.audience })
+type Draft = { title: string; texts: Texts; buttons: MessageButton[][]; audience: Audience }
+const empty: Draft = { title: '', texts: {}, buttons: [], audience: { campuses: [], waves: [], parallels: [] } }
+const draftOf = (row: Broadcast): Draft => ({ title: row.title, texts: row.texts, buttons: row.buttons, audience: row.audience })
 
 const filled = (values: Texts) => Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.trim()]).filter(([, value]) => value)) as Texts
-const buttonOf = (draft: Draft): MessageButton | null => draft.url.trim() ? { url: draft.url.trim(), labels: filled(draft.labels) } : null
-const bodyOf = (draft: Draft) => ({ title: draft.title.trim(), texts: filled(draft.texts), button: buttonOf(draft), audience: draft.audience })
+const buttonsOf = (draft: Draft) => draft.buttons.map(row => row.map(({ type, url, labels, style, icon_custom_emoji_id: icon }): MessageButton => (
+  { type, url: url.trim(), labels: filled(labels), ...(style ? { style } : {}), ...(icon?.trim() ? { icon_custom_emoji_id: icon.trim() } : {}) })))
+const bodyOf = (draft: Draft) => ({ title: draft.title.trim(), texts: filled(draft.texts), buttons: buttonsOf(draft), audience: draft.audience })
+
+const linkPattern = /^https:\/\/[^\s#<>"\\]+$/
+const hostOf = (url: string) => { try { return new URL(url).hostname } catch { return '' } }
 
 /** What has to be fixed before the server will accept the draft. */
 function problemsOf(draft: Draft) {
@@ -29,8 +34,11 @@ function problemsOf(draft: Draft) {
   const texts = Object.values(filled(draft.texts))
   if (!texts.length) problems.push('Write the text in at least one language.')
   if (texts.some(text => length(text) > textLimit)) problems.push('A text is longer than 3500 characters.')
-  if (draft.url.trim() && !/^https:\/\/\S+$/.test(draft.url.trim())) problems.push('The button link must start with https://.')
-  if (draft.url.trim() && !Object.keys(filled(draft.labels)).length) problems.push('Give the button a label.')
+  const buttons = buttonsOf(draft).flat()
+  if (buttons.some(button => !linkPattern.test(button.url))) problems.push('Every button link must start with https://.')
+  if (buttons.some(button => button.type === 'web_app' && linkPattern.test(button.url) && !isMiniAppHost(hostOf(button.url)))) problems.push('A mini-app button must open a 21ID address.')
+  if (buttons.some(button => !Object.keys(button.labels).length)) problems.push('Give every button a label.')
+  if (buttons.some(button => button.icon_custom_emoji_id && !/^\d+$/.test(button.icon_custom_emoji_id))) problems.push('A custom emoji ID holds digits only.')
   return problems
 }
 
@@ -88,7 +96,8 @@ function Editor({ account, initial }: { account: string; initial?: Broadcast }) 
   async function save(): Promise<Broadcast> {
     if (row && !dirty) return row
     if (!row) {
-      const created = await api<Broadcast>('/admin/broadcasts', 'POST', { ...bodyOf(draft), button: buttonOf(draft) ?? undefined }, account)
+      const body = bodyOf(draft)
+      const created = await api<Broadcast>('/admin/broadcasts', 'POST', { ...body, buttons: body.buttons.length ? body.buttons : undefined }, account)
       history.replaceState(history.state, '', `/admin/messages/${created.id}`)
       setRow(created)
       return created
@@ -148,11 +157,10 @@ function Editor({ account, initial }: { account: string; initial?: Broadcast }) 
             <textarea rows={8} value={draft.texts[lang] ?? ''} disabled={!editable} onChange={event => set({ texts: { ...draft.texts, [lang]: event.target.value } })} />
             <small className="char-count" data-over={length(draft.texts[lang] ?? '') > textLimit || undefined}>{length(draft.texts[lang] ?? '')} / {textLimit}</small>
           </label>
-          <div className="field-grid">
-            <label>{t('Button link (optional)')}<input type="url" placeholder="https://" value={draft.url} maxLength={1024} disabled={!editable} onChange={event => set({ url: event.target.value })} /></label>
-            <label>{t('Button label in {language}', { language: localeNames[lang] })}<input value={draft.labels[lang] ?? ''} maxLength={64} disabled={!editable} onChange={event => set({ labels: { ...draft.labels, [lang]: event.target.value } })} /></label>
-          </div>
         </div>
+      </Panel>
+      <Panel title={t('Buttons')}>
+        <ButtonBuilder account={account} rows={draft.buttons} lang={lang} disabled={!editable} change={buttons => set({ buttons })} />
       </Panel>
       <Panel title={t('Audience')}>
         {facets.error !== undefined && <Failure error={facets.error} retry={facets.reload} />}
@@ -160,7 +168,7 @@ function Editor({ account, initial }: { account: string; initial?: Broadcast }) 
       </Panel>
     </div>
     <aside className="editor-side">
-      <Panel title={t('Preview')}><TelegramPreview texts={draft.texts} button={buttonOf(draft)} lang={lang} /></Panel>
+      <Panel title={t('Preview')}><TelegramPreview texts={draft.texts} buttons={draft.buttons} lang={lang} /></Panel>
       <Panel title={t('Delivery options')}>
         {status !== 'sending' && <p className="live-count" role="status">{!id ? t('Save the draft to count the recipients.')
           : !current ? t('Counting…') : <><strong>{current.count}</strong> {t('students match now')}{current.blocked > 0 && <small>{t('{count} of them blocked the bot', { count: current.blocked })}</small>}</>}</p>}

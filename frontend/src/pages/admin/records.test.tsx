@@ -160,7 +160,7 @@ describe('tools', () => {
 })
 
 const message: Broadcast = {
-  id: 'm1', title: 'Exam week', texts: { en: 'Good luck' }, button: null, audience: { campuses: [], waves: [], parallels: [] },
+  id: 'm1', title: 'Exam week', texts: { en: 'Good luck' }, buttons: [], audience: { campuses: [], waves: [], parallels: [] },
   is_default: true, position: 0, status: 'draft', created_by: 'boss', created_at: '2026-01-02T03:00:00Z', started_at: null, finished_at: null, revision: 3,
   counts: { total: 0, delivered: 0, failed: 0, blocked: 0 },
 }
@@ -201,11 +201,12 @@ describe('writing a message', () => {
     await shows('Give the message a title.')
     await type(field('Title (only admins see it)'), 'Exam week')
     await type(field('Text in English'), 'Good luck')
-    await type(field('Button link (optional)'), 'http://no')
-    await shows('The button link must start with https://.')
-    await shows('Give the button a label.')
+    await click('Add button row')
+    await type(field('Link'), 'http://no')
+    await shows('Every button link must start with https://.')
+    await shows('Give every button a label.')
     expect(button('Save draft').disabled).toBe(true)
-    await type(field('Button link (optional)'), '')
+    await click('Remove button')
     await click('Send to me first')
     await shows('Queued for you. Check Telegram.')
     expect(sent('POST', '/admin/broadcasts')[0].body).toEqual({ title: 'Exam week', texts: { en: 'Good luck' }, audience: { campuses: [], waves: [], parallels: [] } })
@@ -218,6 +219,37 @@ describe('writing a message', () => {
     await click('Delete draft')
     await answer(true)
     await shows('Already sending')
+  })
+
+  it('builds rows of styled buttons, keeps a mini-app button on 21ID and sends them with the test', async () => {
+    const draft = { ...message, id: 'm9', is_default: false }
+    routes['GET /admin/students/facets'] = facets
+    routes['GET /mini-apps'] = { items: [{ slug: 'shop', name: 'Shop', test: false }, { slug: 'lab', name: 'Lab', test: true }] }
+    routes['POST /admin/broadcasts'] = draft
+    routes['POST /admin/broadcasts/m9/audience-count'] = counted
+    routes['POST /admin/broadcasts/m9/test'] = {}
+    history.replaceState(null, '', '/admin/messages/new')
+    await show(<MessageEditor account="boss" id="new" />)
+    await type(field('Title (only admins see it)'), 'Exam week')
+    await type(field('Text in English'), 'Good luck')
+    await click('Add button row')
+    await type(field('Type'), 'web_app')
+    await type(field('21ID address'), 'https://elsewhere.example/')
+    await type(field('Button label in English'), 'Shop')
+    await shows('A mini-app button must open a 21ID address.')
+    expect(button('Send to me first').disabled).toBe(true)
+    await shows('Shop')
+    expect([...field<HTMLSelectElement>('Mini-app').options].map(option => option.text)).toEqual(['Typed address', 'Shop'])
+    await type(field('Mini-app'), 'https://app.21id.uz/mini/shop')
+    await type(field('Style'), 'success')
+    await type(field('Custom emoji ID (optional)'), ' 536832 ')
+    expect(document.querySelector('.telegram-button')?.getAttribute('data-style')).toBe('success')
+    await click('Send to me first')
+    await shows('Queued for you. Check Telegram.')
+    expect((sent('POST', '/admin/broadcasts')[0].body as { buttons: unknown }).buttons).toEqual([[
+      { type: 'web_app', url: 'https://app.21id.uz/mini/shop', labels: { en: 'Shop' }, style: 'success', icon_custom_emoji_id: '536832' },
+    ]])
+    expect(sent('POST', '/admin/broadcasts/m9/test')).toHaveLength(1)
   })
 
   it('sends only after the recipients are reviewed, and only once', async () => {
@@ -263,7 +295,7 @@ describe('writing a message', () => {
   })
 
   it('saves only what changed in a default message, turns it off and archives it', async () => {
-    const sentOne = { ...message, status: 'sent' as const, button: { url: 'https://x.example', labels: { en: 'Open' } } }
+    const sentOne = { ...message, status: 'sent' as const, buttons: [[{ type: 'url' as const, url: 'https://x.example', labels: { en: 'Open' } }]] }
     routes['GET /admin/students/facets'] = refusal(500, 'no facets')
     routes['GET /admin/broadcasts/m1'] = sentOne
     routes['POST /admin/broadcasts/m1/audience-count'] = counted

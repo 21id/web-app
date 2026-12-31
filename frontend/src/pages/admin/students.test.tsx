@@ -356,3 +356,73 @@ describe('a person in Russian', () => {
     expect(labels).not.toContain('Название')
   })
 })
+
+describe('invitation and sign-in codes', () => {
+  const invitation = { status: 'expired', inviter: 'trin', expires_at: '2026-01-01T00:00:00Z', messages: [{ id: 'mail 1', subject: '21ID Invitation', status: 'sent', created_at: '2026-01-01T00:00:00Z', sent_at: '2026-01-01T00:00:00Z', has_letter: true }] }
+
+  it('shows the letter in a closed frame and resends only after confirmation', async () => {
+    routes[`GET ${base}/invitation`] = invitation
+    routes[`GET ${base}/invitation/letters/mail%201`] = { subject: '21ID Invitation', html: '<p>Join</p>' }
+    routes[`POST ${base}/invitation/resend`] = { id: 'r', status: 'queued' }
+    await open('invitation', { verified: false })
+    await shows('Invitation expired')
+    await click('View letter')
+    const frame = dialog().querySelector('iframe')!
+    expect(frame.getAttribute('sandbox')).toBe('')
+    expect(frame.getAttribute('srcdoc')).toBe(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:"><p>Join</p>`)
+    await click('Close')
+    await click('Resend invitation')
+    await answer(false)
+    expect(sent('POST', `${base}/invitation/resend`)).toHaveLength(0)
+    await click('Resend invitation')
+    await answer(true)
+    await shows('Queued. The bot sends the letter shortly.')
+    expect(sent('POST', `${base}/invitation/resend`)).toHaveLength(1)
+  })
+
+  it('lists a resend that has no letter yet, with nothing to open', async () => {
+    routes[`GET ${base}/invitation`] = { status: 'active', messages: [{ id: 'r1', subject: '21ID Invitation', status: 'failed', error_code: 'not_found', created_at: '2026-01-01T00:00:00Z', sent_at: null, has_letter: false }] }
+    await open('invitation', { verified: false })
+    await shows('Failed · not_found')
+    expect(find('View letter')).toBeUndefined()
+  })
+
+  it('asks for codes only on a click and drops them when hidden or left', async () => {
+    routes[`GET ${base}/invitation`] = { status: 'accepted', messages: [] }
+    routes[`POST ${base}/otp-codes/view`] = { items: [
+      { purpose: 'registration', code: 'PLACEHOLDER', expires_at: '2026-01-01T00:00:00Z' },
+      { purpose: 'sso_sign_in', hashed: true, expires_at: '2026-01-01T00:00:00Z' },
+    ] }
+    await open('invitation')
+    await shows('Invitation accepted')
+    expect(page()).not.toContain('Resend invitation')
+    expect(sent('POST', `${base}/otp-codes/view`)).toHaveLength(0)
+    await click('Show sign-in codes')
+    await shows('PLACEHOLDER')
+    await shows('Stored as a hash, cannot be shown')
+    await click('Hide codes')
+    expect(page()).not.toContain('PLACEHOLDER')
+    await click('Show sign-in codes')
+    await shows('PLACEHOLDER')
+    await click('Notes')
+    expect(page()).not.toContain('PLACEHOLDER')
+  })
+
+  it('never shows codes that arrive after the page was hidden', async () => {
+    const late = held({ items: [{ purpose: 'registration', code: 'PLACEHOLDER', expires_at: '2026-01-01T00:00:00Z' }] })
+    routes[`GET ${base}/invitation`] = { status: 'accepted', messages: [] }
+    routes[`POST ${base}/otp-codes/view`] = late.route
+    await open('invitation')
+    await shows('Invitation accepted')
+    await click('Show sign-in codes')
+    const visibility = vi.spyOn(document, 'visibilityState', 'get')
+    for (const state of ['hidden', 'visible'] as const) {
+      visibility.mockReturnValue(state)
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    await late.release()
+    await settle()
+    expect(page()).not.toContain('PLACEHOLDER')
+    visibility.mockRestore()
+  })
+})

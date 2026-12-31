@@ -188,7 +188,7 @@ export function PhysicalCard({ student }: { student: Student }) {
     }
   }
 
-  if (!data) return error ? <><ErrorMessage>{error}</ErrorMessage><Button onClick={() => { setError(''); void load().catch((reason: unknown) => setError(reasonText(reason))) }}>{t('Try again')}</Button></>
+  if (!data) return error ? <><ErrorMessage>{error}</ErrorMessage><Button onClick={() => { setError(''); void load().catch((reason: unknown) => setError(reasonText(reason))) }}>{t('Try again')}</Button> <a className="text-button" href="/">{t('Back to 21ID')}</a></>
     : <Skeleton shape="panels" count={2} label={t('Loading…')} />
   // A bot message names the order it is about; somebody else's order is not in the list and is ignored.
   const named = data.orders.find(order => order.id === new URLSearchParams(search).get('order'))

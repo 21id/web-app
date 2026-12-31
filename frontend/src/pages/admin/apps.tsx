@@ -9,6 +9,7 @@ import { localeNames, locales, useLocale, useT } from '../../i18n'
 import { useConfirm } from '../../components/use-confirm'
 import { Form, Loaded, Log, Pager, ReasonDialog, Tabs, useAction, useRefreshCounts, useResource, useSearchState, words } from './shared'
 import { Managers } from './managers'
+import { AppOffers } from '../../components/app-offers'
 
 type Value = string | boolean | string[] | Record<string, string> | null
 type ManagedApp = Application & {
@@ -256,5 +257,9 @@ function AppDetail({ student, admin, id }: { student: Student; admin: boolean; i
 }
 
 export function AppManagement({ student, admin, id, counts }: { student: Student; admin: boolean; id?: string; counts?: Counts }) {
-  return id ? <AppDetail student={student} admin={admin} id={id} /> : <AppList account={student.id} admin={admin} counts={counts} />
+  if (id) return <AppDetail student={student} admin={admin} id={id} />
+  return <>
+    {!admin && <AppOffers account={student.id} />}
+    <AppList account={student.id} admin={admin} counts={counts} />
+  </>
 }

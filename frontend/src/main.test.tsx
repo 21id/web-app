@@ -156,6 +156,15 @@ describe('arriving signed in', () => {
     expect(replace).toHaveBeenCalledWith('/scan#code')
   })
 
+  it.each([
+    ['running', 'Your account is being deleted.'],
+    ['scheduled', 'Settings'],
+  ])('covers Apps and privacy only once a deletion is %s', async (state, expected) => {
+    routes['GET /me/deletion'] = { state, nickname: 'sample', scheduled_for: '2027-01-05T10:00:00Z', blockers: [] }
+    await boot('/settings/apps')
+    await until(() => heading() === expected, expected)
+  })
+
   it('stays on accounts when adding one failed, and the address forgets why', async () => {
     await boot('/settings/accounts?signin=failed')
     await until(() => heading() === 'Settings', 'settings')

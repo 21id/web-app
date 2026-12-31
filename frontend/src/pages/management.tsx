@@ -13,6 +13,7 @@ import { CardRegistry, CardReview, CardSetup } from './admin/cards'
 import { Communities } from './admin/communities'
 import { CardSeries } from './admin/series'
 import { Audit, Reports, TribeMembers } from './admin/settings'
+import { Deletions } from './admin/deletions'
 import { CountsContext, Tabs, useResource } from './admin/shared'
 import { StudentPage, Students } from './admin/students'
 import { SearchButton } from '../components/admin-search'
@@ -39,7 +40,7 @@ const subsections: Record<'students' | 'apps' | 'cards' | 'settings', [Managemen
   students: [['students', '/admin/students', 'Students'], ['sign-ins', '/admin/sign-ins', 'Sign-in log']],
   apps: [['apps', '/admin/apps', 'Applications'], ['mini-apps', '/admin/apps/mini', 'Mini-apps'], ['widgets', '/admin/apps/widgets', 'Widgets']],
   cards: [['cards', '/admin/cards', 'Review'], ['card-registry', '/admin/cards/registry', 'Registry'], ['card-series', '/admin/cards/series', 'Series'], ['card-setup', '/admin/cards/setup', 'Setup']],
-  settings: [['settings', '/admin/settings', 'Notification review'], ['reports', '/admin/settings/reports', 'Reports'], ['audit', '/admin/settings/audit', 'Audit'], ['tribes', '/admin/settings/tribes', 'Tribes'], ['tools', '/admin/settings/tools', 'All tools']],
+  settings: [['settings', '/admin/settings', 'Notification review'], ['reports', '/admin/settings/reports', 'Reports'], ['audit', '/admin/settings/audit', 'Audit'], ['tribes', '/admin/settings/tribes', 'Tribes'], ['deletions', '/admin/settings/deletions', 'Deletion requests'], ['tools', '/admin/settings/tools', 'All tools']],
 }
 
 function sectionOf(page: ManagementRoute['page']) {
@@ -47,7 +48,7 @@ function sectionOf(page: ManagementRoute['page']) {
   if (page === 'message') return 'messages'
   if (page === 'mini-apps' || page === 'widgets') return 'apps'
   if (page.startsWith('card-')) return 'cards'
-  if (page === 'reports' || page === 'audit' || page === 'tribes' || page === 'tools') return 'settings'
+  if (page === 'reports' || page === 'audit' || page === 'tribes' || page === 'tools' || page === 'deletions') return 'settings'
   return page
 }
 
@@ -86,6 +87,7 @@ export function Management({ student, route }: { student: Student; route: Manage
     reports: t('Settings'),
     audit: t('Settings'),
     tribes: t('Settings'),
+    deletions: t('Settings'),
     missing: t('Page unavailable'),
   }
   const active = sectionOf(page)
@@ -127,6 +129,7 @@ export function Management({ student, route }: { student: Student; route: Manage
       {page === 'reports' && <Reports account={account} />}
       {page === 'audit' && <Audit account={account} />}
       {page === 'tribes' && <><CampusTribes account={account} /><TribeMembers account={account} /></>}
+      {page === 'deletions' && <Deletions account={account} />}
       {page === 'missing' && <a className="text-button" href="/admin">← {t('Administration')}</a>}
     </div>
   </CountsContext.Provider>

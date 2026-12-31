@@ -10,10 +10,12 @@ import { useConfirm } from '../components/use-confirm'
 import './mini.css'
 
 const students = 'school:students:read'
+const moderated = 'messages:moderated'
+type Grant = typeof students | typeof moderated
 const changes = (live: MiniDraft, next: MiniDraft) => (['source', 'url', 'slug', 'scopes', 'scope_reasons'] as const)
   .filter(field => JSON.stringify(live[field]) !== JSON.stringify(next[field]))
   .map(field => ({ field, old: live[field] ?? null, new: next[field] ?? null }))
-type Ask = { kind: 'reject' | 'hide' | 'grant' | 'revoke' | 'resolve'; item: AdminMiniApp }
+type Ask = { item: AdminMiniApp } & ({ kind: 'reject' | 'hide' | 'resolve' } | { kind: 'grant' | 'revoke'; scope: Grant })
 
 /** The new positions after moving one app a step; only changed rows are returned. */
 export function moved(items: { id: string; position?: number }[], index: number, step: -1 | 1) {
@@ -48,15 +50,19 @@ export function MiniAdmin({ account }: { account: string }) {
     if (!ask) return
     const { kind, item } = ask
     setAsk(undefined)
-    if (kind === 'reject') void decide(item, 'reject', reason)
+    if (ask.kind === 'grant' || ask.kind === 'revoke') {
+      const others = item.special_scopes.filter(scope => scope !== ask.scope)
+      void run(() => api(`${base(item.id)}/special-scopes`, 'PUT', { scopes: ask.kind === 'grant' ? [...others, ask.scope] : others, reason }, account))
+    } else if (kind === 'reject') void decide(item, 'reject', reason)
     else if (kind === 'hide') void run(() => api(base(item.id), 'PATCH', { hidden: true, reason }, account))
-    else if (kind === 'resolve') void run(() => api(`${base(item.id)}/reports/resolve`, 'POST', { reason }, account))
-    else void run(() => api(`${base(item.id)}/special-scopes`, 'PUT', { scopes: kind === 'grant' ? [students] : [], reason }, account))
+    else void run(() => api(`${base(item.id)}/reports/resolve`, 'POST', { reason }, account))
   }
 
+  const forModerated = ask && 'scope' in ask && ask.scope === moderated
   const title = ask && {
     reject: t('Reject {name}', { name: ask.item.name }), hide: t('Hide {name}', { name: ask.item.name }),
-    grant: t('Allow {name} to read all students', { name: ask.item.name }), revoke: t('Remove all-students access from {name}', { name: ask.item.name }),
+    grant: forModerated ? t('Allow {name} to send moderated messages', { name: ask.item.name }) : t('Allow {name} to read all students', { name: ask.item.name }),
+    revoke: forModerated ? t('Remove moderated messages from {name}', { name: ask.item.name }) : t('Remove all-students access from {name}', { name: ask.item.name }),
     resolve: t('Resolve reports about {name}', { name: ask.item.name }),
   }[ask.kind]
 
@@ -92,7 +98,8 @@ export function MiniAdmin({ account }: { account: string }) {
           {item.actions.includes('approve') && <Button variant="primary" disabled={state.busy} onClick={() => confirmation.ask(t('Approve {name}?', { name: item.name }), () => { void decide(item, 'approve', '') })}>{t('Approve')}</Button>}
           {item.actions.includes('reject') && <Button variant="danger" disabled={state.busy} onClick={() => setAsk({ kind: 'reject', item })}>{t('Reject')}</Button>}
           <Button disabled={state.busy} onClick={() => item.mini.hidden ? void run(() => api(base(item.id), 'PATCH', { hidden: false, reason: '' }, account)) : setAsk({ kind: 'hide', item })}>{item.mini.hidden ? t('Show') : t('Hide')}</Button>
-          <Button disabled={state.busy} onClick={() => setAsk({ kind: item.special_scopes.includes(students) ? 'revoke' : 'grant', item })}>{item.special_scopes.includes(students) ? t('Remove all-students access') : t('Allow all-students access')}</Button>
+          <Button disabled={state.busy} onClick={() => setAsk({ kind: item.special_scopes.includes(students) ? 'revoke' : 'grant', scope: students, item })}>{item.special_scopes.includes(students) ? t('Remove all-students access') : t('Allow all-students access')}</Button>
+          <Button disabled={state.busy} onClick={() => setAsk({ kind: item.special_scopes.includes(moderated) ? 'revoke' : 'grant', scope: moderated, item })}>{item.special_scopes.includes(moderated) ? t('Remove moderated messages') : t('Allow moderated messages')}</Button>
           {!!item.reports_open && <Button disabled={state.busy} onClick={() => setAsk({ kind: 'resolve', item })}>{t('Resolve reports')}</Button>}
           {status === 'approved' && !after && <span className="mini-order">
             <button type="button" className="icon-button" disabled={state.busy || index === 0} aria-label={t('Move {name} up', { name: item.name })} onClick={() => move(index, -1)}><ArrowUp size={18} aria-hidden /></button>

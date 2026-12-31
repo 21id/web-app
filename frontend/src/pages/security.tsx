@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { Code2, Laptop, LogOut, Mail, ScanFace, ScanLine, Send, Smartphone } from 'lucide-react'
+import { Code2, Download, Laptop, LogOut, Mail, ScanFace, ScanLine, Send, Smartphone } from 'lucide-react'
 import type { Save, Student } from '../api'
 import { TelegramLink } from '../auth'
 import { developerMode, FaceCapture, FaceIntro, FacePractice, RoomFaceSetting, setDeveloperMode, useTerminalChoice } from '../components/face'
 import { Button, Dialog, Empty, ErrorMessage, Panel, Row, Switch } from '../components/ui'
 import { useLocale, useT } from '../i18n'
+import { settingsHref } from '../settings-routes'
 import type { Locale } from '../i18n'
 import { HardwareDevices } from './hardware'
 import { EndSessionsDialog, SecurityHistory } from './profile-security'
@@ -96,12 +97,18 @@ function DeveloperMode() {
 
 /** Every way to sign in, every place that is signed in, and what happened: one page. */
 export function SecuritySettings({ hardware, ...props }: Props & { hardware?: boolean }) {
+  const t = useT()
   const { student, save, busy, error } = props
   return <>
     <SignInMethods {...props} />
     {hardware && <HardwareDevices account={student.id} />}
     <Sessions student={student} save={save} busy={busy} error={error} />
     <SecurityHistory account={student.id} />
+    <Panel title={t('Your data and account')}><ul className="item-list">
+      <Row icon={Download} title={t('Download or delete your data')} detail={t('In Apps and privacy.')}>
+        <a className="button secondary" href={`${settingsHref('apps')}#data`}>{t('Open')}</a>
+      </Row>
+    </ul></Panel>
     <DeveloperMode />
   </>
 }
