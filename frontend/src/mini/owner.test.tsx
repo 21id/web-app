@@ -22,7 +22,7 @@ vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
   const body = path.endsWith('/mini') ? { mini, available_scopes: [], special_scopes: [], hosting_domain: '21app.uz', hosts_on: '' }
     : path.endsWith('/deployments') ? { items: [{ version: 2, created_at: '2026-01-02', by: 'peer', size: 10, active: true }, { version: 1, created_at: '2026-01-01', by: 'peer', size: 10, active: false }] }
     : path.endsWith('/usage') ? { running: false, db_bytes: 0, kv_bytes: 0, static_bytes: 0, versions: 2, requests_today: 0 }
-    : path.endsWith('/admin/mini-apps') ? { items: [{ id: 'a1', name: 'Demo', owner: 'peer', app_status: 'approved', mini, special_scopes: [], actions: ['approve', 'reject'] }] }
+    : path.endsWith('/admin/mini-apps') ? { items: [{ id: 'a1', name: 'Demo', owner: 'peer', app_status: 'approved', mini: { ...mini, scopes: ['openid', 'school:read'], scope_reasons: { 'school:read': '-' } }, special_scopes: ['messages:moderated'], actions: ['approve', 'reject'] }] }
     : { items: [] }
   return new Response(JSON.stringify(body))
 })
@@ -71,5 +71,17 @@ describe('pending change of a live app', () => {
     expect(calls.some(call => call.method === 'POST')).toBe(false)
     await press('Confirm')
     expect(calls.find(call => call.method === 'POST')?.body).toMatchObject({ decision: 'approve', revision: 'r2' })
+  })
+
+  it('says which permissions have no reason, which are optional and which grants are on', async () => {
+    await act(async () => root.render(<MiniAdmin account="me" />))
+    await settle()
+    const rows = [...host.querySelector('dl.management-pairs')!.children].map(row => [row.querySelector('dt')!.textContent, row.querySelector('dd')!.textContent])
+    expect(rows).toEqual([
+      ['openid', 'Basic sign-in · Required: every student shares it'],
+      ['school:read', 'No reason given · Optional: off unless the student ticks it'],
+      ['school:students:read', 'Administrator grant: off'],
+      ['messages:moderated', 'Administrator grant: on'],
+    ])
   })
 })

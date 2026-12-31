@@ -12,6 +12,10 @@ import './mini.css'
 const students = 'school:students:read'
 const moderated = 'messages:moderated'
 type Grant = typeof students | typeof moderated
+const grants = [students, moderated] as const
+/** How a student gets a declared permission: only the first two cannot be left off. */
+const sharing = (scope: string) => scope === 'openid' || scope === 'profile' ? 'Required: every student shares it'
+  : scope === 's21:campus' ? 'Shared without asking' : 'Optional: off unless the student ticks it'
 const changes = (live: MiniDraft, next: MiniDraft) => (['source', 'url', 'slug', 'scopes', 'scope_reasons'] as const)
   .filter(field => JSON.stringify(live[field]) !== JSON.stringify(next[field]))
   .map(field => ({ field, old: live[field] ?? null, new: next[field] ?? null }))
@@ -91,7 +95,14 @@ export function MiniAdmin({ account }: { account: string }) {
           <div><dt>{t('Short name (slug)')}</dt><dd>{item.mini.slug}</dd></div>
           {item.mini.hidden && <div><dt>{t('Reason')}</dt><dd>{item.mini.hidden_reason || '—'}</dd></div>}
         </dl>
-        <dl className="management-pairs">{item.mini.scopes.map(scope => <div key={scope}><dt><code className="manage-code">{scope}</code></dt><dd>{item.mini.scope_reasons[scope] || t('Basic sign-in')}</dd></div>)}</dl>
+        <dl className="management-pairs">{item.mini.scopes.map(scope => {
+          const reason = item.mini.scope_reasons[scope] ?? ''
+          // A reason of only punctuation, such as “-”, explains nothing.
+          const told = scope === 'openid' || scope === 'profile' ? t('Basic sign-in') : /[\p{L}\p{N}]/u.test(reason) ? reason : t('No reason given')
+          return <div key={scope}><dt><code className="manage-code">{scope}</code></dt><dd>{told} · {t(sharing(scope))}</dd></div>
+        })}
+          {grants.map(scope => <div key={scope}><dt><code className="manage-code">{scope}</code></dt><dd>{t(item.special_scopes.includes(scope) ? 'Administrator grant: on' : 'Administrator grant: off')}</dd></div>)}
+        </dl>
         {item.mini.change && <AppChanges changes={changes(item.mini, item.mini.change)} />}
         <div className="actions-row">
           <a className="button secondary" href={`/mini/${item.mini.slug}`}>{t('Try it')}</a>
