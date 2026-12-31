@@ -26,6 +26,8 @@ the TLS proxy must either run on the host or be attached to the UI through a Dok
 3. Run the read-only preflight on the server:
    `./ops/deploy/preflight.sh --env auth-api=<file> --env web-app=<file> --env web-app=<telegram file> --env bot=<file>`
 4. Put new values into Dokploy's environment settings, never into git.
+5. With each new web-api or bot image built, run the database rights check and stop if it fails:
+   `./ops/deploy/check_release.sh web <new web image> <running web-api container>` (or `bot ...`).
 
 ## Operator steps in BotFather
 
