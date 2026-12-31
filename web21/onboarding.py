@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import re
 import secrets
 import smtplib
 import ssl
@@ -15,6 +16,7 @@ from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
 
 from . import face_engine, geoip, security_events
+from .cards import is_staff
 from .client_ip import address_scale, client_ip, ip_group
 from .mini_state import end_mini
 from .sessions import (
@@ -229,7 +231,21 @@ def language_of(db, nickname):
     return user.get("language")
 
 
+def require_school_email(nickname):
+    """A staff handle has no school address. The shape decides, so existence stays private."""
+    if re.match(r"(?:adm|sup)_", nickname, re.IGNORECASE):
+        raise HTTPException(
+            409,
+            {
+                "code": "no_school_email",
+                "message": "This account has no school email. Use Telegram or a passkey.",
+            },
+        )
+
+
 def deliver(settings, nickname, subject, body):
+    """The only way out for email to a school address."""
+    require_school_email(nickname)
     message = EmailMessage()
     message["To"] = nickname + "@student.21-school.ru"
     message["From"] = settings.smtp_sender
@@ -287,6 +303,7 @@ def send_code(
     `own_telegram` spends the small budget of the student's connected Telegram instead
     of the one anybody who knows the nickname can use up.
     """
+    require_school_email(nick)
     state = request.app.state
     cfg = state.settings
     demo = getattr(state, "synthetic_demo", False)
@@ -563,7 +580,11 @@ def _offer(db, row, user):
 def warn_of_link(state, user):
     """Tell the school address, which a stolen portal session does not control."""
     cfg = state.settings
-    if getattr(state, "synthetic_demo", False) or not getattr(cfg, "smtp_host", ""):
+    if (
+        is_staff(user)
+        or getattr(state, "synthetic_demo", False)
+        or not getattr(cfg, "smtp_host", "")
+    ):
         return
     try:
         deliver(cfg, user["nickname"], "21ID: Telegram is being linked", LINK_NOTICE)

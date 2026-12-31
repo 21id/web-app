@@ -9,6 +9,22 @@ from pymongo import ReturnDocument
 CORE = "Core program"
 # Intensives are not numbered: their students get wave 000 on the card.
 NO_WAVE = {"number": 0}
+# A `user` condition: everybody except staff, whose `account_type` is set.
+STUDENTS = {"account_type": None}
+
+
+def is_staff(user):
+    return bool(user.get("account_type"))
+
+
+def not_a_student():
+    return HTTPException(
+        403,
+        {
+            "code": "not_a_student",
+            "message": "Staff accounts have no School 21 data or student card.",
+        },
+    )
 
 
 def parallel_kind(value):
@@ -125,7 +141,7 @@ def numbering(db, user, session=None):
 
     Only core-programme waves are numbered; an intensive student gets `NO_WAVE`."""
     campus = (user.get("campus") or {}).get("short_name")
-    if not campus:
+    if not campus or is_staff(user):
         return None, None
     site = db.web_campuses.find_one({"_id": campus}, session=session)
     if parallel_kind(user.get("parallel")) == "intensive":

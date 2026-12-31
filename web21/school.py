@@ -12,6 +12,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import AwareDatetime
 
+from .cards import STUDENTS, is_staff, not_a_student
 from .onboarding import limited
 from .sessions import current
 
@@ -105,10 +106,19 @@ def _fetch(url, params, token):
     return json.loads(content) if content.strip() else _EMPTY
 
 
+def student(request):
+    """The signed-in student. Staff never reach School 21."""
+    user = current(request)[2]
+    if is_staff(user):
+        raise not_a_student()
+    return user
+
+
 def call(request, path, params=None, *, actor=None):
+    """`actor` is an account that already passed `student`."""
     state = request.app.state
     if actor is None:
-        actor = current(request)[2]["_id"]
+        actor = student(request)["_id"]
     return fetch(state, path, params, throttle="school:" + str(actor))
 
 
@@ -167,15 +177,20 @@ def clusters(request: Request, campus_id: UUID):
 
 @router.get("/waves")
 def waves(request: Request):
-    user = current(request)[2]
-    campus = user["campus"]["short_name"]
-    values = request.app.state.db.user.distinct(
-        "wave_name",
-        {
-            "is_verified": True,
-            "campus.short_name": campus,
-            "wave_name": {"$type": "string", "$ne": ""},
-        },
+    user = student(request)
+    campus = (user.get("campus") or {}).get("short_name")
+    values = (
+        request.app.state.db.user.distinct(
+            "wave_name",
+            {
+                "is_verified": True,
+                **STUDENTS,
+                "campus.short_name": campus,
+                "wave_name": {"$type": "string", "$ne": ""},
+            },
+        )
+        if campus
+        else []
     )
     return {
         "source": "21id-verified-students",
@@ -204,7 +219,7 @@ def own_data(
     | None = None,
     day: Annotated[date | None, Query(alias="date")] = None,
 ):
-    user = current(request)[2]
+    user = student(request)
     login = user.get("nickname", "")
     if not re.fullmatch(r"[A-Za-z]{1,8}", login):
         raise HTTPException(422, "Invalid School 21 nickname")
@@ -241,7 +256,7 @@ def own_data(
 
 @router.get("/me/{resource}/{item_id}")
 def own_item(request: Request, resource: Literal["courses"], item_id: int):
-    user = current(request)[2]
+    user = student(request)
     login = user.get("nickname", "")
     if not re.fullmatch(r"[A-Za-z]{1,8}", login) or item_id < 1:
         raise HTTPException(422, "Invalid School 21 identifier")
@@ -256,8 +271,8 @@ def own_item(request: Request, resource: Literal["courses"], item_id: int):
 def tribes(request: Request):
     from .tribes import resolve
 
-    user = current(request)[2]
-    campus = user["campus"]["short_name"]
+    user = student(request)
+    campus = (user.get("campus") or {}).get("short_name")
     membership = resolve(request, user)
     rows = request.app.state.db.web_tribes.find(
         {"campus": campus}, {"name": 1, "logo": 1, "color": 1, "svg": 1}
@@ -293,6 +308,7 @@ def privileged(request, operation):
     from .administration import audit, operator
 
     state, actor = operator(request)
+    student(request)
     if not getattr(state.settings, "school_privileged_reads", False):
         raise HTTPException(403, "School 21 privileged reads are disabled")
     audit(state, actor, "school.read", operation)

@@ -1,4 +1,4 @@
-"""Signed-in student directory of every verified account.
+"""Signed-in student directory of every verified student; staff are not listed.
 
 Sharing settings and blocks govern contacts, never who is found. Real names match
 the search only when the owner published them.
@@ -14,7 +14,7 @@ from bson.errors import InvalidId
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from .cards import parallel_kind, parallel_query
+from .cards import STUDENTS, parallel_kind, parallel_query
 from .onboarding import limited
 from .photos import photo_url
 from .sessions import current, now
@@ -192,7 +192,11 @@ def search(
 ):
     """One directory page. Callers authenticate and rate-limit."""
     db = state.db
-    conditions = [{"is_verified": True}, {"nickname": {"$type": "string"}}]
+    conditions: list[dict] = [
+        {"is_verified": True},
+        STUDENTS,
+        {"nickname": {"$type": "string"}},
+    ]
     if campus:
         conditions.append({"campus.short_name": campus})
     if wave:
@@ -289,7 +293,9 @@ def facets(request: Request):
     state = request.app.state
     throttle(state, f"directory-facets:{uid}", 1)
     users = list(
-        state.db.user.find({"is_verified": True}, {"campus": 1, "wave_name": 1})
+        state.db.user.find(
+            {"is_verified": True, **STUDENTS}, {"campus": 1, "wave_name": 1}
+        )
     )
     return {
         "campuses": facet(Counter(c for u in users if (c := campus_of(u)))),

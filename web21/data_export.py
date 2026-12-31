@@ -258,6 +258,7 @@ def collect(state, user):
             k: user.get(k)
             for k in (
                 "nickname",
+                "account_type",
                 "name",
                 "surname",
                 "phone_number",

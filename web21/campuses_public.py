@@ -11,6 +11,7 @@ from bson import ObjectId
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
+from .cards import STUDENTS
 from .sessions import now
 
 PATH = "/api/public/campuses"
@@ -144,7 +145,7 @@ def collect(db) -> Campuses:
     shown = [index for index, row in enumerate(STATIC) if row["slug"] in SHOWN]
     moment = now()
     since = moment - timedelta(days=30)
-    verified = {"is_verified": True}
+    verified = {"is_verified": True, **STUDENTS}
     students, total_students = _disclosed(*_people(db, resolve, shown, verified))
     new, total_new = _disclosed(
         *_people(

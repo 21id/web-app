@@ -13,7 +13,7 @@ from . import sessions
 from .admin_students import shown_campuses, student
 from .administration import audit, global_role, operator, problem
 from .apps import grants
-from .cards import display_card, parallel_kind, parallel_query
+from .cards import STUDENTS, display_card, parallel_kind, parallel_query
 from .security_events import _clean
 from .sessions import now
 from .spreadsheet import cell
@@ -574,7 +574,7 @@ def overview(request: Request):
     campuses: dict = {}
     for row in db.user.aggregate(
         [
-            {"$match": {"is_verified": True}},
+            {"$match": {"is_verified": True, **STUDENTS}},
             {
                 "$group": {
                     "_id": {"campus": "$campus.short_name", "wave": "$wave_name"},
@@ -611,7 +611,7 @@ def overview(request: Request):
         "registrations": [
             {"day": row["_id"]["day"], "count": row["count"]}
             for row in sorted(
-                daily(db.user, "verified_at", {"is_verified": True}),
+                daily(db.user, "verified_at", {"is_verified": True, **STUDENTS}),
                 key=lambda r: r["_id"]["day"],
             )
         ],
@@ -659,7 +659,7 @@ def export_students(
 ):
     """No contacts, addresses or sign-in attempts."""
     state, actor = operator(request)
-    query: dict = {"is_verified": True}
+    query: dict = {"is_verified": True, **STUDENTS}
     if campus:
         query["campus.short_name"] = campus
     if wave:

@@ -21,9 +21,10 @@ from .administration import (
     oid,
     operator,
     photo,
+    problem,
     student_search,
 )
-from .cards import parallel_kind, parallel_query
+from .cards import is_staff, parallel_kind, parallel_query
 from .directory import tribe_condition
 from .mini_state import end_mini
 from .sessions import now
@@ -124,6 +125,7 @@ def summary(user, profile):
     return dict(
         id=str(user["_id"]),
         nickname=user.get("nickname", ""),
+        account_type=user.get("account_type"),
         name=profile.get("name") or user.get("name") or "",
         surname=profile.get("surname") or user.get("surname") or "",
         verified=user.get("is_verified", False),
@@ -324,7 +326,10 @@ def sync(key: str, payload: Reason, request: Request):
     """Ask the bot to refresh campus, wave, parallel and status from School 21."""
     state, actor = operator(request)
     db = state.db
-    uid = student(db, key)["_id"]
+    user = student(db, key)
+    if is_staff(user):
+        raise problem(409, "not_a_student", "Staff accounts have no School 21 data.")
+    uid = user["_id"]
     active = {"user_id": uid, "status": {"$in": ACTIVE}}
     job = db.student_sync_jobs.find_one(active)
     if not job:
@@ -390,6 +395,56 @@ def revoke_factors(state, user, request: Request, actor):
     face.revoke(db, user)
 
 
+def refresh_communities(db, uid):
+    """Ask the bot to match the memberships with the changed Telegram account."""
+    db.community_id_refresh.update_one(
+        {"_id": uid},
+        {
+            "$set": {"status": "pending", "updated_at": now()},
+            "$inc": {"revision": 1},
+            "$unset": {"claim": "", "claimed_at": ""},
+        },
+        upsert=True,
+    )
+
+
+def cancel_requests(db, user, kinds):
+    """End every pending sign-in and ask the bot to drop its own of these kinds."""
+    uid = user["_id"]
+    key = str(uid)
+    db.auth_attempt.update_many(
+        {
+            "user_id": key,
+            "completed": False,
+            "status": {"$in": ["pending", "approved"]},
+        },
+        {
+            "$set": {
+                "status": "locked",
+                "fail_reason": "not_me",
+                "completed": True,
+                "tries_left": 0,
+            }
+        },
+    )
+    db.web_logins.delete_many({"nickname": user["nickname"]})
+    db.web_handoffs.delete_many({"subject": uid})
+    db.web_links.delete_many({"subject": uid})
+    end_mini(db, user_id=uid)
+    db.web_onboarding.delete_many({"nickname": user["nickname"], "status": "pending"})
+    db.auth_qr.update_many(
+        {"subject": key, "state": "approved"}, {"$set": {"state": "denied"}}
+    )
+    request_cancellation(db, uid, kinds)
+
+
+def request_cancellation(db, uid, kinds):
+    for kind in kinds:
+        db.student_cancellations.insert_one(
+            dict(subject=uid, kind=kind, status="pending", created_at=now())
+        )
+
+
 @router.post("/students/{key}")
 def change(key: str, payload: StudentChange, request: Request):
     state, actor = operator(request)
@@ -430,15 +485,7 @@ def change(key: str, payload: StudentChange, request: Request):
             raise HTTPException(409, "Telegram account already linked") from None
         if not updated.matched_count:
             raise HTTPException(409, "Student changed. Reload.")
-        db.community_id_refresh.update_one(
-            {"_id": uid},
-            {
-                "$set": {"status": "pending", "updated_at": now()},
-                "$inc": {"revision": 1},
-                "$unset": {"claim": "", "claimed_at": ""},
-            },
-            upsert=True,
-        )
+        refresh_communities(db, uid)
     if action in ("verify", "invalidate"):
         db.user.update_one(
             {"_id": uid},
@@ -447,41 +494,12 @@ def change(key: str, payload: StudentChange, request: Request):
                 "$unset": {"invite_otp": "", "invite_expires_at": ""},
             },
         )
-    if action in ("cancel_auth", "invalidate", "telegram"):
-        db.auth_attempt.update_many(
-            {
-                "user_id": key,
-                "completed": False,
-                "status": {"$in": ["pending", "approved"]},
-            },
-            {
-                "$set": {
-                    "status": "locked",
-                    "fail_reason": "not_me",
-                    "completed": True,
-                    "tries_left": 0,
-                }
-            },
-        )
-        db.web_logins.delete_many({"nickname": user["nickname"]})
-        db.web_handoffs.delete_many({"subject": uid})
-        db.web_links.delete_many({"subject": uid})
-        end_mini(db, user_id=uid)
-        db.web_onboarding.delete_many(
-            {"nickname": user["nickname"], "status": "pending"}
-        )
-        db.auth_qr.update_many(
-            {"subject": key, "state": "approved"}, {"$set": {"state": "denied"}}
-        )
-    if action != "verify":
-        for kind in (
-            ["auth", "migration"]
-            if action in ("telegram", "invalidate")
-            else [action.removeprefix("cancel_")]
-        ):
-            db.student_cancellations.insert_one(
-                dict(subject=uid, kind=kind, status="pending", created_at=now())
-            )
+    if action in ("telegram", "invalidate"):
+        cancel_requests(db, user, ["auth", "migration"])
+    elif action == "cancel_auth":
+        cancel_requests(db, user, ["auth"])
+    elif action == "cancel_migration":
+        request_cancellation(db, uid, ["migration"])
     after = db.user.find_one({"_id": uid}) or {}
     audit(
         state,
