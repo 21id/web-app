@@ -320,7 +320,7 @@ def test_only_a_terminal_may_ask_about_a_named_student(demo):
     )
     assert allowed.json()["nickname"] == "student"
     # A signed-in student, a wrong token and no token are all refused.
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     assert client.post(url, json=body).status_code == 401
     for headers in ({}, {"Authorization": "Bearer " + "x" * 40}):
         assert terminal.post(url, json=body, headers=headers).status_code == 401
@@ -336,7 +336,7 @@ def test_only_a_terminal_may_ask_about_a_named_student(demo):
 def test_only_the_owner_sees_whether_the_public_profile_is_on(client):
     db = app.state.db
     assert client.get("/api/me").status_code == 401
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     off = client.get("/api/me").json()["public_profile"]
     assert off == {"enabled": False, "url": None}
     db.web_public_profiles.insert_one(

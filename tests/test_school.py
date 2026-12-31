@@ -46,7 +46,7 @@ def test_school_token_refreshes_after_401(client, monkeypatch):
     configure(monkeypatch, grants)
     app.state.redis = Mock()
     app.state.redis.set.return_value = True
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     assert client.get("/api/school/me/profile").json() == {"login": "s"}
     assert [grant for _, grant in grants] == ["password", "refresh_token"]
     assert grants[0][0].endswith(
@@ -69,7 +69,7 @@ def test_school_gateway_auth_and_allowlist(client, monkeypatch):
     app.state.redis.set.return_value = True
     assert client.get("/api/school/campuses").status_code == 401
     assert not seen
-    assert client.post("/api/login", json=signed()).is_success
+    assert client.post("/api/login", json=signed(True)).is_success
     assert client.get("/api/school/me/points").json() == {"ok": True}
     assert seen[-1].url.path.endswith("/v1/participants/student/points")
     assert seen[-1].headers["authorization"] == "Bearer access0"
@@ -98,7 +98,7 @@ def test_school_gateway_failure_is_generic(client, monkeypatch):
     configure(monkeypatch)
     app.state.redis = Mock()
     app.state.redis.set.return_value = True
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     transport = httpx.Client(
         transport=httpx.MockTransport(
             lambda r: httpx.Response(401, text="secret upstream details")
@@ -121,7 +121,7 @@ def test_privileged_reads_require_admin_and_opt_in(client, monkeypatch):
     configure(monkeypatch)
     app.state.redis = Mock()
     app.state.redis.set.return_value = True
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     app.state.settings.school_privileged_reads = True
     assert client.get("/api/school/admin/coalitions/1/participants").status_code == 403
     app.state.settings.global_admin_ids = str(app.state.db.user.find_one()["_id"])
@@ -165,7 +165,7 @@ def test_empty_body_is_no_data_not_an_outage(client, monkeypatch):
     configure(monkeypatch)
     app.state.redis = Mock()
     app.state.redis.set.return_value = True
-    assert client.post("/api/login", json=signed()).is_success
+    assert client.post("/api/login", json=signed(True)).is_success
     response = client.get("/api/school/me/coalition")
     assert (response.status_code, response.json()) == (200, None)
     tribes = client.get("/api/school/tribes").json()
@@ -181,7 +181,7 @@ def test_empty_profile_is_an_outage_of_school21_not_ours(client, monkeypatch, bo
     configure(monkeypatch)
     app.state.redis = Mock()
     app.state.redis.set.return_value = True
-    assert client.post("/api/login", json=signed()).is_success
+    assert client.post("/api/login", json=signed(True)).is_success
     response = client.get("/api/school/me/profile")
     assert response.status_code == 502
     assert response.json()["code"] == "school_profile_unavailable"

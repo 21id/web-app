@@ -1,6 +1,7 @@
 """Face sign-in routes: enumeration, failure budget, replay, retry and revocation."""
 
 import asyncio
+import time
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -105,11 +106,12 @@ def test_spent_budget_blocks_face_sign_in_only(enrolled, monkeypatch):
     blocked = start(visitor)
     assert blocked.status_code == 429
     assert blocked.json()["code"] == "too_many_failures"
-    assert visitor.post("/api/login", json=signed(mini=True)).is_success
+    earlier = signed(True, stamp=int(time.time()) - 5)
+    assert visitor.post("/api/login", json=earlier).is_success
 
 
 def test_enrollment_retry_needs_no_new_proof_until_it_succeeds(demo, monkeypatch):  # noqa: F811
-    demo.post("/api/login", json=signed())
+    demo.post("/api/login", json=signed(True))
     monkeypatch.setattr(face_engine, "available", lambda cfg: True)
     monkeypatch.setattr(face_engine, "encrypt", lambda cfg, value: "encrypted")
     app.state.settings.face_encryption_key = "test-key"

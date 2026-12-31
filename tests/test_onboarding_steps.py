@@ -32,7 +32,7 @@ def test_onboarding_requires_sign_in(client):
 def test_unconfigured_wave_is_reported_not_raised(client, monkeypatch):
     db = app.state.db
     monkeypatch.setattr(db.client, "start_session", Session)
-    assert client.post("/api/login", json=signed()).is_success
+    assert client.post("/api/login", json=signed(True)).is_success
     assert client.get("/api/onboarding").json()["card_error"] == "card_not_configured"
     response = client.post("/api/onboarding/complete")
     assert response.status_code == 200
@@ -45,7 +45,7 @@ def test_card_is_issued_once_without_a_photo(client, monkeypatch):
     db = app.state.db
     monkeypatch.setattr(db.client, "start_session", Session)
     configure(db, "TAS", "TAS", "Alpha", 2)
-    assert client.post("/api/login", json=signed()).is_success
+    assert client.post("/api/login", json=signed(True)).is_success
     first = client.post("/api/onboarding/complete")
     assert first.json()["card_error"] is None
     assert done(first) == {
@@ -66,7 +66,7 @@ def sign_in(client):
     # repeats one as soon as a second passes between two of them.
     STAMPS.append(min([int(time.time()), *(s - 1 for s in STAMPS[-1:])]))
     stamp = STAMPS[-1]
-    assert client.post("/api/login", json=signed(stamp=stamp)).is_success
+    assert client.post("/api/login", json=signed(True, stamp=stamp)).is_success
     return client.get("/api/me").json()
 
 

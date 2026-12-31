@@ -39,7 +39,7 @@ def camera(demo, monkeypatch):
 def enroll(c, **body):
     db = app.state.db
     if not db.web_devices.find_one():
-        assert c.post("/api/login", json=signed()).is_success
+        assert c.post("/api/login", json=signed(True)).is_success
     # A recent sign-in is needed for every capture.
     proof = {"subject": db.user.find_one()["_id"], "at": now()}
     db.web_devices.update_one({}, {"$set": {"face_reauth": proof}})
@@ -123,7 +123,7 @@ def test_an_off_survives_removing_face_id(camera):
 
 
 def test_an_off_chosen_before_any_setup_is_kept(camera):
-    camera.post("/api/login", json=signed())
+    camera.post("/api/login", json=signed(True))
     assert camera.delete("/api/face/room").is_success
     assert "face_room_at" not in enroll(camera)
 
@@ -140,7 +140,7 @@ def test_the_new_consent_text_keeps_older_references_valid(camera, version, foun
 
 def test_an_oversized_capture_is_refused_not_a_server_error(camera):
     c = camera
-    c.post("/api/login", json=signed())
+    c.post("/api/login", json=signed(True))
     for path, field, limit in (
         ("/api/face/frame", "image", face._MAX_FRAME_BYTES),
         ("/api/face/finish", "frames", face._MAX_REQUEST_BYTES),
@@ -315,7 +315,7 @@ def test_owner_notices_use_the_same_refusal(live, monkeypatch):
 
 def test_the_preference_endpoint_reads_the_older_off(client, monkeypatch):
     monkeypatch.setattr(app.state, "redis", Mock(), raising=False)
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     path = "/api/app-notifications/preference"
     db = app.state.db
     assert client.get(path).json() == {"app_messages": True}

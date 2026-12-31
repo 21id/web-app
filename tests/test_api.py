@@ -69,7 +69,7 @@ def client():
 def test_session(client):
     db = app.state.db
     assert client.get("/api/me").status_code == 401
-    data = signed()
+    data = signed(True)
     assert client.post("/api/login", json=data).status_code == 200
     assert client.post("/api/login", json=data).status_code == 401
     fields = {
@@ -94,7 +94,7 @@ def test_session(client):
 
 def test_language_shared_with_bot(client):
     db = app.state.db
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     # Not chosen: the portal follows the browser, and nothing is stored for the guess.
     assert client.get("/api/me").json()["language"] is None
     assert "language" not in db.user.find_one()
@@ -112,7 +112,7 @@ def test_language_shared_with_bot(client):
 
 
 def test_devices(client):
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     db = app.state.db
     first = client.get("/api/me").json()
     second = ObjectId()
@@ -147,7 +147,7 @@ def test_requests(client, catalog):
         "tos_url": "https://example.org/terms",
     }
     assert client.post("/api/apps", json=data).status_code == 401
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     for bad in (
         "http://example.org/cb",
         "https://example.org.evil/cb",
@@ -216,7 +216,7 @@ def test_mini_app_launch(client):
 
 
 def test_stale_account_and_cross_origin_write(client):
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     data = {"name": "Unintended", "surname": "", "phone_number": "", "isic": ""}
     assert (
         client.patch(
@@ -230,7 +230,7 @@ def test_stale_account_and_cross_origin_write(client):
 
 
 def test_approval_devices_are_scoped_to_student(client):
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     db = app.state.db
     key = str(db.user.find_one()["_id"])
     for owner, hint in [(key, "Firefox on macOS"), ("other", "Safari on iOS")]:
@@ -269,7 +269,7 @@ def test_approval_devices_are_scoped_to_student(client):
 
 
 def test_private_photo_replacement(client):
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     state = app.state
     state.settings.s3_bucket = "private"
     state.s3 = Mock()
@@ -329,7 +329,7 @@ def test_scanner_requires_session_and_rejects_replay(client):
     }
     db.auth_qr.insert_one(entry)
     assert client.post("/api/qr/preview", json={"token": token}).status_code == 401
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     info = client.post("/api/qr/preview", json={"token": token}).json()
     assert set(info) == {"name", "domain", "scopes", "secure", "expires_at"}
     assert (
@@ -403,7 +403,7 @@ def test_email_limit(demo):
 def test_face_requires_local_verifier_and_fresh_proof(demo, monkeypatch):
     from web21 import face_engine
 
-    demo.post("/api/login", json=signed())
+    demo.post("/api/login", json=signed(True))
     body = {"nickname": "student", "consent": True, "enroll": True}
     assert demo.post("/api/face/start", json=body).status_code == 503
     monkeypatch.setattr(face_engine, "available", lambda cfg: True)
@@ -438,7 +438,7 @@ def test_face_requires_local_verifier_and_fresh_proof(demo, monkeypatch):
 def test_face_rate_limit_preserves_enrollment_proof(demo, monkeypatch):
     from web21 import face, face_engine
 
-    demo.post("/api/login", json=signed())
+    demo.post("/api/login", json=signed(True))
     monkeypatch.setattr(face_engine, "available", lambda cfg: True)
     body = {"nickname": "student", "consent": True, "enroll": True}
 
@@ -454,7 +454,7 @@ def test_face_rate_limit_preserves_enrollment_proof(demo, monkeypatch):
 def test_face_revocation_invalidates_inflight_enrollment(demo, monkeypatch):
     from web21 import face_engine
 
-    demo.post("/api/login", json=signed())
+    demo.post("/api/login", json=signed(True))
     monkeypatch.setattr(face_engine, "available", lambda cfg: True)
     monkeypatch.setattr(face_engine, "encrypt", lambda cfg, value: "encrypted")
     app.state.settings.face_encryption_key = "test-key"
@@ -477,7 +477,7 @@ def test_face_revocation_invalidates_inflight_enrollment(demo, monkeypatch):
 
 
 def test_single_use_verification(client):
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     db = app.state.db
     assert client.post("/api/verification").status_code == 409
     configure(db, "TAS", "TSH", "Alpha", 2)
@@ -493,7 +493,7 @@ def test_single_use_verification(client):
 
 
 def test_sandbox(demo, catalog):
-    demo.post("/api/login", json=signed())
+    demo.post("/api/login", json=signed(True))
     data = dict(
         name="Atlas",
         url="https://example.org",
@@ -564,7 +564,7 @@ def test_new_email_waits_for_school(client, monkeypatch):
 
 
 def test_legacy_card_display_keeps_stored_serial(client):
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     db = app.state.db
     user = db.user.find_one()
     db.web_cards.insert_one(
@@ -576,7 +576,7 @@ def test_legacy_card_display_keeps_stored_serial(client):
 
 
 def test_verified_student_issues_card_from_api(client, monkeypatch):
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     db = app.state.db
     configure(db, "TAS", "TAS", "Alpha", 2)
 
@@ -626,7 +626,7 @@ def test_email_only_student_issues_card(demo, monkeypatch):
 def test_face_oauth_handoff_pins_enrollment_generation(client, monkeypatch):
     db = app.state.db
     subject = db.user.find_one()["_id"]
-    assert client.post("/api/login", json=signed()).is_success
+    assert client.post("/api/login", json=signed(True)).is_success
     db.web_profiles.insert_one(
         {"_id": subject, "face_reference": "encrypted", "face_generation": 2}
     )
@@ -644,7 +644,7 @@ def test_face_oauth_handoff_pins_enrollment_generation(client, monkeypatch):
 def _enrolled_face(demo, monkeypatch):
     from web21 import face_engine
 
-    demo.post("/api/login", json=signed())
+    demo.post("/api/login", json=signed(True))
     monkeypatch.setattr(face_engine, "available", lambda cfg: True)
     monkeypatch.setattr(face_engine, "inspect", lambda *args: [1.0, 0.0])
     monkeypatch.setattr(face_engine, "encrypt", lambda cfg, value: "encrypted")

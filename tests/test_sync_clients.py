@@ -101,7 +101,7 @@ class Hosted(World):
 
 @pytest.fixture
 def world(client, catalog, monkeypatch):
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     monkeypatch.setattr(app.state, "synthetic_demo", True, raising=False)
     return Hosted(client)
 

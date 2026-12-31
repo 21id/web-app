@@ -9,7 +9,7 @@ from .test_login import signed
 @pytest.fixture
 def signed_in(client, monkeypatch):
     monkeypatch.setattr(app.state, "synthetic_demo", True, raising=False)
-    assert client.post("/api/login", json=signed()).is_success
+    assert client.post("/api/login", json=signed(True)).is_success
     return client, app.state.db
 
 

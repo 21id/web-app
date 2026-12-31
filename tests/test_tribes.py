@@ -82,7 +82,7 @@ def test_unavailable_or_invalid_school_data_never_grants_stale_membership(
 
 def test_school_tribes_resolves_active_session_only(client, monkeypatch):
     assert client.get("/api/school/tribes").status_code == 401
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     seen = []
 
     def upstream(req, path, *, actor):
@@ -138,7 +138,7 @@ def test_svg_rejects_active_or_external_content(svg):
 
 def test_admin_lists_only_fresh_distinct_school_ids_separate_from_artwork(client):
     db = app.state.db
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     user = db.user.find_one()
     db.web_school_tribe_memberships.insert_many(
         [
@@ -194,7 +194,7 @@ def test_admin_lists_only_fresh_distinct_school_ids_separate_from_artwork(client
 
 def test_admin_school_id_listing_is_bounded_after_deduplication(client):
     db = app.state.db
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     app.state.settings.global_admin_ids = str(db.user.find_one()["_id"])
     db.web_school_tribe_memberships.insert_many(
         [
@@ -219,7 +219,7 @@ def test_admin_school_id_listing_is_bounded_after_deduplication(client):
 def test_admin_metadata_cannot_change_membership(client):
     db = app.state.db
     assert client.get("/api/admin/tribes").status_code == 401
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     payload = dict(
         campus="TAS",
         tribe="Capybaras",

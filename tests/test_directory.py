@@ -101,7 +101,7 @@ def signed_in(client, redis, monkeypatch):
     s3.generate_presigned_url.return_value = "https://photos.invalid/short-lived"
     monkeypatch.setattr(app.state, "s3", s3, raising=False)
     app.state.settings.s3_bucket = "test"
-    assert client.post("/api/login", json=signed()).is_success
+    assert client.post("/api/login", json=signed(True)).is_success
     db = app.state.db
     return client, db, db.user.find_one()["_id"]
 

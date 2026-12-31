@@ -66,18 +66,19 @@ def test_client_ip_separates_visitors_and_ignores_spoofing():
 def test_sign_in_is_recorded_without_secrets_or_notice(client):  # noqa: F811
     db = app.state.db
     first = browser()
-    assert first.post("/api/login", json=signed()).is_success
+    assert first.post("/api/login", json=signed(True)).is_success
     cookie = first.cookies["__Host-21id"]
     event = db.security_events.find_one({"action": "auth.signin"})
     assert event["subject_id"] == db.user.find_one()["_id"]
     assert event["ip"] and event["device_id"]
     assert event["meta"] == {"new_device": True}
     assert cookie not in str(event)
-    assert signed()["telegram"]["hash"] not in str(event)
+    assert signed(True)["init_data"][-64:] not in str(event)
     # The cookie, not the browser name, makes a browser known.
-    assert first.post("/api/login", json=signed(mini=True)).is_success
+    again = signed(True, stamp=int(time.time()) - 5)
+    assert first.post("/api/login", json=again).is_success
     same_name = browser()
-    later = signed(stamp=int(time.time()) - 10)
+    later = signed(True, stamp=int(time.time()) - 10)
     assert same_name.post("/api/login", json=later).is_success
     events = db.security_events.find({"action": "auth.signin"})
     assert [e["meta"]["new_device"] for e in events] == [True, False, True]
@@ -90,13 +91,13 @@ def test_sign_in_is_recorded_without_secrets_or_notice(client):  # noqa: F811
 def test_the_bot_mini_app_sign_in_sends_no_notice(client):  # noqa: F811
     db = app.state.db
     telegram = browser()
-    assert telegram.post("/api/login", json=signed(mini=True)).is_success
+    assert telegram.post("/api/login", json=signed(True)).is_success
     assert db.web_delivery_outbox.count_documents({}) == 0
     # Still recorded as a sign-in from a new device, and the device stays known.
     assert db.security_events.find_one({"action": "auth.signin"})["meta"] == {
         "new_device": True
     }
-    later = signed(stamp=int(time.time()) - 10)
+    later = signed(True, stamp=int(time.time()) - 10)
     assert telegram.post("/api/login", json=later).is_success
     assert db.web_delivery_outbox.count_documents({}) == 0
 
@@ -138,7 +139,7 @@ def test_destructive_actions_need_a_recent_sign_in(client, monkeypatch):  # noqa
 
 
 def test_idle_session_is_signed_out(client):  # noqa: F811
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     assert client.get("/api/me").is_success
     app.state.db.web_devices.update_one(
         {}, {"$set": {"last_seen": sessions.now() - sessions.IDLE}}
@@ -148,7 +149,7 @@ def test_idle_session_is_signed_out(client):  # noqa: F811
 
 def test_kill_switch_ends_face_sessions(client):  # noqa: F811
     db = app.state.db
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     subject = db.user.find_one()["_id"]
     db.web_profiles.insert_one(
         {"_id": subject, "face_reference": "encrypted", "face_generation": 1}
@@ -162,9 +163,9 @@ def test_kill_switch_ends_face_sessions(client):  # noqa: F811
 
 
 def test_end_all_sessions(client):  # noqa: F811
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     other = browser()
-    other.post("/api/login", json=signed(mini=True))
+    other.post("/api/login", json=signed(True))
     assert client.post("/api/me/sessions/end").json() == {
         "ok": True,
         "signed_out": True,
@@ -176,7 +177,7 @@ def test_end_all_sessions(client):  # noqa: F811
 
 def test_history_is_own_and_hides_other_peoples_address(client):  # noqa: F811
     db = app.state.db
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     subject = db.user.find_one()["_id"]
     db.security_events.insert_many(
         [
@@ -291,7 +292,7 @@ def test_telegram_link_needs_a_recent_sign_in_and_warns_by_email(client, monkeyp
     warned = []
     monkeypatch.setattr(onboarding, "deliver", lambda *a: warned.append(a[1]))
     db = app.state.db
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     db.user.update_one({}, {"$unset": {"telegram_id": ""}})
     db.web_devices.update_one(
         {}, {"$set": {f"members.{db.user.find_one()['_id']}": "email"}}
@@ -308,7 +309,7 @@ def test_telegram_link_needs_a_recent_sign_in_and_warns_by_email(client, monkeyp
 
 
 def test_failed_end_all_keeps_the_session(client, monkeypatch):  # noqa: F811
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     broken = httpx.Client(
         transport=httpx.MockTransport(lambda r: httpx.Response(503)),
         base_url="https://hydra",
@@ -333,7 +334,7 @@ def test_qr_tells_used_from_expired(client):  # noqa: F811
     from hashlib import sha256
 
     db = app.state.db
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     token = "q" * 43
     db.auth_qr.insert_one(
         {
@@ -352,7 +353,7 @@ def test_qr_tells_used_from_expired(client):  # noqa: F811
 def test_handoff_carries_the_real_sign_in_time(client, monkeypatch):  # noqa: F811
     monkeypatch.setattr(onboarding, "login_info", lambda *args: None)
     db = app.state.db
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     db.web_devices.update_one(
         {}, {"$set": {"face_reauth.at": sessions.now() - timedelta(days=2)}}
     )

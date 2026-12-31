@@ -14,7 +14,7 @@ PUBLIC = {"visibility": "public", "link": "none"}
 
 @pytest.fixture
 def peers(client):
-    assert client.post("/api/login", json=signed()).is_success
+    assert client.post("/api/login", json=signed(True)).is_success
     db = app.state.db
     uid = db.user.find_one()["_id"]
     other = db.user.insert_one(

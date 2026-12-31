@@ -72,7 +72,7 @@ def test_student_http_card_and_physical_application(client, monkeypatch):
             monkeypatch.setattr(state, "s3", store, raising=False)
             monkeypatch.setattr(state.settings, "s3_bucket", "test", raising=False)
 
-            assert client.post("/api/login", json=signed()).is_success
+            assert client.post("/api/login", json=signed(True)).is_success
             assert client.post("/api/card").is_success
             first = db.web_cards.find_one({"_id": user["_id"]})
             assert client.post("/api/card").is_success

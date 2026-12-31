@@ -27,7 +27,7 @@ def school(client, monkeypatch):
     app.state.redis = Mock()
     app.state.redis.set.return_value = True
     app.state.school_login_after = 0
-    assert client.post("/api/login", json=signed()).is_success
+    assert client.post("/api/login", json=signed(True)).is_success
     return client, seen, answer
 
 

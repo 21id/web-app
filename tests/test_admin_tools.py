@@ -57,7 +57,7 @@ def world(client):
             "search_enabled_at": now() - timedelta(days=1),
         }
     )
-    assert client.post("/api/login", json=signed()).status_code == 200
+    assert client.post("/api/login", json=signed(True)).status_code == 200
     app.state.settings.global_admin_ids = str(me)
     return client, db, me, other
 
@@ -283,8 +283,8 @@ def test_history_shows_failures_and_no_secrets(world):
 
 def test_failed_telegram_sign_in_is_recorded(world):
     client, db, *_ = world
-    data = signed()
-    data["telegram"]["hash"] = "0" * 64
+    data = signed(True)
+    data["init_data"] = data["init_data"][:-64] + "0" * 64
     assert client.post("/api/login", json=data).status_code == 401
     assert db.security_events.find_one({"action": "auth.signin", "outcome": "failed"})
 

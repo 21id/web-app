@@ -89,21 +89,20 @@ def call(http, method, path, expected=200, **kwargs):
 
 
 def portal(user):
-    """A browser signed in to the student portal through the Telegram widget."""
+    """A browser signed in to the student portal from inside the Telegram Mini App."""
     token = os.environ["E2E_BOT_TOKEN"]
     fields = {
-        "id": str(user["telegram_id"]),
-        "first_name": f"E2E{next(SEQUENCE)}",
+        "user": json.dumps(
+            {"id": user["telegram_id"], "first_name": f"E2E{next(SEQUENCE)}"}
+        ),
         "auth_date": str(int(time.time())),
     }
     data = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
-    fields["hash"] = hmac.new(
-        hashlib.sha256(token.encode()).digest(), data.encode(), "sha256"
-    ).hexdigest()
+    key = hmac.digest(b"WebAppData", token.encode(), "sha256")
+    fields["hash"] = hmac.new(key, data.encode(), "sha256").hexdigest()
     http = client()
-    assert call(http, "POST", "/api/login", json={"telegram": fields})["id"] == str(
-        user["_id"]
-    )
+    body = {"init_data": urlencode(fields)}
+    assert call(http, "POST", "/api/login", json=body)["id"] == str(user["_id"])
     return http
 
 

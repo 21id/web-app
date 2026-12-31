@@ -50,6 +50,10 @@ class FakeRedis:
     def expire(self, key, seconds):
         pass
 
+    def eval(self, script, keys, key, window):
+        """`onboarding.SPEND`: count one use and return the total."""
+        return self.incr(key)
+
     def delete(self, key):
         self.values.pop(key, None)
 
@@ -171,7 +175,7 @@ def world(client, monkeypatch):
     monkeypatch.setattr(developers, "catalog", lambda state, lang="en": rows)
     asyncio.run(mini_apps.indexes(app.state.db))
     result = World(client)
-    assert client.post("/api/login", json=signed()).status_code == 200
+    assert client.post("/api/login", json=signed(True)).status_code == 200
     return result
 
 
@@ -363,7 +367,7 @@ def test_suspension_recovery_and_relink_end_sessions(world):
     assert world.client.post("/api/me/sessions/end").status_code == 200
     assert world.db.mini_sessions.count_documents({}) == 0
     world.client.cookies.clear()
-    world.client.post("/api/login", json=signed(stamp=int(now().timestamp()) - 5))
+    world.client.post("/api/login", json=signed(True, stamp=int(now().timestamp()) - 5))
     world.session(key)
     reason = {"reason": "broke the rules"}
     response = world.client.post(f"/api/apps/{key}/suspend", json=reason)

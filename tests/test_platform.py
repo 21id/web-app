@@ -317,7 +317,7 @@ def action_body(**extra):
 
 def test_actions_and_keys_lifecycle(world):
     client = world.client
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     mine = world.application(owner=world.sender)
     theirs = world.application()
     path = f"/api/apps/{mine['_id']}"
@@ -363,7 +363,7 @@ def test_only_the_docs_client_manages_apps(world):
 
 def test_registration_checks_reasons_and_permissions(world):
     client = world.client
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     data = registration(client_type="confidential", device_flow=True)
     assert client.post("/api/apps", json={**data, "scope_reasons": {}}).status_code == (
         422
@@ -406,7 +406,7 @@ def test_approval_pins_the_reviewed_content(world):
 
 def test_withdrawn_action_cannot_return(world):
     client = world.client
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     mine = world.application(owner=world.sender, slug="rooms")
     path = f"/api/apps/{mine['_id']}/actions"
     client.post(path, json=action_body())
@@ -421,7 +421,7 @@ def test_withdrawn_action_cannot_return(world):
 
 def test_edit_keeps_slug_managers_and_icon(world, monkeypatch):
     client = world.client
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     mine = world.application(owner=world.sender, status="pending")
     manager = ObjectId()
 
@@ -471,7 +471,7 @@ def test_pending_templates_are_capped(world, monkeypatch):
         app_notifications, "transaction", lambda db, operation: operation(None)
     )
     client = world.client
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     mine = world.application(owner=world.sender)
     path = f"/api/apps/{mine['_id']}/notification-templates"
     for index in range(5):
@@ -484,7 +484,7 @@ def test_pending_templates_are_capped(world, monkeypatch):
 
 def test_template_cap_is_checked_inside_the_transaction(world, monkeypatch):
     client = world.client
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     mine = world.application(owner=world.sender)
     templates = world.db.web_app_notice_templates
 
@@ -507,7 +507,7 @@ def test_template_cap_is_checked_inside_the_transaction(world, monkeypatch):
 
 def test_template_decision_needs_the_seen_content(world):
     client = world.client
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     mine = world.application(owner=world.sender)
     row = client.post(
         f"/api/apps/{mine['_id']}/notification-templates",
@@ -524,7 +524,7 @@ def test_template_decision_needs_the_seen_content(world):
 
 def test_disruptive_actions_need_a_recent_sign_in(world):
     client = world.client
-    client.post("/api/login", json=signed())
+    client.post("/api/login", json=signed(True))
     mine = world.application(owner=world.sender)
     path = f"/api/apps/{mine['_id']}/keys"
     world.db.web_devices.update_many(

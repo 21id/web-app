@@ -48,7 +48,7 @@ def test_public_profile_visibility_order_and_legacy_link(client):
     assert (
         client.patch("/api/public-profile", json={"enabled": True}).status_code == 401
     )
-    assert client.post("/api/login", json=signed()).is_success
+    assert client.post("/api/login", json=signed(True)).is_success
 
     settings = {
         "enabled": True,
@@ -113,7 +113,7 @@ def test_public_profile_validates_links_and_subject(client):
     db = app.state.db
     db.user.insert_one({"_id": ObjectId(), "nickname": "invited", "is_verified": False})
     assert client.get("/api/p/invited").status_code == 404
-    assert client.post("/api/login", json=signed()).is_success
+    assert client.post("/api/login", json=signed(True)).is_success
     for modules in (
         [{"type": "stats"}, {"type": "stats"}],
         [

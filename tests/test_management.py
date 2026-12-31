@@ -19,7 +19,7 @@ from .test_login import signed
 
 @pytest.fixture
 def portal(client, monkeypatch):
-    assert client.post("/api/login", json=signed()).is_success
+    assert client.post("/api/login", json=signed(True)).is_success
     state = app.state
     monkeypatch.setattr(state, "synthetic_demo", True, raising=False)
     me = state.db.user.find_one()["_id"]

@@ -292,7 +292,7 @@ def test_peer_action_slot_is_shared_with_the_bot(client, monkeypatch):
     monkeypatch.setattr(app.state, "redis", redis, raising=False)
     monkeypatch.setattr(app.state, "synthetic_demo", True, raising=False)
     db = app.state.db
-    assert client.post("/api/login", json=signed()).is_success
+    assert client.post("/api/login", json=signed(True)).is_success
     uid = db.user.find_one()["_id"]
     student(db, "alice")
     db.peer_actions.insert_many(
