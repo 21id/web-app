@@ -48,7 +48,7 @@ services:
       retries: 20
 
   mongo:
-    image: mongo:8.3.17@sha256:0f64db83d5926400d1cbcbaf35fbf2b0dfa6a4eaa71e04a26481a38cd803b27b
+    image: mongo:9.0.9@sha256:798193aa1672bb8afd04afd2d1cca5db88e9f2f4a269215e984fbb9ecebcdee5
     command: ["--replSet", "rs0", "--bind_ip_all"]
     networks: [e2e]
     healthcheck:
@@ -65,7 +65,7 @@ services:
       retries: 30
 
   redis:
-    image: redis:8-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+    image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     command: ["redis-server", "--requirepass", "${E2E_REDIS_PASSWORD:-e2e-redis-password}"]
     networks: [e2e]
     healthcheck:
@@ -74,7 +74,7 @@ services:
       retries: 20
 
   hydra-db:
-    image: postgres:18-alpine@sha256:123b17998ccaf47e53b502e8c6a1e79afd8f579c6f3eec83c563da026f957395
+    image: postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     environment:
       POSTGRES_USER: hydra
       POSTGRES_PASSWORD: ${E2E_HYDRA_DB_PASSWORD:-e2e-hydra-db-password}
