@@ -391,6 +391,7 @@ def seed(state, uid, other):
         "notification_pauses": [{"_id": uid, "until": later}],
         "notification_request": [{"sender_id": uid, "recipient_id": other}],
         "broadcasts": [{"_id": "bc", "created_by": uid}],
+        "broadcast_images": [{"_id": "bc"}],
         "broadcast_deliveries": [{"user_id": uid}],
         "broadcast_dismissals": [{"user_id": uid}],
         "broadcast_tests": [{"user_id": uid}],

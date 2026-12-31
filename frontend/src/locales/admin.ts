@@ -2,6 +2,14 @@ import type { Catalog } from '../i18n'
 
 // [English, Russian, Uzbek (old alphabet), Tajik]. The new Uzbek alphabet is spelled from the old one below.
 const rows: [string, string, string, string][] = [
+  ['With an image, a text can be at most 1024 characters.', 'С картинкой текст должен быть не длиннее 1024 символов.', 'Rasm bilan matn 1024 belgidan oshmasligi kerak.', 'Бо расм матн на бештар аз 1024 аломат бошад.'],
+  ['Choose an image up to 10 MB.', 'Выберите картинку не больше 10 МБ.', '10 MB gacha rasm tanlang.', 'Расми то 10 МБ-ро интихоб кунед.'],
+  ['Choose a JPEG, PNG or WebP image.', 'Выберите картинку JPEG, PNG или WebP.', 'JPEG, PNG yoki WebP rasm tanlang.', 'Расми JPEG, PNG ё WebP-ро интихоб кунед.'],
+  ['Image', 'Картинка', 'Rasm', 'Расм'],
+  ['Add image', 'Добавить картинку', 'Rasm qoʻshish', 'Илова кардани расм'],
+  ['Replace image', 'Заменить картинку', 'Rasmni almashtirish', 'Иваз кардани расм'],
+  ['Remove image', 'Убрать картинку', 'Rasmni olib tashlash', 'Гирифтани расм'],
+  ['Choose a file, drop it here or paste it.', 'Выберите файл, перетащите сюда или вставьте из буфера.', 'Fayl tanlang, shu yerga torting yoki qoʻying.', 'Файлро интихоб кунед, ба ин ҷо кашед ё часпонед.'],
   ['Notices', 'Уведомления', 'Xabarlar', 'Огоҳиҳо'],
   ['Dismiss', 'Скрыть', 'Yopish', 'Пӯшидан'],
   ['Delivery', 'Доставка', 'Yetkazish', 'Расонидан'],

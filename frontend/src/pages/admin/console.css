@@ -128,6 +128,15 @@ a.campus-name strong { color: var(--accent-text); }
 .telegram-bar { display: flex; align-items: baseline; gap: 6px; padding: 8px 12px; border-radius: var(--id21-radius-card) var(--id21-radius-card) 0 0; background: var(--raised); font-weight: 800; margin-bottom: -8px; }
 .telegram-chat { display: grid; gap: 4px; justify-items: start; align-content: end; min-height: 150px; max-height: 340px; overflow-y: auto; padding: 12px; border-radius: 0 0 var(--id21-radius-card) var(--id21-radius-card); background: var(--background); border: 1px solid var(--line); }
 .telegram-bubble { max-width: 92%; padding: 8px 11px 5px; border-radius: 14px 14px 14px 4px; background: var(--surface); border: 1px solid var(--line); }
+.telegram-bubble[data-image] { width: 92%; }
+.telegram-bubble img { display: block; width: 100%; max-height: 220px; object-fit: contain; margin-bottom: 4px; border-radius: 8px; }
+.image-drop { display: grid; gap: 4px; padding: 10px; border: 1px dashed var(--line); border-radius: var(--id21-radius-control); }
+.image-drop .muted { font-size: .82rem; }
+.image-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.image-actions label.button { display: inline-flex; align-items: center; gap: 8px; margin: 0; cursor: pointer; }
+.form .image-actions label.button > svg { position: static; color: inherit; }
+.image-actions label.button:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.image-actions label[aria-disabled] { opacity: .5; cursor: default; }
 .telegram-bubble p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; font-size: .9rem; }
 .telegram-bubble time { display: block; text-align: end; color: var(--muted); font-size: .68rem; }
 .telegram-row { display: flex; gap: 4px; width: 92%; }

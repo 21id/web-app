@@ -4,6 +4,9 @@ import { cardErrorCodes } from './card-orders'
 /** Server error codes and the English source text the interface translates. */
 export const errorCodes: Record<string, string> = {
   ...appErrorCodes,
+  caption_too_long: "With an image, a text can be at most 1024 characters.",
+  image_too_large: "Choose an image up to 10 MB.",
+  invalid_image: "Choose a JPEG, PNG or WebP image.",
   student_not_found: "Student not found",
   rate_limited: "Please wait a moment.",
   limit_reached: "Daily limit reached. Try again tomorrow.",

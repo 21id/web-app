@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Send, X } from 'lucide-react'
+import { ImagePlus, Send, Trash2, X } from 'lucide-react'
 import { api } from '../../api'
 import { isMiniAppHost, messageLangs } from '../../api-admin'
 import type { Audience, AudienceCount, Broadcast, MessageButton, MessageLang, StudentFacets, Texts } from '../../api-admin'
@@ -12,6 +12,10 @@ import { MessageStatus } from './messages'
 import { Failure, Loaded, useAction, useResource } from './shared'
 
 const textLimit = 3500
+/** Telegram's limit for a photo caption, counted like `String.length`. */
+const captionLimit = 1024
+const imageTypes = ['image/jpeg', 'image/png', 'image/webp']
+const imageBytes = 10 * 1024 * 1024
 const tabNames: Record<MessageLang, string> = { en: 'EN', ru: 'RU', uz: 'UZ', uz_new: 'UZ new', tg: 'TG' }
 const length = (text: string) => [...text].length
 
@@ -28,12 +32,13 @@ const linkPattern = /^https:\/\/[^\s#<>"\\]+$/
 const hostOf = (url: string) => { try { return new URL(url).hostname } catch { return '' } }
 
 /** What has to be fixed before the server will accept the draft. */
-function problemsOf(draft: Draft) {
+function problemsOf(draft: Draft, withImage: boolean) {
   const problems: string[] = []
   if (!draft.title.trim()) problems.push('Give the message a title.')
   const texts = Object.values(filled(draft.texts))
   if (!texts.length) problems.push('Write the text in at least one language.')
   if (texts.some(text => length(text) > textLimit)) problems.push('A text is longer than 3500 characters.')
+  else if (withImage && texts.some(text => text.length > captionLimit)) problems.push('With an image, a text can be at most 1024 characters.')
   const buttons = buttonsOf(draft).flat()
   if (buttons.some(button => !linkPattern.test(button.url))) problems.push('Every button link must start with https://.')
   if (buttons.some(button => button.type === 'web_app' && linkPattern.test(button.url) && !isMiniAppHost(hostOf(button.url)))) problems.push('A mini-app button must open a 21ID address.')
@@ -55,6 +60,9 @@ function Editor({ account, initial }: { account: string; initial?: Broadcast }) 
   const [row, setRow] = useState(initial)
   const [draft, setDraft] = useState<Draft>(initial ? draftOf(initial) : empty)
   const [lang, setLang] = useState<MessageLang>('en')
+  /** A newly picked picture, `null` to remove the saved one, `undefined` to keep it. */
+  const [picked, setPicked] = useState<{ file: File; url: string } | null>()
+  const [pickError, setPickError] = useState<string>()
   const [sendNow, setSendNow] = useState(false)
   const [forNew, setForNew] = useState(initial?.is_default ?? false)
   const [counted, setCounted] = useState<{ key: string; value: AudienceCount }>()
@@ -89,22 +97,55 @@ function Editor({ account, initial }: { account: string; initial?: Broadcast }) 
   }, [id, status, account])
 
   const confirmation = useConfirm()
-  const problems = problemsOf(draft)
-  const dirty = !row || Object.keys(changesOf(row, draft)).length > 0
+  const image = picked === undefined
+    ? row?.image ? `/api/admin/broadcasts/${row.id}/image?v=${row.image.sha256}` : undefined
+    : picked?.url
+  const problems = problemsOf(draft, Boolean(image))
+  const dirty = !row || picked !== undefined || Object.keys(changesOf(row, draft)).length > 0
+  const limit = image ? captionLimit : textLimit
+  const written = draft.texts[lang] ?? ''
+  const count = image ? written.length : length(written)
+
+  useEffect(() => {
+    if (!picked) return
+    return () => URL.revokeObjectURL(picked.url)
+  }, [picked])
+
+  function pick(file?: File | null) {
+    if (!file || !editable) return
+    const error = !imageTypes.includes(file.type) ? 'Choose a JPEG, PNG or WebP image.' : file.size > imageBytes ? 'Choose an image up to 10 MB.' : undefined
+    setPickError(error)
+    if (error) return
+    setPicked({ file, url: URL.createObjectURL(file) })
+    setSentToMe(false)
+  }
   const set = (change: Partial<Draft>) => { setDraft(value => ({ ...value, ...change })); setSentToMe(false) }
 
   async function save(): Promise<Broadcast> {
     if (row && !dirty) return row
-    if (!row) {
-      const body = bodyOf(draft)
-      const created = await api<Broadcast>('/admin/broadcasts', 'POST', { ...body, buttons: body.buttons.length ? body.buttons : undefined }, account)
-      history.replaceState(history.state, '', `/admin/messages/${created.id}`)
-      setRow(created)
-      return created
+    let saved = row
+    const keep = (next: Broadcast) => { saved = next; setRow(next) }
+    // A removed picture goes first, so that a longer text is accepted.
+    if (saved && picked === null) {
+      if (saved.image) keep(await api<Broadcast>(`/admin/broadcasts/${saved.id}/image?revision=${saved.revision}`, 'DELETE', undefined, account))
+      setPicked(undefined)
     }
-    const saved = await api<Broadcast>(`/admin/broadcasts/${row.id}`, 'PATCH', { revision: row.revision, ...changesOf(row, draft) }, account)
-    setRow(saved)
-    return saved
+    if (!saved) {
+      const body = bodyOf(draft)
+      keep(await api<Broadcast>('/admin/broadcasts', 'POST', { ...body, buttons: body.buttons.length ? body.buttons : undefined }, account))
+      history.replaceState(history.state, '', `/admin/messages/${saved!.id}`)
+    } else {
+      const changes = changesOf(saved, draft)
+      if (Object.keys(changes).length) keep(await api<Broadcast>(`/admin/broadcasts/${saved.id}`, 'PATCH', { revision: saved.revision, ...changes }, account))
+    }
+    if (picked) {
+      const form = new FormData()
+      form.set('revision', String(saved!.revision))
+      form.set('file', picked.file)
+      keep(await api<Broadcast>(`/admin/broadcasts/${saved!.id}/image`, 'PUT', form, account))
+      setPicked(undefined)
+    }
+    return saved!
   }
 
   const setDefault = async (key: string, value: boolean) => setRow(await api<Broadcast>(`/admin/broadcasts/${key}/default`, 'PATCH', { is_default: value }, account))
@@ -154,9 +195,24 @@ function Editor({ account, initial }: { account: string; initial?: Broadcast }) 
             {messageLangs.map(value => <button key={value} type="button" role="tab" aria-selected={lang === value} title={localeNames[value]} onClick={() => setLang(value)}>{tabNames[value]}{draft.texts[value]?.trim() && <i aria-label={t('written')} />}</button>)}
           </div>
           <label>{t('Text in {language}', { language: localeNames[lang] })}
-            <textarea rows={8} value={draft.texts[lang] ?? ''} disabled={!editable} onChange={event => set({ texts: { ...draft.texts, [lang]: event.target.value } })} />
-            <small className="char-count" data-over={length(draft.texts[lang] ?? '') > textLimit || undefined}>{length(draft.texts[lang] ?? '')} / {textLimit}</small>
+            <textarea rows={8} value={written} disabled={!editable} onChange={event => set({ texts: { ...draft.texts, [lang]: event.target.value } })}
+              onPaste={event => { const file = event.clipboardData.files[0]; if (file) { event.preventDefault(); pick(file) } }} />
+            <small className="char-count" data-over={count > limit || undefined}>{count} / {limit}</small>
           </label>
+          <div className="image-drop" role="group" aria-label={t('Image')} tabIndex={editable ? 0 : undefined}
+            onDragOver={event => event.preventDefault()}
+            onDrop={event => { event.preventDefault(); pick(event.dataTransfer.files[0]) }}
+            onPaste={event => pick(event.clipboardData.files[0])}>
+            <div className="image-actions">
+              <label className="button" aria-disabled={!editable || undefined}>
+                <ImagePlus size={16} aria-hidden />{t(image ? 'Replace image' : 'Add image')}
+                <input type="file" className="visually-hidden" accept={imageTypes.join(',')} disabled={!editable} onChange={event => { pick(event.target.files?.[0]); event.target.value = '' }} />
+              </label>
+              {image && <Button icon={Trash2} disabled={!editable} onClick={() => { setPicked(row?.image ? null : undefined); setPickError(undefined); setSentToMe(false) }}>{t('Remove image')}</Button>}
+            </div>
+            <p className="muted">{t('Choose a file, drop it here or paste it.')}</p>
+            {pickError && <p className="problems" role="alert">{t(pickError)}</p>}
+          </div>
         </div>
       </Panel>
       <Panel title={t('Buttons')}>
@@ -168,7 +224,7 @@ function Editor({ account, initial }: { account: string; initial?: Broadcast }) 
       </Panel>
     </div>
     <aside className="editor-side">
-      <Panel title={t('Preview')}><TelegramPreview texts={draft.texts} buttons={draft.buttons} lang={lang} /></Panel>
+      <Panel title={t('Preview')}><TelegramPreview image={image} texts={draft.texts} buttons={draft.buttons} lang={lang} /></Panel>
       <Panel title={t('Delivery options')}>
         {status !== 'sending' && <p className="live-count" role="status">{!id ? t('Save the draft to count the recipients.')
           : !current ? t('Counting…') : <><strong>{current.count}</strong> {t('students match now')}{current.blocked > 0 && <small>{t('{count} of them blocked the bot', { count: current.blocked })}</small>}</>}</p>}
