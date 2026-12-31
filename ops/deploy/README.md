@@ -86,6 +86,7 @@ boolean or number. Secrets are set in Dokploy only.
 | web-app | `TRUSTED_PROXIES` | Default: loopback and private networks. Narrow it. |
 | web-app | `DOCS_ORIGIN`, `DOCS_CLIENT_ID` | `https://docs.21id.uz`, `21id-docs`. Match `docsUrl` and `clientId` in the docs repository's `public/config.json` when changing the docs origin or client. |
 | web-app | `GLOBAL_ADMIN_IDS` | Comma-separated Mongo ObjectIds of portal operators. Set this for operators who review apps, actions, message templates and reports. |
+| web-app | `MODERATION_ADMIN_ID` | The bot's moderator, same value. Without it apps cannot send a card to everyone. |
 | web-app | `FACE_EMAIL_CODE` | `false`; `true` needs SMTP. |
 | web-app | `FACE_MODELS_DIR` | Host directory mounted at `/models`; default `./models`. |
 | bot | `WEBHOOK_BASE_URL`, `WEBHOOK_SECRET_TOKEN`, `WEBHOOK_SECRET_TOKEN_PREVIOUS`, `WEBHOOK_LISTEN_HOST`, `WEBHOOK_LISTEN_PORT` | Already read by the bot; now passed by its production compose file. |

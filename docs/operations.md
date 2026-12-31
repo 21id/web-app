@@ -24,6 +24,7 @@ Give the portal rights on named collections, not on `web_*`. The bot and auth-ap
 | Read, write, and `createIndex` | Existing portal collections (explicit collection names, not a `web_*` wildcard), `physical_cards` |
 | Read, write, and `createIndex` | `web_widgets`, `web_widget_data` (expires after 24 hours), `web_dashboards`, `web_welcomes` |
 | `find`, `insert`, `update`, `remove` | `web_community_groups` |
+| Read, write, and `createIndex` | `app_message_stats` (daily message counts per app, expires after 180 days) |
 | `find`, `insert`, `update` | `web_school_tribe_memberships`, `community_suggestions` |
 | `find`, `insert`, `remove`, and `createIndex` | `user_blocks` |
 | `find`, `insert`, and `createIndex` | `peer_actions` |
@@ -31,7 +32,8 @@ Give the portal rights on named collections, not on `web_*`. The bot and auth-ap
 | `find`, `update` | `web_community_join_links` |
 | `find`, `insert` | `web_community_join_link_jobs` |
 | Read, insert, and `createIndex` | `admin_audit`, `community_drafts` |
-| Read and update | `user`, `chat`, `auth_attempt`, `auth_qr`, `community_membership` |
+| Read, insert, update, and `createIndex` | `user` (inserts only create staff accounts and keep the School 21 record after a deletion) |
+| Read and update | `chat`, `auth_attempt`, `auth_qr`, `community_membership` |
 | Read, insert, and remove | `community_attach` |
 | Read and insert | `community_announcement`, `community_moderation`, `student_events` |
 | Update and insert | `community_id_refresh` |
