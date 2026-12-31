@@ -1,10 +1,11 @@
 """Messages to campuses and waves. The web writes documents; the bot delivers them."""
 
-from typing import Literal
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Query, Request
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pymongo.errors import DuplicateKeyError
 
 from . import sessions
@@ -18,7 +19,7 @@ from .administration import (
     revision_changed,
 )
 from .apps import https_url
-from .broadcast_rules import LANGS, campus_names, recipients
+from .broadcast_rules import LANGS, buttons_of, campus_names, recipients
 from .developers import Problem
 from .onboarding import limited
 from .sessions import now
@@ -27,7 +28,10 @@ router = APIRouter(prefix="/api/admin/broadcasts")
 Lang = Literal["en", "ru", "uz", "uz_new", "tg"]
 MAX_TEXT = 3500
 MAX_DEFAULTS = 20
-CONTENT = ("texts", "button", "audience")
+CONTENT = ("texts", "buttons", "audience")
+# A mini-app button signs the student in, so only 21ID pages may receive one.
+WEB_APP_HOST = "app.21id.uz"
+WEB_APP_DOMAIN = ".21app.uz"
 
 
 async def indexes(db):
@@ -48,8 +52,11 @@ async def indexes(db):
 
 
 class Button(Input):
+    type: Literal["url", "web_app"]
     labels: dict[Lang, str] = Field(min_length=1)
     url: str = Field(max_length=1024)
+    style: Literal["primary", "success", "danger"] | None = None
+    icon_custom_emoji_id: str | None = Field(None, pattern=r"^[0-9]{1,32}$")
 
     @field_validator("url")
     @classmethod
@@ -64,6 +71,27 @@ class Button(Input):
             raise ValueError("Button labels need 1 to 64 characters")
         return value
 
+    @model_validator(mode="after")
+    def own_host(self):
+        if self.type == "web_app":
+            parts = urlsplit(self.url)
+            host = parts.hostname or ""
+            if parts.port or not (
+                host == WEB_APP_HOST or host.endswith(WEB_APP_DOMAIN)
+            ):
+                raise ValueError("A mini-app button must open a 21ID address")
+        return self
+
+
+Buttons = Annotated[
+    list[Annotated[list[Button], Field(min_length=1, max_length=2)]],
+    Field(max_length=4),
+]
+
+
+def stored(rows):
+    return [[button.model_dump(exclude_none=True) for button in row] for row in rows]
+
 
 class Audience(Input):
     campuses: list[str] = Field(default_factory=list, max_length=100)
@@ -76,7 +104,7 @@ class Audience(Input):
 class Draft(Input):
     title: str = Field(min_length=1, max_length=120)
     texts: dict[Lang, str]
-    button: Button | None = None
+    buttons: Buttons = Field(default_factory=list)
     audience: Audience = Field(default_factory=Audience)
 
 
@@ -84,7 +112,7 @@ class Change(Input):
     revision: int
     title: str | None = Field(None, min_length=1, max_length=120)
     texts: dict[Lang, str] | None = None
-    button: Button | None = None
+    buttons: Buttons | None = None
     audience: Audience | None = None
 
 
@@ -114,7 +142,6 @@ def view(row, names):
             for k in (
                 "title",
                 "texts",
-                "button",
                 "audience",
                 "is_default",
                 "default_since",
@@ -127,6 +154,7 @@ def view(row, names):
                 "counts",
             )
         },
+        "buttons": buttons_of(row),
         "created_by": names.get(row["created_by"], ""),
     }
 
@@ -184,7 +212,7 @@ def create(payload: Draft, request: Request):
             "_id": key,
             "title": payload.title,
             "texts": clean_texts(payload.texts),
-            "button": payload.button.model_dump() if payload.button else None,
+            "buttons": stored(payload.buttons),
             "audience": clean_audience(db, payload.audience),
             "is_default": False,
             "default_since": None,
@@ -219,18 +247,32 @@ def change(key: UUID, payload: Change, request: Request):
         values["title"] = payload.title
     if payload.texts is not None:
         values["texts"] = clean_texts(payload.texts)
-    if "button" in payload.model_fields_set:
-        values["button"] = payload.button.model_dump() if payload.button else None
+    if payload.buttons is not None:
+        values["buttons"] = stored(payload.buttons)
     if payload.audience is not None:
         values["audience"] = clean_audience(db, payload.audience)
-    if set(values) & set(CONTENT) and row["status"] != "draft":
+    if set(values) & set(CONTENT):
         # What was sent stays as sent; a default message changes for later students.
-        if not row["is_default"] or row["status"] in ("sending", "archived"):
+        if row["status"] != "draft" and (
+            not row["is_default"] or row["status"] in ("sending", "archived")
+        ):
             raise problem(409, "already_sent", "A sent message cannot change")
-        sessions.require_recent(request)
+        if row["is_default"]:
+            sessions.require_recent(request)
+    update: dict = {"$set": values, "$inc": {"revision": 1}}
+    # Saving a message from before button rows moves it to them.
+    if row.get("button") and (row["status"] == "draft" or "buttons" in values):
+        values.setdefault("buttons", buttons_of(row))
+        update["$unset"] = {"button": ""}
     if not db.broadcasts.update_one(
-        {"_id": row["_id"], "revision": payload.revision, "status": row["status"]},
-        {"$set": values, "$inc": {"revision": 1}},
+        {
+            "_id": row["_id"],
+            "revision": payload.revision,
+            "status": row["status"],
+            # Turning a default on does not bump the revision.
+            "is_default": row["is_default"],
+        },
+        update,
     ).matched_count:
         raise revision_changed()
     audit(state, actor, "broadcast.update", key, fields=sorted(values))

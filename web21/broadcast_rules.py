@@ -5,7 +5,7 @@ from .cards import CORE
 
 LANGS = ("en", "ru", "uz", "uz_new", "tg")
 # A missing language falls back along this chain, then English, then any.
-FALLBACK = {"uz": "uz_new", "tg": "ru"}
+FALLBACK = {"uz": "uz_new", "uz_new": "uz", "tg": "ru"}
 
 
 def pick(values, lang):
@@ -13,6 +13,13 @@ def pick(values, lang):
         if key and values.get(key):
             return values[key]
     return next(iter(values.values()), "")
+
+
+def buttons_of(row):
+    """Button rows of a broadcast; a message saved before rows has one link."""
+    if legacy := row.get("button"):
+        return [[{"type": "url", **legacy}]]
+    return row.get("buttons") or []
 
 
 def campus_names(db, wanted):

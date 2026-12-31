@@ -48,7 +48,15 @@ def authenticate(db, request: Request):
             {"$set": {"last_used_at": now()}},
         )
         app = db.web_apps.find_one({"_id": row["app_id"]}) if row else None
-        if app and app["status"] not in ("suspended", "rejected"):
+        if (
+            app
+            and app["status"] not in ("suspended", "rejected")
+            # The keys of an owner who is being deleted are refused like the owner.
+            and not db.user.find_one(
+                {"_id": app.get("owner"), "deletion_locked_at": {"$ne": None}},
+                {"_id": 1},
+            )
+        ):
             return app, row.get("mode", "live")
     raise Problem(401, "invalid_key", "A valid app API key is required")
 

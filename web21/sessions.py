@@ -7,6 +7,7 @@ from uuid import uuid4
 import httpx
 from bson import ObjectId
 from fastapi import HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
 from pymongo.errors import DuplicateKeyError
 
 from . import security_events
@@ -22,6 +23,11 @@ DEVICE_COOKIE = "__Host-21device"
 DEVICE_AGE = 365 * 86400
 # How fresh a sign-in must be for destructive actions.
 RECENT = timedelta(minutes=5)
+
+
+class MiniApp(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    init_data: str = Field(min_length=1, max_length=16384)
 
 
 def now():
@@ -227,6 +233,7 @@ def end_all(state, user, *, apps=False):
     end_mini(db, user_id=uid)
     if user.get("nickname"):
         db.web_logins.delete_many({"nickname": user["nickname"]})
+        db.web_telegram_signins.delete_many({"nickname": user["nickname"]})
     db.auth_qr.update_many(
         {"subject": str(uid), "state": "approved"}, {"$set": {"state": "denied"}}
     )
@@ -344,12 +351,13 @@ def _new_device(db, request, response, user):
     return known.upserted_id is not None
 
 
-def login(payload: Login, request: Request, response: Response):
+def login(payload: MiniApp, request: Request, response: Response):
+    """Sign in from inside the Telegram Mini App; a browser uses `telegram_signin`."""
     db = request.app.state.db
     settings = request.app.state.settings
     try:
         telegram, proof = verify(
-            payload,
+            Login(init_data=payload.init_data),
             bytes.fromhex(settings.mini_key),
             bytes.fromhex(settings.widget_key),
         )
@@ -377,7 +385,7 @@ def login(payload: Login, request: Request, response: Response):
     old = session(request)
     key = str(user["_id"])
     # A new Mini App launch is not permission to link an unrelated account.
-    if payload.init_data and old and old["members"].get(key) != telegram:
+    if old and old["members"].get(key) != telegram:
         old = None
     if full(old, user):
         raise HTTPException(409, "Remove an account first")
@@ -395,9 +403,7 @@ def login(payload: Login, request: Request, response: Response):
             method="telegram",
         )
         raise HTTPException(401, "Telegram login already used") from None
-    return attach(
-        request, response, user, telegram, old, proof if payload.init_data else None
-    )
+    return attach(request, response, user, telegram, old, proof)
 
 
 def full(old, user):
@@ -475,7 +481,7 @@ def attach(request, response, user, credential, old, launch=None):
         COOKIE, secret, max_age=age, secure=True, httponly=True, samesite="lax"
     )
     method = _method(credential)
-    new_device = _new_device(db, request, response, user)
+    new_device = request.state.new_device = _new_device(db, request, response, user)
     request.state.device_id = device_id
     security_events.write(
         db,

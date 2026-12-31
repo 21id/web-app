@@ -33,6 +33,7 @@ from .administration import (
     revision_changed,
 )
 from .onboarding import limited
+from .photos import drop_portrait
 from .physical import REVIEWED, TYPES, copy_portrait, snapshot, version
 from .sessions import now
 from .spreadsheet import cell
@@ -713,6 +714,10 @@ def hold(db, session, *, actor, application, choice):
         raise HTTPException(409, "Pickup campus code is not configured")
     if not db.user.find_one({"_id": actor, "is_verified": True}, session=session):
         raise HTTPException(403, "A verified linked account is required")
+    # Orders counted before an account was deleted and registered again.
+    holder = db.user.find_one({"_id": actor}, {"carried_orders": 1}, session=session)
+    carry = (holder or {}).get("carried_orders") or {}
+    carried = carry["count"] if carry and carry["until"] > now() else 0
     recent = list(
         db.web_card_orders.find(
             {"owner": actor, "created_at": {"$gt": now() - timedelta(days=1)}},
@@ -720,8 +725,12 @@ def hold(db, session, *, actor, application, choice):
             session=session,
         ).sort("created_at", 1)
     )
-    if len(recent) >= DAILY_ORDERS:
-        free = recent[-DAILY_ORDERS]["created_at"] + timedelta(days=1) - now()
+    if len(recent) + carried >= DAILY_ORDERS:
+        free = (
+            recent[-DAILY_ORDERS]["created_at"] + timedelta(days=1)
+            if len(recent) >= DAILY_ORDERS
+            else carry["until"]
+        ) - now()
         wait = max(1, int(free.total_seconds()) + 1)
         raise HTTPException(
             429,
@@ -928,6 +937,9 @@ def place(payload: Place, request: Request):
     if not user:
         raise HTTPException(403, "A verified linked account is required")
     transaction(state.db, lambda session: cards.issue(state.db, user, session))
+    before = state.db.physical_cards.find_one(
+        {"subject": actor}, {"details.photo": 1}, sort=[("_id", -1)]
+    )
     portrait = copy_portrait(state, details["photo"])
     created = False
     try:
@@ -942,6 +954,7 @@ def place(payload: Place, request: Request):
         if not created:
             state.s3.delete_object(Bucket=state.settings.s3_bucket, Key=portrait)
     if created:
+        drop_portrait(state, ((before or {}).get("details") or {}).get("photo"))
         row = create_payment(state, client, ofd, row)
     return status_view(state, row)
 

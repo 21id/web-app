@@ -38,7 +38,7 @@ def hosted(request, key):
     return row
 
 
-def ask(state, method, app_id, resource, **options):
+def ask(state, method, app_id, resource="", **options):
     settings = state.settings
     unavailable = Problem(503, "hosting_unavailable", "Hosting is unavailable")
     if not (settings.mini_host_url and settings.host_internal_token):
@@ -46,7 +46,8 @@ def ask(state, method, app_id, resource, **options):
     try:
         response = httpx.request(
             method,
-            f"{settings.mini_host_url.rstrip('/')}/internal/apps/{app_id}/{resource}",
+            f"{settings.mini_host_url.rstrip('/')}/internal/apps/{app_id}"
+            + (f"/{resource}" if resource else ""),
             headers={"Authorization": "Bearer " + settings.host_internal_token},
             timeout=10,
             **options,
@@ -54,7 +55,8 @@ def ask(state, method, app_id, resource, **options):
         if response.status_code in (404, 422):
             code = "not_found" if response.status_code == 404 else "invalid_params"
             raise Problem(response.status_code, code, "Hosting refused the request")
-        return response.raise_for_status().json()
+        response.raise_for_status()
+        return None if response.status_code == 204 else response.json()
     except httpx.HTTPError, ValueError:
         raise unavailable from None
 

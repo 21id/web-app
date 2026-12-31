@@ -205,7 +205,9 @@ def change(key: UUID, payload: Change, request: Request):
 
 
 class Special(Reason):
-    scopes: list[Literal["school:students:read"]] = Field(max_length=1)
+    scopes: list[Literal["school:students:read", "messages:moderated"]] = Field(
+        max_length=2
+    )
 
 
 @router.put("/{key}/special-scopes", status_code=204)
@@ -216,7 +218,8 @@ def special_scopes(key: UUID, payload: Special, request: Request):
     state.db.web_apps.update_one(
         {"_id": row["_id"]}, {"$set": {"special_scopes": payload.scopes}}
     )
-    if not payload.scopes:
+    # Sessions carry their scopes; a removed grant must not survive in one.
+    if set(row.get("special_scopes", [])) - set(payload.scopes):
         end_mini(state.db, app_id=row["_id"])
     audit(
         state,

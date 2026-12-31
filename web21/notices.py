@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Request
 from pymongo.errors import DuplicateKeyError
 
-from .broadcast_rules import matches, pick
+from .broadcast_rules import buttons_of, matches, pick
 from .developers import Problem
 from .sessions import current, now
 
@@ -45,17 +45,21 @@ def listing(request: Request, lang: str | None = None):
     lang = lang or user.get("language") or "en"
     items = []
     for row in notices(request.app.state.db, user):
-        button = row.get("button")
         items.append(
             {
                 "id": row["_id"],
                 "text": pick(row["texts"], lang),
-                "button": {
-                    "label": pick(button["labels"], lang),
-                    "url": button["url"],
-                }
-                if button
-                else None,
+                "buttons": [
+                    [
+                        {
+                            "label": pick(button["labels"], lang),
+                            "url": button["url"],
+                            "style": button.get("style"),
+                        }
+                        for button in buttons
+                    ]
+                    for buttons in buttons_of(row)
+                ],
                 "at": row.get("started_at") or row["created_at"],
             }
         )

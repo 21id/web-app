@@ -54,7 +54,7 @@ def _identity_auth(request: Request):
 
 
 def _verified(db, **query):
-    return db.user.find_one({"is_verified": True, **query})
+    return db.user.find_one({"is_verified": True, "deletion_locked_at": None, **query})
 
 
 def _jpeg_size(data: bytes):

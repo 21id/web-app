@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     trusted_proxies: str = TRUSTED_PROXIES
     # Comma-separated CIDRs of campus networks: many students behind one address.
     campus_networks: str = ""
+    # Local MaxMind-format city database, as auth-api's; empty or missing shows no place.
+    geoip_database_path: str = ""
     campus_ip_multiplier: int = Field(default=10, ge=1, le=100)
     smtp_host: str = ""
     smtp_port: int = 587

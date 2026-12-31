@@ -225,6 +225,9 @@ def verify(
     params = payload.model_dump(exclude={"label"})
     if kind == "register":
         params.update(subject=str(current(request)[2]["_id"]), label=payload.label)
+        passkeys = request.app.state.db.auth_passkeys
+        owned = {"subject": params["subject"]}
+        before = [row["_id"] for row in passkeys.find(owned, {"_id": 1})]
     try:
         result = call(
             request.app.state,
@@ -244,6 +247,11 @@ def verify(
             )
         raise
     if kind == "register":
+        # "This was not me" from a stranger takes back only its own session's keys.
+        passkeys.update_many(
+            {**owned, "_id": {"$nin": before}},
+            {"$set": {"portal_session": request.state.device_id}},
+        )
         response.delete_cookie(COOKIE, secure=True, httponly=True)
         return {"status": "registered"}
     return complete(request, response, result)

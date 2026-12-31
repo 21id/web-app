@@ -21,6 +21,7 @@ from .administration import (
     revision_changed,
 )
 from .hardware import call
+from .photos import drop_portrait
 from .sessions import now
 
 router = APIRouter(prefix="/api/physical")
@@ -222,6 +223,7 @@ def refresh_details(key: str, payload: Apply, request: Request):
     except Exception:
         state.s3.delete_object(Bucket=state.settings.s3_bucket, Key=portrait)
         raise
+    drop_portrait(state, (row.get("details") or {}).get("photo"))
     audit(state, actor, "card.details.refreshed", key, subject=actor)
 
 

@@ -45,7 +45,9 @@ def scopes_of(claims):
 def student(db, subject):
     if not isinstance(subject, str) or not ObjectId.is_valid(subject):
         return None
-    return db.user.find_one({"_id": ObjectId(subject), "is_verified": True})
+    return db.user.find_one(
+        {"_id": ObjectId(subject), "is_verified": True, "deletion_locked_at": None}
+    )
 
 
 def record_use(db, user_id, client_id):

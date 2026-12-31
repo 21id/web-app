@@ -73,6 +73,21 @@ def save_card_photo(state, uid, data):
         state.s3.delete_object(Bucket=bucket, Key=old["card_photo"])
 
 
+def drop_portrait(state, key):
+    """Delete a replaced print portrait unless a card or an order still shows it."""
+    if not key or not key.startswith("profiles/print/"):
+        return
+    db = state.db
+    for collection, field in (
+        (db.physical_cards, "details.photo"),
+        (db.web_card_orders, "details.photo"),
+        (db.web_profiles, "card_photo"),
+    ):
+        if collection.find_one({field: key}, {"_id": 1}):
+            return
+    state.s3.delete_object(Bucket=state.settings.s3_bucket, Key=key)
+
+
 def upload(state, uid, data):
     key = f"profiles/{uuid4()}.jpg"
     bucket = state.settings.s3_bucket

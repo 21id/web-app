@@ -35,7 +35,7 @@ PUBLIC_APPS = "/api/public/apps"
 # The directory's own host; it reads the list beside 21id.uz.
 DIRECTORY_ORIGIN = "https://21app.uz"
 Lang = Literal["en", "ru", "uz", "uz_new", "tg"]
-SPECIAL_SCOPES = frozenset({"school:students:read"})
+SPECIAL_SCOPES = frozenset({"school:students:read", "messages:moderated"})
 # Never requestable by an app: first-party, admin-granted, or meaningless here.
 NOT_REQUESTABLE = SPECIAL_SCOPES | {"apps:manage", "offline_access"}
 # What every launch carries (sub, nickname, campus, wave) needs no consent.
@@ -267,7 +267,7 @@ def fingerprint(user):
 def granted_scopes(row, mode):
     """Declared scopes, and the admin grant only for the listed app."""
     special = row.get("special_scopes", []) if mode == "listed" else []
-    return sorted({*row["mini"]["scopes"], *special})
+    return sorted({*(set(row["mini"]["scopes"]) - SPECIAL_SCOPES), *special})
 
 
 # Settings of the owner

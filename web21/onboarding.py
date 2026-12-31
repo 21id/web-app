@@ -14,10 +14,18 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
 
-from . import face_engine, security_events
+from . import face_engine, geoip, security_events
 from .client_ip import address_scale, client_ip, ip_group
 from .mini_state import end_mini
-from .sessions import attach, current, now, require_recent, revoke_cli, session
+from .sessions import (
+    attach,
+    current,
+    device_label,
+    now,
+    require_recent,
+    revoke_cli,
+    session,
+)
 
 router = APIRouter(prefix="/api")
 FLOW_COOKIE = "__Host-21flow"
@@ -28,6 +36,10 @@ SENDS_PER_SOURCE = 10
 SENDS_PER_NICKNAME = 40
 SENDS_PER_IP = 100
 FAILURES_PER_SOURCE = 25
+# Codes asked through the bot by the Telegram account the student has connected.
+SENDS_PER_LINKED_TELEGRAM = 10
+# How long "Connect Telegram?" stays open after signing in.
+OFFER = timedelta(minutes=5)
 # Start the expiry together with the counter, so it can never be left without one.
 SPEND = (
     "local used = redis.call('INCR', KEYS[1]) "
@@ -169,9 +181,46 @@ CODE_EMAIL = {
 }
 
 
-def send_email(settings, nickname, code, language=None):
-    subject, body = CODE_EMAIL.get(language or "en", CODE_EMAIL["en"])
-    deliver(settings, nickname, subject, body.format(code=code))
+CODE_PLACE = {
+    "en": "Approximate place: {place}. A VPN or mobile network can show another city.",
+    "ru": "Примерное место: {place}. VPN или мобильная сеть могут показывать другой город.",
+    "uz": "Taxminiy joy: {place}. VPN yoki mobil tarmoq boshqa shaharni ko‘rsatishi mumkin.",
+    "uz_new": "Taxminiy joy: {place}. VPN yoki mobil tarmoq boşqa şaharni körsatişi mumkin.",
+    "tg": "Ҷойи тахминӣ: {place}. VPN ё шабакаи мобилӣ метавонад шаҳри дигарро нишон диҳад.",
+}
+# Added to codes asked for through the bot: which Telegram account asked.
+CODE_LINKS = {
+    "en": "The request was confirmed by Telegram {telegram}. If that is not your Telegram, do not enter the code.",
+    "ru": "Запрос подтверждён из Telegram {telegram}. Если это не ваш Telegram, не вводите код.",
+    "uz": "So‘rov {telegram} Telegram akkauntidan tasdiqlangan. Agar bu sizning Telegramingiz bo‘lmasa, kodni kiritmang.",
+    "uz_new": "Sörov {telegram} Telegram akkauntidan tasdiqlangan. Agar bu sizning Telegramingiz bölmasa, kodni kiritmang.",
+    "tg": "Дархост аз Telegram {telegram} тасдиқ шудааст. Агар ин Telegram-и шумо набошад, рамзро ворид накунед.",
+}
+
+
+# Added before it: who is signing in.
+CODE_BROWSER = {
+    "en": "Somebody is signing in on a new browser: {browser}. Never share this code with anyone. If it is not you, do not enter it.",
+    "ru": "Кто-то входит в новом браузере: {browser}. Никому не сообщайте этот код. Если это не вы, не вводите его.",
+    "uz": "Kimdir yangi brauzerda kirmoqda: {browser}. Bu kodni hech kimga bermang. Agar bu siz bo‘lmasangiz, uni kiritmang.",
+    "uz_new": "Kimdir yangi brauzerda kirmoqda: {browser}. Bu kodni heç kimga bermang. Agar bu siz bölmasangiz, uni kiritmang.",
+    "tg": "Касе дар браузери нав ворид мешавад: {browser}. Ин рамзро ба ҳеҷ кас надиҳед. Агар ин шумо набошед, онро ворид накунед.",
+}
+
+
+def send_email(
+    settings, nickname, code, language=None, telegram="", browser="", place=""
+):
+    language = language if language in CODE_EMAIL else "en"
+    subject, body = CODE_EMAIL[language]
+    body = body.format(code=code)
+    if browser:
+        body += "\n\n" + CODE_BROWSER[language].format(browser=browser)
+    if place:
+        body += "\n" + CODE_PLACE[language].format(place=place)
+    if telegram:
+        body += "\n\n" + CODE_LINKS[language].format(telegram=telegram)
+    deliver(settings, nickname, subject, body)
 
 
 def language_of(db, nickname):
@@ -222,8 +271,22 @@ def start(payload: Nickname, request: Request, response: Response):
     return send_code(request, response, payload.nickname.lower(), "email")
 
 
-def send_code(request, response, nick, method, **extra):
-    """Mail a one-use code; `method` ties it to its purpose."""
+def send_code(
+    request,
+    response,
+    nick,
+    method,
+    *,
+    own_telegram=False,
+    browser="",
+    place="",
+    **extra,
+):
+    """Mail a one-use code; `method` ties it to its purpose.
+
+    `own_telegram` spends the small budget of the student's connected Telegram instead
+    of the one anybody who knows the nickname can use up.
+    """
     state = request.app.state
     cfg = state.settings
     demo = getattr(state, "synthetic_demo", False)
@@ -239,9 +302,13 @@ def send_code(request, response, nick, method, **extra):
     source = digest(ip_group(address))
     check_budget(state, f"email-fail:{nick}:{source}", FAILURES_PER_SOURCE)
     sends = (
-        (f"email-send:{nick}:{source}", SENDS_PER_SOURCE),
-        ("email-send:" + nick, SENDS_PER_NICKNAME),
-        ("email-send-ip:" + source, SENDS_PER_IP * address_scale(cfg, address)),
+        (("email-send-telegram:" + nick, SENDS_PER_LINKED_TELEGRAM),)
+        if own_telegram
+        else (
+            (f"email-send:{nick}:{source}", SENDS_PER_SOURCE),
+            ("email-send:" + nick, SENDS_PER_NICKNAME),
+            ("email-send-ip:" + source, SENDS_PER_IP * address_scale(cfg, address)),
+        )
     )
     for key, limit in sends:
         check_budget(state, key, limit)
@@ -258,7 +325,15 @@ def send_code(request, response, nick, method, **extra):
     if demo:
         return {"id": row["_id"], "demo_code": code}
     try:
-        send_email(cfg, nick, code, language_of(state.db, nick))
+        send_email(
+            cfg,
+            nick,
+            code,
+            language_of(state.db, nick),
+            extra.get("telegram_label", ""),
+            browser,
+            place,
+        )
     except HTTPException:
         record_event(state.db, nick, "email.delivery", "failed")
         raise
@@ -390,7 +465,99 @@ def status(payload: Attempt, request: Request, response: Response):
         f"face:{row['generation']}" if row["method"] == "face" else row["method"]
     )
     attach(request, response, user, credential, session(request))
-    return {"status": "ready"}
+    answer = {"status": "ready"}
+    if request.state.new_device and row["method"] == "email":
+        notify_sign_in(request, user)
+    if key := row.get("telegram_request"):
+        answer.update(offer_telegram(request, user, key))
+    return answer
+
+
+def notify_sign_in(request, user):
+    """Tell the student in Telegram about a browser that is new to the account."""
+    address = client_ip(request)
+    city, country = geoip.locate(request.app.state.settings, address)
+    request.app.state.db.web_delivery_outbox.insert_one(
+        {
+            "_id": str(uuid4()),
+            "kind": "signin_notice",
+            "subject": user["_id"],
+            "app_name": "21ID Web",
+            "device": device_label(request.headers.get("user-agent", "")),
+            "city": city,
+            "country": country,
+            "ip": address,
+            "status": "pending",
+            "created_at": now(),
+        }
+    )
+
+
+def offer_telegram(request, user, key):
+    """Note which session the request opened and whether Telegram can be offered to it."""
+    db = request.app.state.db
+    session_id = request.state.device_id
+    row = db.web_telegram_signins.find_one_and_update(
+        {"_id": key},
+        {
+            "$set": {
+                "session": session_id,
+                "subject": user["_id"],
+                # What "This was not me" compares with.
+                "signed_at": now(),
+                "had_telegram": user.get("telegram_id"),
+                "purge_at": now() + timedelta(hours=1),
+            }
+        },
+    )
+    if row:
+        # Decided now, never later: may this Telegram account undo everything, or only
+        # this session? It must be the connected one, or one the bot itself verified
+        # for this nickname.
+        full = user.get("telegram_id") == row.get("telegram_id") is not None or bool(
+            row.get("registered") and row["nickname"] == user["nickname"]
+        )
+        db.web_telegram_signins.update_one({"_id": key}, {"$set": {"full": full}})
+    if row and row["state"] == "denied":
+        # "This was not me" was pressed while the code was being checked.
+        member = "members." + str(user["_id"])
+        db.web_devices.update_one({"_id": session_id}, {"$unset": {member: ""}})
+        db.web_devices.delete_one({"_id": session_id, "members": {}})
+        raise HTTPException(
+            410,
+            {
+                "code": "telegram_signin_expired",
+                "message": "This request has expired.",
+            },
+        )
+    answer = _offer(db, row, user)
+    offered = answer["telegram"] == "offer"
+    # The request is used up, unless "Connect Telegram?" is still to be answered.
+    db.web_telegram_signins.update_one(
+        {"_id": key, "state": {"$ne": "denied"}},
+        {
+            "$set": {"state": "offered", "offer_until": now() + OFFER}
+            if offered
+            else {"state": "done"}
+        },
+    )
+    return answer
+
+
+def _offer(db, row, user):
+    telegram = row and row.get("telegram_id")
+    if telegram and user.get("telegram_id"):
+        return {
+            "telegram": "linked" if user["telegram_id"] == telegram else "other_linked"
+        }
+    if (
+        not row
+        or row["state"] != "confirmed"
+        or row["nickname"] != user["nickname"]
+        or db.user.find_one({"telegram_id": telegram}, {"_id": 1})
+    ):
+        return {"telegram": "not_linked"}
+    return {"telegram": "offer", "telegram_username": row["telegram_username"]}
 
 
 def warn_of_link(state, user):

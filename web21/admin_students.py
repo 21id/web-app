@@ -40,6 +40,7 @@ async def indexes(db):
         name="one_active_job_per_user",
     )
     db.student_sync_jobs.create_index([("status", 1), ("created_at", 1)])
+    db.invitation_requests.create_index([("user_id", 1), ("created_at", -1)])
     db.user.create_index([("campus.short_name", 1), ("wave_name", 1), ("_id", 1)])
     for field in ("wave_name", "parallel", "verified_at"):
         db.user.create_index([(field, 1), ("_id", 1)])

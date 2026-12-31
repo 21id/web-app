@@ -83,8 +83,10 @@ def check_scopes(state, scopes, *, sandbox=False):
     if any(row.get("locked") and key not in scopes for key, row in rows.items()):
         raise HTTPException(422, "Missing required permission")
     # apps:manage belongs to the first-party clients, which are not registered here;
-    # school:students:read is only granted by an administrator to a mini-app.
-    unknown = set(scopes) - (set(rows) - {"apps:manage", "school:students:read"})
+    # the others are only granted by an administrator to a mini-app.
+    unknown = set(scopes) - (
+        set(rows) - {"apps:manage", "school:students:read", "messages:moderated"}
+    )
     if unknown and sandbox:
         # A declared action works with test clients before it is reviewed.
         unknown -= {

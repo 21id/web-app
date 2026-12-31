@@ -16,6 +16,7 @@ from pymongo import MongoClient
 from redis import Redis
 
 from . import (
+    account_deletion,
     admin_activity,
     admin_audit,
     admin_broadcasts,
@@ -33,9 +34,11 @@ from . import (
     community_page,
     community_search,
     dashboard,
+    data_export,
     delegated_messages,
     developers,
     directory,
+    disown,
     face,
     hardware,
     issuance,
@@ -47,6 +50,7 @@ from . import (
     mini_hosting,
     mini_launch,
     mini_runtime,
+    moderated_messages,
     notices,
     onboarding,
     onboarding_steps,
@@ -61,6 +65,7 @@ from . import (
     signin,
     students,
     sync_clients,
+    telegram_signin,
     tribes,
     verification,
     widgets,
@@ -116,12 +121,16 @@ async def lifespan(app: FastAPI):
             app_keys,
             platform_api,
             delegated_messages,
+            moderated_messages,
             security_events,
             face,
             mini_apps,
             admin_broadcasts,
             admin_activity,
             widgets,
+            account_deletion,
+            telegram_signin,
+            disown,
         ):
             if hasattr(module, "indexes"):
                 await module.indexes(state.db)
@@ -161,12 +170,16 @@ async def lifespan(app: FastAPI):
         )
         reverification = asyncio.create_task(mini_domains.reverify_loop(state, stopped))
         client_sync = asyncio.create_task(sync_clients.sync_loop(state, stopped))
+        deletion = asyncio.create_task(account_deletion.deletion_loop(state, stopped))
+        disowning = asyncio.create_task(disown.loop(state, stopped))
         try:
             yield
         finally:
             stopped.set()
             await reverification
             await client_sync
+            await deletion
+            await disowning
             if reconciliation is not None:
                 await reconciliation
             state.s3.close()
@@ -225,6 +238,9 @@ for module in (
     signin,
     widgets,
     dashboard,
+    telegram_signin,
+    account_deletion,
+    data_export,
 ):
     app.include_router(module.router)
 app.include_router(widgets.internal)
@@ -274,6 +290,7 @@ async def guard(request: Request, call_next):
     return response
 
 
+app.middleware("http")(account_deletion.lock)
 # Added last so it is outermost and answers preflight requests itself.
 app.middleware("http")(platform_api.cors)
 

@@ -1,12 +1,15 @@
 """Changes administrators make to a student, and the bot's campaign switch."""
 
-from datetime import datetime
+import json
+import re
+from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID, uuid4
 
 import httpx
 from fastapi import APIRouter, Query, Request
 from pydantic import AwareDatetime, Field
+from redis.exceptions import RedisError
 
 from . import face, mini_apps, sessions
 from .admin_students import student
@@ -20,6 +23,7 @@ from .administration import (
 )
 from .apps import CONSENTS
 from .developers import Problem
+from .onboarding import busy, limited
 from .sessions import now
 
 router = APIRouter(prefix="/api/admin")
@@ -293,3 +297,231 @@ def add_note(key: str, payload: Note, request: Request):
     # The text stays out of the history the student sees.
     audit(state, actor, "student.note.add", uid, subject=uid)
     return {"id": note_id}
+
+
+# Invitation letters and sign-in codes. The bot sends letters; the web queues.
+
+RESEND_SECONDS = 60
+
+
+def private(request, key, *, disclosing=False):
+    """(state, actor, student) for invitation data. What could sign somebody in
+    is never shown for another administrator."""
+    state, actor = operator(request)
+    sessions.require_recent(request)
+    user = student(state.db, key)
+    if disclosing and user["_id"] != actor and global_role(state, user["_id"]):
+        raise problem(
+            403,
+            "administrator_account",
+            "Manage administrator identities through deployment settings",
+        )
+    return state, actor, user
+
+
+def mail_of(user):
+    owner = [{"user_id": user["_id"]}]
+    if user.get("nickname"):
+        owner.append({"nickname": user["nickname"]})
+    return {"kind": "invitation", "$or": owner}
+
+
+def unwritten(db, uid, letters):
+    """Resends the bot has no letter for: still waiting, or failed before writing."""
+    written = {r["request_id"] for r in letters if r.get("request_id")}
+    requests = (
+        db.invitation_requests.find(
+            {"user_id": uid, "status": {"$in": ["queued", "sending", "failed"]}}
+        )
+        .sort("created_at", -1)
+        .limit(50)
+    )
+    return [
+        {
+            "id": r["_id"],
+            "has_letter": False,
+            "subject": "21ID Invitation",
+            "status": "failed" if r["status"] == "failed" else "queued",
+            "error_code": r.get("error_code"),
+            "created_at": r["created_at"],
+            "sent_at": None,
+        }
+        for r in requests
+        if r["_id"] not in written
+    ]
+
+
+@router.get("/students/{key}/invitation")
+def invitation(key: str, request: Request):
+    state, actor, user = private(request, key)
+    rows = list(
+        state.db.mail_messages.find(mail_of(user)).sort("created_at", -1).limit(50)
+    )
+    result: dict = {"status": "none"}
+    if user.get("is_verified"):
+        joined = any(v.get("method") == "invite" for v in user.get("verifications", []))
+        if joined or rows:
+            result["status"] = "accepted"
+    elif user.get("invite_otp"):
+        expires = user.get("invite_expires_at")
+        result["status"] = "expired" if expires and expires <= now() else "active"
+        if expires:
+            result["expires_at"] = expires
+    if inviter := next((r["inviter"] for r in rows if r.get("inviter")), None):
+        result["inviter"] = inviter
+    result["messages"] = [
+        {
+            "id": r["_id"],
+            "has_letter": bool(r.get("html")),
+            **{
+                k: r.get(k)
+                for k in (
+                    "subject",
+                    "status",
+                    "error_code",
+                    "created_at",
+                    "sent_at",
+                )
+            },
+        }
+        for r in rows
+    ]
+    result["messages"] += unwritten(state.db, user["_id"], rows)
+    result["messages"].sort(key=lambda m: m["created_at"], reverse=True)
+    audit(state, actor, "student.invitation.view", user["_id"], subject=user["_id"])
+    return result
+
+
+@router.get("/students/{key}/invitation/letters/{message_id}")
+def invitation_letter(key: str, message_id: str, request: Request):
+    state, actor, user = private(request, key, disclosing=True)
+    row = state.db.mail_messages.find_one({"_id": message_id, **mail_of(user)})
+    if not row or not row.get("html"):
+        raise problem(404, "letter_not_found", "Letter not found.")
+    uid = user["_id"]
+    audit(
+        state,
+        actor,
+        "student.invitation.letter",
+        uid,
+        subject=uid,
+        letter=message_id,
+    )
+    return {"subject": row.get("subject", ""), "html": row["html"]}
+
+
+@router.post("/students/{key}/invitation/resend", status_code=202)
+def resend_invitation(key: str, request: Request):
+    state, actor, user = private(request, key)
+    db = state.db
+    uid = user["_id"]
+    if user.get("is_verified"):
+        raise problem(409, "already_registered", "This student is already registered.")
+    if db.invitation_requests.find_one(
+        {
+            "user_id": uid,
+            "created_at": {"$gt": now() - timedelta(seconds=RESEND_SECONDS)},
+        },
+        {"_id": 1},
+    ):
+        raise busy(RESEND_SECONDS)
+    # Two clicks at once both pass the check above.
+    limited(state, f"invitation-resend:{uid}", RESEND_SECONDS)
+    request_id = str(uuid4())
+    db.invitation_requests.insert_one(
+        {
+            "_id": request_id,
+            "user_id": uid,
+            "nickname": user.get("nickname", ""),
+            "requested_by": actor,
+            "status": "queued",
+            "created_at": now(),
+        }
+    )
+    audit(state, actor, "student.invitation.resend", uid, subject=uid)
+    return {"id": request_id, "status": "queued"}
+
+
+def readable_codes(redis, user):
+    """Codes the bot keeps in Redis, found by the subjects it files them under."""
+    nickname = re.sub(r"([*?\[\]\\])", r"\\\1", user.get("nickname") or "")
+    patterns = [("migration", f"verif:migration_otp:{user['_id']}:*")]
+    if nickname:
+        patterns += [
+            ("registration", f"verif:email_otp:registration:*:{nickname}"),
+            ("mass_invite", f"verif:email_otp:mi:*:{nickname}"),
+        ]
+    items = []
+    for purpose, pattern in patterns:
+        for name in redis.scan_iter(match=pattern, count=1000):
+            raw, left = redis.get(name), redis.pttl(name)
+            if not raw or left <= 0:
+                continue
+            items.append(
+                {
+                    "purpose": purpose,
+                    "code": json.loads(raw)["challenge"]["code"],
+                    "expires_at": now() + timedelta(milliseconds=left),
+                }
+            )
+    return items
+
+
+def hashed_codes(db, user):
+    """Pending website and single sign-on codes: only their hashes are stored."""
+    live = {"expires_at": {"$gt": now()}}
+    found = [
+        (
+            "website_sign_in",
+            db.web_logins.find(
+                {
+                    **live,
+                    "nickname": user.get("nickname"),
+                    "method": "email",
+                    "state": "new",
+                    "mac": {"$exists": True},
+                },
+                {"expires_at": 1},
+            ),
+        ),
+        (
+            "sso_sign_in",
+            db.auth_attempt.find(
+                {
+                    **live,
+                    "user_id": str(user["_id"]),
+                    "method": {"$in": ["otp_telegram", "otp_email"]},
+                    "status": "pending",
+                },
+                {"expires_at": 1},
+            ),
+        ),
+    ]
+    return [
+        {"purpose": purpose, "expires_at": row["expires_at"], "hashed": True}
+        for purpose, rows in found
+        for row in rows
+    ]
+
+
+@router.post("/students/{key}/otp-codes/view")
+def view_codes(key: str, request: Request):
+    """A POST because showing a code is an audited disclosure."""
+    state, actor, user = private(request, key, disclosing=True)
+    try:
+        items = readable_codes(state.redis, user)
+    except RedisError:
+        raise problem(
+            503, "codes_unavailable", "Codes are unavailable. Try again in a moment."
+        ) from None
+    items += hashed_codes(state.db, user)
+    uid = user["_id"]
+    audit(
+        state,
+        actor,
+        "student.otp.view",
+        uid,
+        subject=uid,
+        purposes=sorted({item["purpose"] for item in items}),
+    )
+    return {"items": items}

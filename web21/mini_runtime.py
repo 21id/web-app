@@ -8,14 +8,20 @@ import secrets
 import threading
 import time
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    model_validator,
+)
 from redis.exceptions import RedisError
 
 from . import (
@@ -24,6 +30,7 @@ from . import (
     directory,
     mini_apps,
     mini_launch,
+    moderated_messages,
     platform_api,
     school,
     security_events,
@@ -156,7 +163,8 @@ def from_access_token(state, row, token):
     user = find_student(state.db, claims.get("sub"))
     if not user:
         raise Problem(401, "invalid_token", "A valid access token is required")
-    scopes = (scopes_of(claims) & set(row["mini"]["scopes"])) | {"openid"}
+    declared = set(row["mini"]["scopes"]) - mini_apps.SPECIAL_SCOPES
+    scopes = (scopes_of(claims) & declared) | {"openid"}
     mode = mini_apps.availability(state.db, row, user["_id"])
     if mode == "listed":
         scopes |= set(row.get("special_scopes", []))
@@ -231,14 +239,16 @@ def resolve_session(state, row, raw):
     ended = Problem(401, "invalid_session", "The session has ended")
     if not record:
         raise ended
-    user = db.user.find_one({"_id": record["user_id"], "is_verified": True})
+    user = db.user.find_one(
+        {"_id": record["user_id"], "is_verified": True, "deletion_locked_at": None}
+    )
     if not user or mini_apps.fingerprint(user) != record["account"]:
         raise ended
     mode = mini_apps.availability(db, row, user["_id"])
     if not mode:
         raise ended
     scopes = set(record["scopes"])
-    declared = set(row["mini"]["scopes"])
+    declared = set(row["mini"]["scopes"]) - mini_apps.SPECIAL_SCOPES
     special = set(row.get("special_scopes", [])) if mode == "listed" else set()
     if record["via"] == "launch":
         allowed = mini_apps.consented(db, row["_id"], user["_id"])
@@ -393,6 +403,17 @@ class Project(Strict):
     projectId: int = Field(ge=1)
 
 
+class Logtime(Strict):
+    start: date = Field(alias="from")
+    end: date = Field(alias="to")
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if not timedelta() <= self.end - self.start <= timedelta(weeks=53):
+            raise ValueError("Use at most 53 weeks")
+        return self
+
+
 def me(ctx, params):
     return mini_apps.claims_of(ctx.state.db, ctx.user, ctx.scopes)
 
@@ -425,6 +446,13 @@ def send_message(ctx, params: app_notifications.Send):
     return delegated_messages.send(params, ctx.request, (ctx.user, ctx.app))
 
 
+def moderated(handler):
+    def run(ctx, params):
+        return handler(ctx.state, ctx.app["_id"], ctx.user, params)
+
+    return run
+
+
 # method: (scope, params model, handler)
 ID_METHODS: dict[str, tuple] = {
     "me": ("openid", Empty, me),
@@ -433,6 +461,16 @@ ID_METHODS: dict[str, tuple] = {
     "card": ("card:read", Empty, card),
     "directory.search": ("directory:read", Search, search),
     "messages.send": ("messages:send", app_notifications.Send, send_message),
+    **{
+        "moderated." + name: ("messages:moderated", model, moderated(handler))
+        for name, model, handler in (
+            ("submit", moderated_messages.Submit, moderated_messages.submit),
+            ("mine", moderated_messages.Listing, moderated_messages.mine),
+            ("received", moderated_messages.Listing, moderated_messages.received),
+            ("guess", moderated_messages.Guess, moderated_messages.guess),
+            ("wall", moderated_messages.Listing, moderated_messages.wall),
+        )
+    },
 }
 
 # The signed-in student's own data: method -> (path suffix, params).
@@ -444,7 +482,19 @@ OWN: dict[str, tuple] = {
     "skills": ("/skills", Empty),
     "coalition": ("/coalition", Empty),
     "badges": ("/badges", Empty),
+    "logtime": ("/logtime", Logtime),
+    "feedback": ("/feedback", Empty),
 }
+# Own data that needs more than school:read.
+OWN_SCOPES = {
+    "logtime": "school:logtime:read",
+    "feedback": "school:feedback:read",
+}
+# The averages only; anything else School 21 adds could name a reviewer.
+FEEDBACK = tuple(
+    "averageVerifier" + name
+    for name in ("Punctuality", "Interest", "Thoroughness", "Friendliness")
+)
 
 # Any student, only with school:students:read.
 ALL: dict[str, tuple] = {
@@ -532,8 +582,20 @@ def insufficient(scope):
     return Problem(403, "insufficient_scope", f"Permission {scope} is required")
 
 
+def logtime(data, start: date, end: date):
+    """School 21 answers one weekly average; `next` asks for the week after."""
+    monday = start - timedelta(days=start.weekday())
+    following = monday + timedelta(weeks=1)
+    return {
+        "week": monday.isoformat(),
+        "hours": data if type(data) in (int, float) else None,
+        "next": following.isoformat() if following <= end else None,
+    }
+
+
 def school21(ctx, method, params):
-    special = set(ctx.app.get("special_scopes", [])) & mini_apps.SPECIAL_SCOPES
+    special = "school:students:read" in ctx.app.get("special_scopes", [])
+    shape = None
     if method in ALL:
         # A grant is for the reviewed, listed app, with or without a student.
         if not special or not mini_apps.listed(ctx.app):
@@ -547,10 +609,24 @@ def school21(ctx, method, params):
     elif method in OWN:
         if not ctx.user:
             raise Problem(401, "invalid_session", "A student session is required")
-        if "school:read" not in ctx.scopes:
-            raise insufficient("school:read")
+        scope = OWN_SCOPES.get(method, "school:read")
+        if scope not in ctx.scopes:
+            raise insufficient(scope)
         suffix, model = OWN[method]
-        values = parsed(model, params).model_dump(mode="json", exclude_none=True)
+        given = parsed(model, params)
+        values = given.model_dump(mode="json", exclude_none=True)
+        if method == "logtime":
+            values = {"date": values["start"]}
+
+            def shape(data):
+                return logtime(data, given.start, given.end)
+
+        elif method == "feedback":
+
+            def shape(data):
+                row = data if isinstance(data, dict) else {}
+                return {name: row.get(name) for name in FEEDBACK}
+
         login = ctx.user.get("nickname", "")
         if not re.fullmatch(r"[A-Za-z]{1,8}", login):
             raise Problem(422, "invalid_params", "Invalid School 21 nickname")
@@ -563,7 +639,8 @@ def school21(ctx, method, params):
     try:
         daily = DAILY_UNLISTED if not listed else DAILY_SPECIAL if special else DAILY
         school_budget(ctx.state, ctx.app["_id"], daily, listed)
-        return school.fetch(ctx.state, path, values)
+        data = school.fetch(ctx.state, path, values)
+        return shape(data) if shape else data
     finally:
         SCHOOL_SLOTS.release()
 
@@ -574,7 +651,11 @@ def identity(ctx, method, params):
     scope, model, handler = ID_METHODS[method]
     if not ctx.user:
         raise Problem(401, "invalid_session", "A student session is required")
-    if scope not in ctx.scopes:
+    # A session alone never proves a grant: the app must hold it now, and be listed.
+    revoked = scope in mini_apps.SPECIAL_SCOPES and not (
+        scope in ctx.app.get("special_scopes", []) and ctx.mode == "listed"
+    )
+    if revoked or scope not in ctx.scopes:
         raise insufficient(scope)
     return handler(ctx, parsed(model, params))
 
