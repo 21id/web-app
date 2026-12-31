@@ -17,6 +17,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException
 
 from . import face_engine, security_events
+from .app_logins import forget_everywhere
 from .client_ip import client_ip, ip_group
 from .onboarding import (
     Attempt,
@@ -33,7 +34,7 @@ from .onboarding import (
     send_email,
     spend_budget,
 )
-from .sessions import current, forget_logins, now
+from .sessions import current, now
 
 # Bump when the consent text shown before a camera capture changes meaning.
 # Version 2 added signing in without a nickname; version 3 added terminals and door
@@ -862,7 +863,7 @@ def revoke(db, user):
 @router.delete("")
 def disable(request: Request):
     user = current(request)[2]
-    forget_logins(request.app.state, user)
+    forget_everywhere(request.app.state, user)
     revoke(request.app.state.db, user)
     _audit(request, "face.remove", subject=user["_id"], actor=user["_id"])
 

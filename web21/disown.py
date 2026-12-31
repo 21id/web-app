@@ -12,7 +12,8 @@ import logging
 from datetime import timedelta
 
 from . import account_deletion, face
-from .sessions import end_all, forget_logins, now
+from .app_logins import forget_everywhere
+from .sessions import end_all, now
 
 log = logging.getLogger(__name__)
 # Seconds between looks for a new job, and the longest wait before trying again.
@@ -100,7 +101,7 @@ def undo(state, job):
             state, uid, since, session=job["session"]
         ):
             done(code)
-    forget_logins(state, user)
+    forget_everywhere(state, user)
     member = "members." + str(uid)
     db.web_devices.update_one({"_id": job["session"]}, {"$unset": {member: ""}})
     db.web_devices.delete_many({"members": {}})

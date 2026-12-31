@@ -18,7 +18,6 @@ from .sessions import (
     attach,
     current,
     device_label,
-    forget_logins,
     now,
     require_recent,
     session,
@@ -137,7 +136,6 @@ def revoke(request: Request, payload: Device):
         subject=str(user["_id"]),
         id=payload.id,
     )
-    forget_logins(request.app.state, user)
     member = "members." + str(user["_id"])
     request.app.state.db.web_devices.update_many(
         {member: "passkey:" + payload.id}, {"$unset": {member: ""}}

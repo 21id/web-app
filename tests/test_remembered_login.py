@@ -134,9 +134,18 @@ def test_signing_in_replaces_the_previous_students_app_sign_in(demo, hydra):  # 
     remember(demo)
     email_sign_in(demo, "student")
     assert hydra.ended == [(LOGIN, {"sid": SID})]
+    assert not remembered(demo)
+
+
+def test_a_sign_in_that_cannot_replace_it_does_not_happen(demo, hydra):  # noqa: F811
     remember(demo)
-    email_sign_in(demo, "student")
-    assert remembered(demo)
+    row = demo.post("/api/email/start", json={"nickname": "student"}).json()
+    hydra.status = 503
+    failed = demo.post(
+        "/api/email/verify", json={"id": row["id"], "code": row["demo_code"]}
+    )
+    assert (failed.status_code, failed.json()["code"]) == (502, "sessions_not_ended")
+    assert demo.get("/api/me").status_code == 401
 
 
 def test_removing_an_app_forgets_the_answer(linked, hydra):
