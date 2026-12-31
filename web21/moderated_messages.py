@@ -539,6 +539,12 @@ class AdminDelete(Strict):
     revision: int = Field(ge=0)
 
 
+class AdminDecide(AdminDelete):
+    decision: Literal["approved", "rejected"]
+    # Shown to the author with a rejection; never audited.
+    reason: str = Field("", max_length=200)
+
+
 class AdminUpdate(AdminDelete):
     text: str = Field(min_length=1, max_length=600)
 
@@ -589,7 +595,7 @@ def admin_list(state, app_id, user, params: AdminListing):
     }
 
 
-def moderate(state, app_id, params, allowed, change):
+def moderate(state, app_id, params, allowed, change, *, deciding=False):
     """Apply a moderator's change to the revision they saw, unless the bot holds it."""
     messages = state.db.moderated_messages
     query = {"_id": str(params.id), "app_id": app_id}
@@ -598,6 +604,9 @@ def moderate(state, app_id, params, allowed, change):
         raise Problem(404, "message_not_found", "Message not found")
 
     def check(current):
+        # A decision is taken once, here or on the bot's buttons.
+        if deciding and current["status"] not in allowed:
+            raise Problem(409, "already_decided", "This message was already decided")
         if current["status"] in BUSY:
             raise Problem(409, "busy", "The message is being delivered")
         if current.get("revision", 0) != params.revision:
@@ -626,6 +635,23 @@ def moderate(state, app_id, params, allowed, change):
         check(messages.find_one(query) or row)
         raise Problem(409, "revision_changed", "This changed. Reload and check.")
     return updated
+
+
+def admin_decide(state, app_id, user, params: AdminDecide):
+    """Approve or reject a pending message; the bot delivers and tells the author."""
+    change = {
+        "status": params.decision,
+        "decided_at": now(),
+        "decided_by": user["_id"],
+    }
+    if params.decision == "rejected" and (reason := params.reason.strip()):
+        change["reason"] = reason
+    updated = moderate(state, app_id, params, ("pending",), change, deciding=True)
+    action = (
+        "moderated.approve" if params.decision == "approved" else "moderated.reject"
+    )
+    audit(state, user["_id"], action, updated["_id"], app_id=app_id)
+    return admin_item(updated)
 
 
 def admin_update(state, app_id, user, params: AdminUpdate):
