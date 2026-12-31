@@ -3,6 +3,7 @@
 !web21/*.py
 !pyproject.toml
 !uv.lock
+!openapi.json
 !frontend/
 !frontend/src/**
 !frontend/public/**
