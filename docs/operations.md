@@ -38,6 +38,8 @@ Give the portal rights on named collections, not on `web_*`. The bot and auth-ap
 | Insert | `student_cancellations` |
 | Read | `audit`, `auth_passkeys`, `community_membership_event`, `student_pending_migrations` |
 
+Before a release, `ops/deploy/check_release.sh web|bot NEW_IMAGE RUNNING_CONTAINER` compares the collection access in the new image with the privileges of its database user. It exits non-zero on a missing action or on access it cannot read from the code; do not release then. Grant the exact action on the exact collection, or declare the access in `ops/deploy/check_mongo_role.py`.
+
 `GLOBAL_ADMIN_IDS` lists the Mongo ObjectIds of portal operators. Community managers work only with their own groups.
 
 ## Commands
@@ -190,6 +192,8 @@ Run once after the release, then whenever wanted. It touches only `profiles/prin
 python -m web21.account_deletion orphan-photos
 python -m web21.account_deletion orphan-photos --apply
 ```
+
+`orphan-photos` reads every collection, so it needs a database user that can list and read them all; the portal's own user cannot.
 
 If more than a fifth of the old portraits look unused, it stops and asks for `--apply --confirm <exact number>`. Check the list and that the command points at the right database first: against an empty or wrong database every portrait looks unused.
 
