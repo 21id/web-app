@@ -5,9 +5,12 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import pytest
+from bson import ObjectId
 
+from web21.administration import revision
 from web21.main import app
 from web21.onboarding import digest
+from web21.physical import REVIEWED
 from web21.sessions import now
 
 from .test_api import client as client
@@ -16,7 +19,7 @@ from .test_login import signed
 
 @pytest.fixture
 def portal(client, monkeypatch):
-    assert client.post("/api/login", json=signed()).is_success
+    assert client.post("/api/login", json=signed(True)).is_success
     state = app.state
     monkeypatch.setattr(state, "synthetic_demo", True, raising=False)
     me = state.db.user.find_one()["_id"]
@@ -38,8 +41,8 @@ def test_restrict_directory_and_cancel(portal):
     assert c.get(path).status_code == 403
     assert c.get("/api/admin/audit").status_code == 403
     state.settings.global_admin_ids = str(me)
-    assert c.get(path + "?q=888").json()[0]["nickname"] == "other"
-    assert c.get(path + "?q=oth").json()[0]["id"] == str(other)
+    assert c.get(path + "?q=888").json()["items"][0]["nickname"] == "other"
+    assert c.get(path + "?q=oth").json()["items"][0]["id"] == str(other)
     assert c.get(path, headers={"X-21ID-Account": str(other)}).status_code == 409
     db = state.db
     db.auth_attempt.insert_one(
@@ -138,12 +141,19 @@ def test_app_manager_cannot_approve_or_delegate(portal):
         )
     )
     path = "/api/admin/apps/" + key
-    assert c.get("/api/admin/apps").json()[0]["id"] == key
+    assert c.get("/api/admin/apps").json()["items"][0]["id"] == key
     assert c.post(path + "/manager", json={"nickname": "student"}).status_code == 403
     assert c.post(path + "/approve").status_code == 403
     state.settings.global_admin_ids = str(me)
-    assert c.post(path + "/reject").is_success
+    seen = {"revision": c.get(path).json()["revision"]}
+    assert c.post(path + "/reject", json=seen).status_code == 422
+    assert c.post(path + "/suspend", json={"reason": "not live"}).status_code == 409
+    assert db.web_apps.find_one()["status"] == "pending"
+    body = {**seen, "reason": "broken callback"}
+    assert c.post(path + "/reject", json=body).is_success
     assert db.web_apps.find_one()["status"] == "rejected"
+    assert db.web_apps.find_one()["review_reason"] == "broken callback"
+    assert c.post(path + "/approve").status_code == 409
 
 
 def test_physical_print_snapshot_and_lifecycle(portal, monkeypatch):
@@ -160,7 +170,7 @@ def test_physical_print_snapshot_and_lifecycle(portal, monkeypatch):
     )
     db.web_campuses.insert_one({"_id": "TAS", "number": 1, "code": "TAS"})
     path = "/api/physical"
-    assert c.get(path + "?admin=true").status_code == 403
+    assert c.get("/api/admin/card-registry").status_code == 403
     payload = dict(
         version=c.get(path).json()["version"], approve=True, card_type="21ID Original"
     )
@@ -172,32 +182,60 @@ def test_physical_print_snapshot_and_lifecycle(portal, monkeypatch):
     assert c.post(path, json=payload).status_code == 409
     row = db.physical_cards.find_one()
     assert row["details"]["photo"].startswith("profiles/print/")
-    assert row["document"] == row["details"]["document"] == "CTAS 000001"
+    assert "document" not in row and "document" not in row["details"]
+    assert row["details"]["name"] == "A" and row["details"]["surname"] == "B"
+    counters = list(db.web_counters.find())
+    for _ in range(2):
+        assert c.get(path).json()["rows"][0]["document"] is None
+    assert db.physical_cards.find_one() == row
+    assert list(db.web_counters.find()) == counters
     key = str(row["_id"])
 
     def act(action, **kw):
-        return c.post(path + "/" + key, json=dict(action=action, **kw)).status_code
+        row = db.physical_cards.find_one({"_id": ObjectId(key)})
+        seen = revision(row, REVIEWED)
+        body = dict(action=action, reason="synthetic reason", revision=seen, **kw)
+        return c.post(path + "/" + key, json=body).status_code
 
     assert act("approve") == 403
     state.settings.global_admin_ids = str(me)
     assert act("activate") == 409
     assert act("approve") == 200
+    unpaid = db.physical_cards.find_one({"_id": row["_id"]})
+    assert act("produce", uid="0412345678ABCD") == 409
+    assert act("provision") == 409
+    assert db.physical_cards.find_one({"_id": row["_id"]}) == unpaid
+    # A historical print number alone does not authorize new inventory.
+    db.physical_cards.update_one(
+        {"_id": row["_id"]},
+        {"$set": {"document": "CTAS 000001", "details.document": "CTAS 000001"}},
+    )
+    number_only = db.physical_cards.find_one({"_id": row["_id"]})
+    assert act("produce") == 409
+    assert act("produce", uid="0412345678ABCD") == 409
+    assert db.physical_cards.find_one({"_id": row["_id"]}) == number_only
+    # Historical inventory already has a bound chip.
+    db.physical_cards.update_one(
+        {"_id": row["_id"]}, {"$set": {"uid": "0412345678ABCD"}}
+    )
+    assert act("produce", uid="0412345678ABCE") == 409
     assert act("produce", uid="0412345678ABCD") == 200
     assert act("issue") == 409
     assert act("provision") == 503
     db.physical_cards.update_one({}, {"$set": {"key_ref": "vault-private-reference"}})
     assert act("issue") == 200
     assert act("activate") == 200
-    assert "vault-private-reference" not in c.get(path + "?admin=true").text
+    detail = c.get("/api/admin/card-registry/" + key)
+    assert detail.json()["actions"] == ["revoke", "replace"]
+    assert "vault-private-reference" not in detail.text
     assert act("replace") == 200
     assert db.physical_cards.find_one()["status"] == "revoked"
     assert "open_subject" not in db.physical_cards.find_one()
     payload["version"] = c.get(path).json()["version"]
     store.get_object.return_value = {"Body": BytesIO(b"photo")}
     assert c.post(path, json=payload).is_success
-    assert (
-        db.physical_cards.find_one({"status": "submitted"})["document"] == "CTAS 000002"
-    )
+    replacement = db.physical_cards.find_one({"status": "submitted"})
+    assert "document" not in replacement and "document" not in replacement["details"]
 
 
 def test_hardware_browser_binding_and_revoked_session(portal, monkeypatch):
@@ -224,6 +262,38 @@ def test_hardware_browser_binding_and_revoked_session(portal, monkeypatch):
     assert c.get("/api/me").is_success
     db.auth_passkeys.update_one({}, {"$set": {"revoked_at": now()}})
     assert c.get("/api/me").status_code == 401
+
+
+def test_a_new_passkey_needs_a_recent_sign_in(portal, monkeypatch):
+    c, state, me, _ = portal
+    asked = []
+
+    def call(state, path, **params):
+        asked.append(params["subject"])
+        return {"ceremony": "x" * 43, "publicKey": {}}
+
+    monkeypatch.setattr("web21.hardware.call", call)
+    path = "/api/hardware/register/options"
+    assert c.post(path).is_success
+    state.db.web_devices.update_one(
+        {}, {"$set": {"face_reauth.at": now() - timedelta(minutes=6)}}
+    )
+    stale = c.post(path)
+    assert stale.status_code == 428
+    assert stale.json()["code"] == "recent_sign_in_required"
+    assert asked == [str(me)]
+
+
+def test_card_sign_in_is_offered_only_with_a_reader(portal, monkeypatch):
+    c, state, _, _ = portal
+    assert c.get("/api/config").json()["hardware_cards"] is False
+    state.settings.hardware_portal_token = "h" * 32
+    answers = [{"passkey": True, "id_card": False}]
+    monkeypatch.setattr("web21.hardware.call", lambda *a, **k: answers.pop())
+    monkeypatch.setattr(state, "hardware_cards", (None, True), raising=False)
+    for _ in range(2):  # Asked once, then remembered.
+        config = c.get("/api/config").json()
+        assert config["hardware"] is True and config["hardware_cards"] is False
 
 
 def test_app_overview_does_not_disclose_private_management(portal):
@@ -294,28 +364,19 @@ def test_hardware_qr_binds_account_and_scan(portal, monkeypatch):
     assert c.post(base + "finish", json={**data, "scan": token}).status_code == 410
 
 
-def test_legacy_physical_numbers_are_backfilled_without_changing_snapshot(portal):
-    from web21.cards import indexes
-    from web21.physical import backfill_document
-
-    _, state, me, _ = portal
+def test_reading_legacy_physical_cards_does_not_mint_numbers(portal):
+    c, state, me, _ = portal
     db = state.db
-    indexes(db)
-    details = {"campus": "TAS", "document": "STAS000042"}
-    first = db.physical_cards.insert_one(
-        {"subject": me, "details": details}
+    details = {"campus": "TAS", "document": "STAS000042", "photo": ""}
+    key = db.physical_cards.insert_one(
+        {"subject": me, "details": details, "status": "production"}
     ).inserted_id
-    second = db.physical_cards.insert_one(
-        {"subject": me, "details": details}
-    ).inserted_id
-    row = db.physical_cards.find_one({"_id": first})
-    assert backfill_document(db, row) == "CTAS 000042"
-    assert backfill_document(db, row) == "CTAS 000042"
-    assert (
-        backfill_document(db, db.physical_cards.find_one({"_id": second}))
-        == "CTAS 000043"
-    )
-    assert db.physical_cards.find_one({"_id": first})["details"] == details
+    original = db.physical_cards.find_one({"_id": key})
+    counters = list(db.web_counters.find())
+    for _ in range(2):
+        assert c.get("/api/physical").status_code == 200
+    assert db.physical_cards.find_one({"_id": key}) == original
+    assert list(db.web_counters.find()) == counters
 
 
 def test_phone_passkey_qr_requires_proof_and_original_browser(portal):
@@ -325,6 +386,8 @@ def test_phone_passkey_qr_requires_proof_and_original_browser(portal):
     pair = started.json()
     record = state.db.auth_qr.find_one({"scan": digest(pair["scan"])})
     assert record["purpose"] == "portal_passkey"
+    shown = c.post("/api/qr/preview", json={"token": pair["scan"]}).json()
+    assert shown["device"] == "Browser" and shown["ip"] == "testclient"
     assert (
         c.post(
             "/api/qr/decision", json={"token": pair["scan"], "approve": True}
@@ -382,7 +445,7 @@ def test_assigned_management_scope_and_global_authorization(portal):
 
     def check_assigned():
         scope = "?scope=assigned"
-        assert [a["id"] for a in c.get(apps + scope).json()] == [managed_app]
+        assert [a["id"] for a in c.get(apps + scope).json()["items"]] == [managed_app]
         assert c.get(apps + "/" + managed_app + scope).status_code == 200
         assert c.get(apps + "/" + unrelated_app + scope).status_code == 403
         assert [g["id"] for g in c.get(groups + scope).json()["rows"]] == ["assigned"]
@@ -392,7 +455,7 @@ def test_assigned_management_scope_and_global_authorization(portal):
     check_assigned()
     state.settings.global_admin_ids = str(me)
     check_assigned()
-    assert len(c.get(apps + "?scope=global").json()) == 2
+    assert c.get(apps + "?scope=global").json()["total"] == 2
     assert len(c.get(groups + "?scope=global").json()["rows"]) == 2
     assert c.get(apps + "/" + unrelated_app + "?scope=global").status_code == 200
     assert c.get(groups + "/unrelated?scope=global").json()["role"] == "admin"
@@ -414,7 +477,8 @@ def test_card_settings_require_admin_and_keep_issued_numbers(portal):
     assert c.post(path + "/waves", json=settings).status_code == 200
     assert c.get(path).json() == dict(
         campuses=[dict(name="TAS", code="TAS", number=1)],
-        waves=[dict(campus="TAS", wave="26_01_TAS", number=1)],
+        waves=[dict(campus="TAS", wave="26_01_TAS", number=1, cards=0, editable=True)],
+        missing=[],
         tribes=[],
     )
     card = dict(_id=me, student_id="01 001 001", document="DTAS 000001")
@@ -444,17 +508,20 @@ def test_physical_application_edge_cases(portal, monkeypatch):
     payload = dict(
         version=c.get(path).json()["version"], approve=True, card_type="21ID Original"
     )
-    assert c.post(path, json=payload).status_code == 409  # campus not configured
-    assert db.physical_cards.count_documents({}) == 0
-    db.web_campuses.insert_one({"_id": "TAS", "number": 1, "code": "TAS"})
+    # A verified name and photo suffice; applying does not require numbering setup.
+    assert db.web_campuses.count_documents({}) == 0
     assert c.post(path, json={**payload, "card_type": "Other"}).status_code == 422
     assert c.post(path, json=payload).is_success
     key = str(db.physical_cards.find_one()["_id"])
     state.settings.global_admin_ids = str(me)
 
-    def act(action, **kw):
-        return c.post(path + "/" + key, json=dict(action=action, **kw)).status_code
+    def act(action, reason="synthetic reason", **kw):
+        row = db.physical_cards.find_one({"_id": ObjectId(key)})
+        seen = revision(row, REVIEWED)
+        body = dict(action=action, reason=reason, revision=seen, **kw)
+        return c.post(path + "/" + key, json=body).status_code
 
+    assert act("reject", reason="") == 422
     assert act("replace") == 409  # nothing to revoke before approval
     assert act("reject") == 200
     assert act("approve") == 409  # terminal
@@ -463,8 +530,24 @@ def test_physical_application_edge_cases(portal, monkeypatch):
     assert c.post(path, json=payload).is_success  # may reapply after rejection
     row = db.physical_cards.find_one({"status": "submitted"})
     key = str(row["_id"])
-    assert row["document"] == "CTAS 000002"
+    assert "document" not in row and "document" not in row["details"]
     assert act("approve") == 200
-    assert act("produce") == 422  # UID required
+    unpaid = db.physical_cards.find_one({"_id": row["_id"]})
+    assert act("produce", uid="0412345678ABCD") == 409
+    assert act("provision") == 409
+    assert db.physical_cards.find_one({"_id": row["_id"]}) == unpaid
+    # A legacy number without a bound chip is still unpaid new inventory.
+    db.physical_cards.update_one(
+        {"_id": row["_id"]},
+        {"$set": {"document": "CTAS 000002", "details.document": "CTAS 000002"}},
+    )
+    number_only = db.physical_cards.find_one({"_id": row["_id"]})
+    assert act("produce") == 409
+    assert act("produce", uid="0412345678ABCD") == 409
+    assert db.physical_cards.find_one({"_id": row["_id"]}) == number_only
+    db.physical_cards.update_one(
+        {"_id": row["_id"]}, {"$set": {"uid": "0412345678ABCD"}}
+    )
     assert act("produce", uid="05" + "0" * 12) == 422  # wrong prefix
+    assert act("produce", uid="0412345678ABCE") == 409  # bound UID is immutable
     assert act("produce", uid="0412345678ABCD") == 200

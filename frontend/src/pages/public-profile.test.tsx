@@ -18,7 +18,7 @@ const student: Student = {
   wave: '',
   tribe_logo: '',
   communities: [],
-  card: null,
+  public_profile: { enabled: false, url: null }, card: null,
   accounts: [],
   devices: [],
   grants_available: false,
@@ -78,17 +78,20 @@ describe('public profile editor', () => {
     const html = renderToStaticMarkup(<PublicProfileManager student={student} />)
     const preview = html.slice(html.indexOf('aria-label="Live preview"'))
 
-    expect(html).toContain('href="/@alex" rel="noopener noreferrer" target="_blank"')
-    expect(html).toContain('href="https://21id.uz/alex" target="_blank"')
     expect(html).toMatch(/<button type="submit"[^>]*disabled=""[^>]*>Save changes<\/button>/)
     expect(preview).toContain('Live preview')
     if (enabled) {
+      expect(html).toContain('href="/@alex" rel="noopener noreferrer" target="_blank"')
+      expect(html).toContain('href="https://21id.uz/alex" target="_blank"')
+      expect(preview).toContain('<span class="muted">Published</span>')
       expect(preview).toContain('<h3>Alex Student</h3>')
       expect(preview).toContain('src="/photos/alex.png"')
       expect(preview).toContain('<dd>Tashkent</dd>')
     } else {
-      expect(preview).toContain('<h3>alex</h3>')
-      expect(preview).not.toMatch(/Alex Student|photos\/alex.png|Tashkent/)
+      expect(html).not.toMatch(/href="(\/@alex|https:\/\/21id\.uz\/alex)"/)
+      expect(preview).toContain('<span class="muted">Not published</span>')
+      expect(preview).toContain('Nobody can open this page yet.')
+      expect(preview).not.toMatch(/Verified School 21 student|Alex Student|photos\/alex.png|Tashkent/)
     }
   })
 })

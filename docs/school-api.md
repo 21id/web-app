@@ -1,10 +1,10 @@
 # School 21 data gateway
 
 The portal exposes selected School 21 Open API v1 reads to a signed-in, verified
-21ID session under `/api/school`. Configure `SCHOOL_API_TOKEN` with a server-side
-School 21 bearer token; provisioning and rotation are the operator's responsibility.
-The token is never returned to clients. Requests go only to the fixed HTTPS host
-in the supplied OpenAPI document. Calls are rate-limited per student through
+21ID session under `/api/school`. Configure the `S21API_*` variables with the same
+service account, base URL and Keycloak realm as the bot; access tokens are obtained
+and refreshed by the server and never returned to clients. XP, level and projects
+are not exposed or stored. Calls are rate-limited per student through
 Redis, time out after 10 seconds, and reject responses over 2 MB. School API
 errors are sanitized. This is a portal session API, not an OAuth resource server;
 21ID OAuth tokens cannot use it. Do not add OAuth access without independently
@@ -20,24 +20,21 @@ as `21id-verified-students` and may be incomplete. The supplied schema has no
 waves operation.
 
 `GET /api/school/me/{resource}` supports `profile`, `workstation`, `skills`,
-`projects`, `points`, `logtime`, `feedback`, `experience-history`, `courses`,
+`points`, `logtime`, `feedback`, `courses`,
 `coalition`, and `badges`. The login is resolved from the active verified session,
-never from a request parameter. Projects, experience history, and courses accept
-bounded pagination. Projects and courses default to 10 results and accept a
-`status` filter. Experience history defaults to 50 results. Logtime accepts an
-ISO date in `date`. The detail routes `/me/projects/{id}` and `/me/courses/{id}`
-are also available.
+never from a request parameter. Courses accept bounded pagination, default to 10
+results and accept a `status` filter. Logtime accepts an ISO date in `date`. The
+detail route `/me/courses/{id}` is also available.
 
-Coverage of all 25 upstream operations:
+Exposed upstream operations:
 
-- Signed-in students: campuses, campus coalitions, campus clusters; sales, project
-  and course catalog details; and participant profile, workstation, skills,
-  projects, project detail, points, logtime, feedback, experience history,
-  courses, course detail, coalition and badges for their own account.
-- Global administrators only: project, coalition and campus participant lists,
+- Signed-in students: campuses, campus coalitions, campus clusters; sales and course
+  catalog details; and participant profile, workstation, skills, points, logtime,
+  feedback, courses, course detail, coalition and badges for their own account.
+- Global administrators only: coalition and campus participant lists,
   cluster map, graph and events. Events include organizer logins, and the graph
   is not sufficiently classified as public. Events require timezone-qualified
-  `from` and `to` and accept a `type` filter. These six operations also require
+  `from` and `to` and accept a `type` filter. These five operations also require
   `SCHOOL_PRIVILEGED_READS=true`; it defaults to false. Every authorized attempt
   creates a `school.read` admin audit record without student identifiers or
   response data. Lists are limited to 100 records per request.

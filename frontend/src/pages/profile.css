@@ -1,0 +1,72 @@
+.contact-line { flex-wrap: wrap; }
+.contact-line > :is(p, input, .contact-row, .button) { flex: 1 1 100%; min-width: 0; }
+.contact-line > .button { flex: none; }
+.contact-line > p { overflow-wrap: anywhere; }
+.contact-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) auto; align-items: end; gap: 8px; }
+.photo-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 8px; }
+.photo-choices > :not(.button) { grid-column: 1 / -1; }
+.photo-choices .button { white-space: normal; }
+
+.welcome { display: flex; flex-direction: column; gap: 16px; width: min(100%, 1040px); min-height: 100dvh; margin-inline: auto; padding: max(12px, env(safe-area-inset-top)) 18px 0; }
+.welcome-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
+.welcome-body { flex: 1; display: flex; flex-direction: column; gap: 16px; }
+.welcome-card { align-self: center; width: min(100%, 250px); }
+.welcome-card .id-card-face { box-shadow: 0 10px 26px #0004; }
+.welcome-side { flex: 1; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.welcome-progress { display: grid; gap: 8px; font-size: .82rem; }
+.welcome-progress [role=progressbar] { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
+.welcome-progress span { height: 5px; border-radius: 9px; background: var(--line); transition: background-color var(--id21-base) var(--id21-ease); }
+.welcome-progress span[data-done] { background: var(--accent); }
+.welcome-step { flex: 1; display: flex; flex-direction: column; gap: 14px; min-width: 0; animation: rise var(--id21-base) var(--id21-ease) backwards; }
+.welcome-step h1:focus { outline: none; }
+.welcome-step > h1 + p { margin-top: -6px; }
+.welcome-fill { flex: 1; display: flex; flex-direction: column; gap: 14px; }
+/* The photo choices sit with the other actions, within reach. */
+.welcome-fill > .photo-choices { margin-top: auto; }
+.welcome-fill > p:has(+ .photo-choices) { margin-top: auto; text-align: center; font-size: .82rem; }
+.welcome-fill > p + .photo-choices { margin-top: 0; }
+.welcome-fill:has(.photo-choices) > .welcome-actions { margin-top: 0; }
+.welcome-step .photo-choices .button { min-height: 48px; }
+.welcome-actions { position: sticky; z-index: 2; bottom: var(--keyboard, 0px); display: grid; gap: 4px; margin-top: auto; padding-block: 10px max(12px, env(safe-area-inset-bottom)); background: var(--background); }
+.welcome-actions:empty { display: none; }
+.welcome-actions > .button { min-height: 48px; width: 100%; }
+.welcome-actions > div { display: flex; justify-content: space-between; gap: 12px; }
+.welcome-quiet { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--muted); font: inherit; font-size: .88rem; font-weight: 700; }
+.welcome-quiet:hover { color: var(--text); }
+.welcome-skip { margin-inline-start: auto; }
+.welcome-choices { display: grid; gap: 10px; }
+.welcome-choices > .item-list { padding-inline: 14px; border: 1px solid var(--line); border-radius: var(--id21-radius-card); background: var(--surface); }
+.welcome-ready { display: flex; gap: 10px; line-height: 1.5; }
+.welcome-ready svg { flex: none; margin-top: 3px; color: var(--ok); }
+.welcome-note { font-size: .82rem; }
+/* One primary action: the cropper and the camera bring their own. */
+.welcome-step:has(.crop-preview, .camera-preview) .welcome-actions > .primary { display: none; }
+.welcome-step .crop-preview { width: min(100%, 200px); }
+.welcome-ready strong { display: block; }
+/* Cropping needs the room on a phone; its own buttons must stay in view. */
+@media (max-width: 839px) {
+  .welcome:has(.crop-preview) :is(.welcome-card, .welcome-step > h1 + p) { display: none; }
+}
+
+@media (min-width: 840px) {
+  .welcome { padding-block: 24px; }
+  .welcome-body { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-content: center; align-items: center; gap: 56px; }
+  .welcome-card { width: 100%; }
+  .welcome-side, .welcome-step, .welcome-fill { flex: none; }
+  .welcome-actions, .welcome-fill > .photo-choices, .welcome-fill > p:has(+ .photo-choices) { position: static; margin-top: 0; }
+  .welcome-fill > p:has(+ .photo-choices) { text-align: start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .welcome-step { animation: none; }
+  .welcome-progress span { transition: none; }
+}
+
+.profile-identity { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; }
+.profile-identity > div { flex: 1 1 160px; min-width: 0; display: grid; justify-items: start; gap: 5px; overflow-wrap: anywhere; }
+.profile-photo { position: relative; padding: 0; border: 0; border-radius: 50%; background: none; }
+.profile-photo .avatar { width: 88px; height: 88px; font-size: 1.6rem; }
+.profile-photo > span { position: absolute; right: -2px; bottom: -2px; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--surface); background: var(--accent); color: var(--accent-ink); }
+@media (max-width: 520px) {
+  .contact-row { grid-template-columns: minmax(0, 1fr); }
+  .contact-row .icon-button { justify-self: end; }
+}

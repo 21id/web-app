@@ -1,0 +1,12 @@
+misconfigurations:
+  - id: DS-0002
+    paths:
+      - "ops/e2e/Dockerfile"
+    statement: "2026-12-29: test-only runner image, never deployed."
+    expired_at: 2027-06-29
+vulnerabilities:
+  - id: GHSA-rr9w-vmjp-9cg9
+    purls:
+      - "pkg:pypi/pillow@13.0.0"
+    statement: "2026-12-29: no published fix. Crash needs ImageMath divide on TIFF; we never call ImageMath and only open JPEG, PNG, WEBP."
+    expired_at: 2027-03-29

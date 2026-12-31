@@ -1,0 +1,4 @@
+e056f4984fa9311cb74a2ef227ae2f3f3739802e:frontend/src/brand/hashes.json:generic-api-key:2
+# 2026-12-29: made-up base64 test value (decodes to 'synthetic...') in tests/test_issuance_keys.py
+58f6665daec4d1249ebfca11fb719c70d5df9796:tests/test_issuance_keys.py:generic-api-key:81
+58f6665daec4d1249ebfca11fb719c70d5df9796:tests/test_issuance_keys.py:generic-api-key:88

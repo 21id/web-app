@@ -1,29 +1,100 @@
-"""Community permissions are checked on each read and mutation."""
+"""Community permissions are checked on each read and mutation.
 
+`visibility` is the only publication switch. The older `is_public`, `listed`,
+`public_url` and `join_link` stay stored for a rollback and are no longer read.
+"""
+
+import re
 import secrets
 from collections import Counter
 from datetime import timedelta
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import Field
 
 from .administration import (
     Input,
     Manager,
     audit,
+    changes,
     events,
     global_role,
     names,
+    next_offset,
+    offset,
     operator,
     person,
+    revision,
     set_manager,
 )
 from .onboarding import digest, limited
 from .sessions import now
 
 router = APIRouter(prefix="/api/admin/communities")
+USERNAME = re.compile(r"https://t\.me/[A-Za-z][A-Za-z0-9_]{4,31}")
+INVITE = re.compile(r"https://t\.me/(?:\+|joinchat/)[A-Za-z0-9_-]{16,64}")
+STAFF = ("owner_id", "manager_ids", "telegram_manager_ids")
+# What an owner decides on; an edit must send back the revision it was based on.
+PUBLISHED = ("visibility", "telegram_link")
+
+
+def link_kind(value) -> Literal["username", "invite"] | None:
+    """`username` links are public; anyone holding an `invite` can join."""
+    if not isinstance(value, str):
+        return None
+    if INVITE.fullmatch(value):
+        return "invite"
+    if USERNAME.fullmatch(value) and value.rsplit("/", 1)[-1].lower() != "joinchat":
+        return "username"
+    return None
+
+
+def public_permalink(value):
+    return value if link_kind(value) == "username" else None
+
+
+def member_of(db, uid):
+    return set(
+        db.community_membership.distinct(
+            "community_id", {"user_id": uid, "is_current": True}
+        )
+    )
+
+
+def visible_query(state, uid, mine):
+    """Communities this student may find. A row without `visibility` is private."""
+    query: dict = {"community_id": {"$type": "string", "$ne": ""}}
+    if not global_role(state, uid):
+        query["$or"] = [
+            {"visibility": "public"},
+            {"community_id": {"$in": list(mine)}},
+            *({field: uid} for field in STAFF),
+        ]
+    return query
+
+
+def inside(state, uid, row, mine):
+    """Members and staff. Being a global administrator does not make one of them."""
+    return row["community_id"] in mine or bool(role(state, uid, row, assigned=True))
+
+
+def presented(state, uid, row, mine):
+    """The published part of a community; a private link is reduced to its state."""
+    public = row.get("visibility") == "public"
+    link = row.get("telegram_link")
+    url = public_permalink(link) if public else None
+    return {
+        "visibility": "public" if public else "private",
+        "link": "none"
+        if not link
+        else "open"
+        if url or inside(state, uid, row, mine)
+        else "request",
+        "url": url,
+        "logo_url": row.get("logo"),
+    }
 
 
 def role(state, actor, row, *, assigned=False):
@@ -36,6 +107,13 @@ def role(state, actor, row, *, assigned=False):
     ):
         return "manager"
     return ""
+
+
+def may_restrict(state, actor, row):
+    """Delete-only Telegram administrators must not steer bans or the join check."""
+    return role(state, actor, row) in ("admin", "owner") or any(
+        actor in row.get(k, []) for k in ("manager_ids", "telegram_restrict_ids")
+    )
 
 
 def get(request, key, owner=False, *, scope=None):
@@ -99,26 +177,39 @@ def attach(key: str, request: Request):
 
 
 @router.get("")
-def listing(request: Request, scope: Literal["assigned", "global"] | None = None):
+def listing(
+    request: Request,
+    scope: Literal["assigned", "global"] | None = None,
+    q: str = Query("", max_length=100),
+    after: str = "",
+    limit: int = Query(100, ge=1, le=100),
+):
     state, actor = operator(request, required=scope == "global")
     db = state.db
     query = (
         {}
         if scope != "assigned" and global_role(state, actor)
-        else {
-            "$or": [
-                {k: actor} for k in ("owner_id", "manager_ids", "telegram_manager_ids")
-            ]
-        }
+        else {"$or": [{k: actor} for k in STAFF]}
+    )
+    query = {**query, "community_id": {"$type": "string", "$ne": ""}}
+    if q.strip():
+        query["title"] = {"$regex": re.escape(q.strip()), "$options": "i"}
+    start = offset(after)
+    found = list(
+        db.chat.find(query)
+        .sort([("title", 1), ("_id", 1)])
+        .skip(start)
+        .limit(limit + 1)
     )
     rows = [
         {
             "id": r["community_id"],
             "title": r.get("title") or "Telegram group",
             "role": role(state, actor, r, assigned=scope == "assigned"),
+            "visibility": r.get("visibility", "private"),
+            "logo_url": r.get("logo"),
         }
-        for r in db.chat.find(query)
-        if r.get("community_id")
+        for r in found[:limit]
     ]
     former = [
         {
@@ -137,7 +228,12 @@ def listing(request: Request, scope: Literal["assigned", "global"] | None = None
             {"owner_id": actor, "expires_at": {"$gt": now()}}
         )
     ]
-    return dict(rows=rows, former=former, drafts=drafts)
+    return dict(
+        rows=rows,
+        former=former,
+        drafts=drafts,
+        next=next_offset(start, limit, found),
+    )
 
 
 class Subscription(Input):
@@ -169,6 +265,10 @@ class Rules(Input):
     anti_bots: bool = False
     anti_spam: bool = False
     delete_service_messages: bool = False
+    captcha: bool = False
+    captcha_timeout: int = Field(120, ge=30, le=600)
+    warn_limit: int = Field(3, ge=1, le=20)
+    warn_action: Literal["mute", "kick", "ban"] = "mute"
 
 
 class Policy(Draft):
@@ -177,7 +277,7 @@ class Policy(Draft):
     intensive_allowed: bool = False
     core_allowed: bool = True
     is_configured: bool = True
-    is_public: bool = False
+    category: str = Field("", max_length=80)
     moderation: Rules = Rules()
 
 
@@ -208,9 +308,13 @@ def detail(
             if r.get("user_id"):
                 event["target"] = ", ".join(names(db, [r["user_id"]]))
             history.append(event)
+    audit(state, actor, "community.view", key)
     return dict(
         role=role(state, actor, row, assigned=scope == "assigned"),
         settings=Policy.model_validate(settings),
+        **presented(state, actor, row, member_of(db, actor)),
+        has_link=bool(row.get("telegram_link")),
+        revision=revision(row, PUBLISHED),
         managers=names(db, row.get("manager_ids", [])),
         automatic=names(db, row.get("telegram_manager_ids", [])),
         campus=campus,
@@ -232,8 +336,27 @@ def configure(key: str, payload: Policy, request: Request):
     values = payload.model_dump()
     if role(state, actor, row) == "manager":
         values = {"moderation": values["moderation"]}
+    if not may_restrict(state, actor, row):
+        stored = Rules.model_validate(row.get("moderation", {})).model_dump()
+        if any(
+            values["moderation"][k] != stored[k]
+            for k in stored
+            if k.startswith(("captcha", "warn_"))
+        ):
+            raise HTTPException(403, "Restrict members permission required")
+    if not global_role(state, actor):
+        values.pop("category", None)
     state.db.chat.update_one({"_id": row["_id"]}, {"$set": values})
-    audit(state, actor, "community.settings", key)
+    # Free text and rule objects are recorded as changed, not copied.
+    plain = {k: v for k, v in values.items() if isinstance(v, (bool, int))}
+    audit(
+        state,
+        actor,
+        "community.settings",
+        key,
+        fields=sorted(k for k, v in values.items() if row.get(k) != v),
+        **changes(row, plain),
+    )
 
 
 class Moderation(Input):

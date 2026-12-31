@@ -1,48 +1,54 @@
 import { useEffect, useState } from 'react'
-import { Fingerprint, Nfc, Trash2 } from 'lucide-react'
+import { Fingerprint, IdCard, Plus, Trash2 } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
+import { useT } from '../i18n'
 import { api } from '../api'
 import { Button, Dialog, ErrorMessage, Panel, Row } from '../components/ui'
 
 type Keys = {
   devices: { id: string; label: string; created_at: string; revoked_at?: string }[]
-  history: { event: string; at: string }[]
 }
-type Options = {
+export type PasskeyOptions = {
   ceremony: string
   publicKey: PublicKeyCredentialCreationOptionsJSON & PublicKeyCredentialRequestOptionsJSON
 }
 
+export const passkeysSupported = () => 'PublicKeyCredential' in window && 'parseRequestOptionsFromJSON' in PublicKeyCredential && 'parseCreationOptionsFromJSON' in PublicKeyCredential
+
+/** The browser's own passkey window. */
+export async function askPasskey(kind: 'register' | 'login', publicKey: PasskeyOptions['publicKey']) {
+  const credential = await (kind === 'register'
+    ? navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(publicKey) })
+    : navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(publicKey) })
+  ).catch((error: unknown) => {
+    // Closed or timed out. Browsers word their errors differently and only in their own language.
+    if (error instanceof DOMException && error.name === 'NotAllowedError') return null
+    if (error instanceof DOMException && error.name === 'InvalidStateError') throw new Error('This device already has a passkey for your account.')
+    throw error
+  })
+  if (!(credential instanceof PublicKeyCredential)) throw new Error('Verification cancelled.')
+  return credential.toJSON()
+}
+
 export async function authorize(kind: 'register' | 'login', account?: string, label?: string, scan?: string) {
-  if (
-    !window.PublicKeyCredential?.parseRequestOptionsFromJSON ||
-    !window.PublicKeyCredential?.parseCreationOptionsFromJSON
-  )
-    throw new Error('Open 21ID in a browser that supports passkeys.')
-  const options = await api<Options>(
+  if (!passkeysSupported()) throw new Error('Open 21ID in a browser that supports passkeys.')
+  const options = await api<PasskeyOptions>(
     scan ? '/hardware/approve-qr/begin' : '/hardware/' + kind + '/options',
     'POST',
     { scan },
     account,
   )
-  const credential =
-    kind === 'register'
-      ? await navigator.credentials.create({
-          publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options.publicKey),
-        })
-      : await navigator.credentials.get({
-          publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options.publicKey),
-        })
-  if (!(credential instanceof PublicKeyCredential)) throw new Error('Verification cancelled.')
+  const credential = await askPasskey(kind, options.publicKey)
   await api(
     scan ? '/hardware/approve-qr/finish' : '/hardware/' + kind + '/verify',
     'POST',
-    { scan, ceremony: options.ceremony, credential: credential.toJSON(), label },
+    { scan, ceremony: options.ceremony, credential, label },
     account,
   )
 }
 
-export function HardwareLogin({ complete }: { complete: () => Promise<void> }) {
+export function HardwareLogin({ complete, card }: { complete: () => Promise<void>; card: boolean }) {
+  const t = useT()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [code, setCode] = useState('')
@@ -92,7 +98,7 @@ export function HardwareLogin({ complete }: { complete: () => Promise<void> }) {
     catch (e) { setError((e as Error).message) }
     finally { setBusy(false) }
   }
-  async function start(card: boolean) {
+  async function start() {
     setError('')
     setBusy(true)
     try {
@@ -109,31 +115,27 @@ export function HardwareLogin({ complete }: { complete: () => Promise<void> }) {
   }
   return (
     <>
-      <Button icon={Fingerprint} disabled={busy} onClick={() => void start(false)}>
-        Use a passkey
+      <Button variant="primary" icon={card ? IdCard : Fingerprint} disabled={busy} onClick={() => void start()}>
+        {card ? t('Sign in with a 21ID card') : t('Sign in with a passkey')}
       </Button>
-      <Button icon={Fingerprint} disabled={busy} onClick={() => void startPhone()}>
-        Use a passkey on your phone
-      </Button>
-      <Button icon={Nfc} disabled={busy} onClick={() => void start(true)}>
-        Use an NFC reader
-      </Button>
-      <ErrorMessage>{error}</ErrorMessage>
-      {phone && <Dialog title="Use your phone passkey" close={() => setPhone(undefined)}>
-        <p>Scan with your phone, sign in to the portal there, and approve with your passkey. Only approve a request you started.</p>
+      {!card && <Button icon={Fingerprint} disabled={busy} onClick={() => void startPhone()}>
+        {t('Sign in with a passkey on your phone')}
+      </Button>}
+      <ErrorMessage>{error && t(error)}</ErrorMessage>
+      {phone && <Dialog title={t('Use your phone passkey')} close={() => setPhone(undefined)}>
+        <p>{t('Scan with your phone, sign in to the portal there, and approve with your passkey. Only approve a request you started.')}</p>
         <QRCodeSVG size={220} marginSize={4} value={`${location.origin}/scan#${phone.scan}`} />
       </Dialog>}
       {code && (
         <Dialog
-          title="Use an authorized reader"
+          title={t('Use an authorized reader')}
           close={() => {
             void api('/hardware/card/cancel', 'POST', { ceremony: code }).catch(() => undefined)
             setCode('')
           }}
         >
           <p>
-            Scan this request with your reader app, then tap your 21ID card. Only scan requests from your own
-            sign-in screen.
+            {t('Scan this request with your reader app, then tap your 21ID card. Only scan requests from your own sign-in screen.')}
           </p>
           <QRCodeSVG size={220} marginSize={4} value={code} />
         </Dialog>
@@ -142,12 +144,15 @@ export function HardwareLogin({ complete }: { complete: () => Promise<void> }) {
   )
 }
 
-export function HardwareDevices({ account }: { account: string }) {
+/** `choice` is the one-line form for the welcome steps: add a passkey, without the list. */
+export function HardwareDevices({ account, choice = false }: { account: string; choice?: boolean }) {
+  const t = useT()
   const [keys, setKeys] = useState<Keys>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [label, setLabel] = useState('My device')
   const [revision, setRevision] = useState(0)
+  const [adding, setAdding] = useState(false)
   useEffect(() => {
     let active = true
     void api<Keys>('/hardware/devices', 'POST', {}, account)
@@ -168,58 +173,38 @@ export function HardwareDevices({ account }: { account: string }) {
       if (id) await api('/hardware/revoke', 'POST', { id }, account)
       else await authorize('register', account, label.trim())
       setRevision((n) => n + 1)
+      setAdding(false)
     } catch (e) {
       setError((e as Error).message)
     } finally {
       setBusy(false)
     }
   }
-  return (
-    <Panel title="Device passkeys">
-      <div className="form">
-        <p className="muted">
-          Use your device’s Face ID, fingerprint or screen lock. Your biometric data stays on your device.
-        </p>
-        <label>
-          Device name
-          <input maxLength={60} value={label} onChange={(e) => setLabel(e.target.value)} />
-        </label>
-        <Button
-          variant="primary"
-          disabled={busy || !label.trim()}
-          icon={Fingerprint}
-          onClick={() => void change()}
-        >
-          Register a passkey
-        </Button>
-        <ErrorMessage>{error}</ErrorMessage>
-        <ul className="item-list">
-          {keys?.devices
-            .filter((d) => !d.revoked_at)
-            .map((d) => (
-              <Row
-                icon={Fingerprint}
-                key={d.id}
-                title={d.label}
-                detail={new Date(d.created_at).toLocaleDateString()}
-              >
-                <Button disabled={busy} icon={Trash2} onClick={() => void change(d.id)}>
-                  Revoke
-                </Button>
-              </Row>
-            ))}
-        </ul>
-        {keys?.history.length ? (
-          <details>
-            <summary>Authentication history</summary>
-            {keys.history.map((h, i) => (
-              <p key={i}>
-                {h.event} · {new Date(h.at).toLocaleString()}
-              </p>
-            ))}
-          </details>
-        ) : null}
-      </div>
-    </Panel>
-  )
+  const active = keys?.devices.filter(key => !key.revoked_at) ?? []
+  const add = <Button icon={Plus} disabled={busy} onClick={() => { setError(''); setAdding(true) }}>{t('Add a passkey')}</Button>
+  const addDialog = adding && <Dialog title={t('Add a passkey')} close={() => setAdding(false)}>
+    <form className="form" onSubmit={event => { event.preventDefault(); void change() }}>
+      <label>{t('Device name')}<input required maxLength={60} value={label} onChange={event => setLabel(event.target.value)} /></label>
+      <ErrorMessage>{error}</ErrorMessage>
+      <Button type="submit" variant="primary" icon={Fingerprint} disabled={busy || !label.trim()}>{t('Register a passkey')}</Button>
+    </form>
+  </Dialog>
+  if (choice) return <>
+    <ul className="item-list">
+      <Row icon={Fingerprint} title={t('Passkey')} detail={active.length ? t('Added: {count}', { count: active.length }) : t('Sign in with your device’s screen lock or fingerprint.')}>{add}</Row>
+    </ul>
+    {!adding && <ErrorMessage>{error}</ErrorMessage>}
+    {addDialog}
+  </>
+  return <Panel title={t('Device passkeys')} action={add}>
+    <p className="muted">{t('Use your device’s Face ID, fingerprint or screen lock. Your biometric data stays on your device.')}</p>
+    {!adding && <ErrorMessage>{error}</ErrorMessage>}
+    {active.length > 0 && <ul className="item-list">
+      {active.map(key => <Row icon={Fingerprint} key={key.id} title={key.label} detail={new Date(key.created_at).toLocaleDateString(document.documentElement.lang || undefined)}>
+        <Button disabled={busy} icon={Trash2} onClick={() => void change(key.id)}>{t('Revoke')}</Button>
+      </Row>)}
+    </ul>}
+    {keys && !active.length && <p className="muted">{t('No passkeys yet.')}</p>}
+    {addDialog}
+  </Panel>
 }

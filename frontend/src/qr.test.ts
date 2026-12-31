@@ -11,6 +11,18 @@ describe('21ID sign-in QR links', () => {
     expect(qrToken(`#${token}`)).toBe(token)
   })
 
+  it('accepts terminal UUID links only on the auth /auth/scan route', () => {
+    const id = '3f2b8c1e-5d4a-4b7e-9a10-1c2d3e4f5a6b'
+    expect(scanToken(`https://auth.21id.uz/auth/scan#${id}`, origin)).toBe(id)
+    expect(scanToken(`https://app.21id.uz/scan#${id}`, origin)).toBe(id)
+    expect(scanToken(`https://auth.21id.uz/auth/scan#${token}`, origin)).toBe('')
+    expect(scanToken(`https://auth.21id.uz/scan#${id}`, origin)).toBe('')
+    expect(scanToken(`https://auth.21id.uz/auth/scan#${id.toUpperCase()}`, origin)).toBe('')
+    expect(scanToken(`${origin}/auth/scan#${id}`, origin)).toBe(id)
+    expect(scanToken(`${origin}/auth/scan#${token}`, origin)).toBe('')
+    expect(scanToken(`https://example.org/auth/scan#${id}`, origin)).toBe('')
+  })
+
   it('rejects foreign origins, user info, unexpected routes, queries and invalid fragments', () => {
     for (const url of [
       `https://example.org/scan#${token}`,

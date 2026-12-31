@@ -1,47 +1,123 @@
-"""Isolated test clients, invitations, app identity, and OAuth activity."""
+"""App registration, isolated test clients, invitations, and OAuth activity."""
 
 import secrets
 from datetime import timedelta
+from typing import Literal
 from uuid import UUID, uuid4
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response, UploadFile
+from pydantic import BaseModel, ConfigDict
 from pymongo.errors import DuplicateKeyError
 
-from .apps import SCOPES, client_definition
+from . import security_events
+from .apps import (
+    Application,
+    active_domains,
+    client_addresses,
+    client_definition,
+    client_path,
+    recorded,
+)
 from .onboarding import Nickname, digest, limited
 from .photos import clean_photo
-from .sessions import current, now
+from .sessions import current, now, require_recent
 
 router = APIRouter(prefix="/api")
+# How long ago the docs console's user may have signed in for disruptive actions.
+DOCS_FRESH = timedelta(minutes=30)
 
 
-def check_scopes(state, scopes):
-    endpoint = getattr(state.settings, "auth_internal", None)
-    allowed = SCOPES
-    if endpoint:
-        try:
-            rows = (
-                httpx.get(endpoint + "/auth/scopes", timeout=4)
-                .raise_for_status()
-                .json()
+class Problem(HTTPException):
+    """An error the UI and API clients translate by its code."""
+
+    def __init__(self, status: int, code: str, message: str, headers=None, **extra):
+        super().__init__(status, {"code": code, "message": message, **extra}, headers)
+
+
+def actor(request):
+    """The acting student: set by the docs-client bearer check, else the portal session."""
+    return getattr(request.state, "actor", None) or current(request)[2]["_id"]
+
+
+def require_fresh(request):
+    """A recent sign-in, for actions that can break a running app."""
+    if not getattr(request.state, "actor", None):
+        require_recent(request)
+        return
+    signed_in = getattr(request.state, "auth_time", None)
+    if signed_in is None or now() - signed_in > DOCS_FRESH:
+        raise Problem(428, "recent_sign_in_required", "Sign in again to continue.")
+
+
+def audit(request, action, app_id, **meta):
+    """Ids and field names only."""
+    security_events.write(
+        request.app.state.db,
+        action=action,
+        actor_id=actor(request),
+        request=request,
+        meta={"app_id": app_id, **meta},
+    )
+
+
+def catalog(state, lang="en"):
+    """auth-api owns the only list of permissions."""
+    try:
+        rows = (
+            httpx.get(
+                state.settings.auth_internal + "/auth/scopes",
+                headers={"Accept-Language": lang},
+                timeout=4,
             )
-            allowed = {s["id"] for s in rows}
-            if any(s["required"] and s["id"] not in scopes for s in rows):
-                raise HTTPException(422, "Missing required permission")
-        except httpx.HTTPError, TypeError, KeyError, ValueError:
-            raise HTTPException(503, "Cannot load the permission catalog") from None
-    if not set(scopes) <= allowed:
+            .raise_for_status()
+            .json()
+        )
+        return {row["id"]: row for row in rows}
+    except httpx.HTTPError, TypeError, KeyError, ValueError:
+        raise HTTPException(503, "Cannot load the permission catalog") from None
+
+
+def check_scopes(state, scopes, *, sandbox=False):
+    rows = catalog(state)
+    if any(row.get("locked") and key not in scopes for key, row in rows.items()):
+        raise HTTPException(422, "Missing required permission")
+    # apps:manage belongs to the first-party clients, which are not registered here;
+    # the others are only granted by an administrator to a mini-app.
+    unknown = set(scopes) - (
+        set(rows) - {"apps:manage", "school:students:read", "messages:moderated"}
+    )
+    if unknown and sandbox:
+        # A declared action works with test clients before it is reviewed.
+        unknown -= {
+            row["_id"]
+            for row in state.db.app_actions.find(
+                {"_id": {"$in": list(unknown)}, "status": {"$ne": "rejected"}}
+            )
+        }
+    if unknown:
         raise HTTPException(422, "Unknown permission")
 
 
 def provision(state, row, *, edit=False):
-    client = client_definition(row, row["test_client_id"])
+    client = client_definition(
+        row,
+        row["test_client_id"],
+        state.settings,
+        active_domains(state.db, row["_id"]),
+        draft=True,
+    )
     client.update(
         metadata={"test_app_id": row["_id"]},
         subject_type="pairwise",
         client_name=row["name"] + " (test)",
     )
+    ours = recorded("test", client)
+    # The docs console runs a real sandbox sign-in with the app's test client.
+    origin = getattr(state.settings, "docs_origin", "")
+    if origin:
+        client["redirect_uris"] = [*client["redirect_uris"], origin + "/callback.html"]
+        client["allowed_cors_origins"] = [*client["allowed_cors_origins"], origin]
     try:
         if edit:
             state.hydra.put(
@@ -51,10 +127,18 @@ def provision(state, row, *, edit=False):
             state.hydra.post("/admin/clients", json=client).raise_for_status()
     except httpx.HTTPError:
         raise HTTPException(503, "Cannot register a sandbox client") from None
+    # A new application is stored by the caller, and has no domains yet.
+    state.db.web_apps.update_one({"_id": row["_id"]}, {"$set": ours})
+
+
+def sync_test_client(state, row):
+    """Keep the sandbox client equal to an accepted change."""
+    if row.get("test_client_id") and row.get("test_enabled"):
+        provision(state, row, edit=True)
 
 
 def own(request, key):
-    uid = current(request)[2]["_id"]
+    uid = actor(request)
     row = request.app.state.db.web_apps.find_one(
         {"_id": str(key), "$or": [{"owner": uid}, {"manager_ids": uid}]}
     )
@@ -63,7 +147,10 @@ def own(request, key):
     return row
 
 
-def present(db, row):
+def present(state, row):
+    from . import mini_apps  # it imports this module
+
+    db = state.db
     item = {
         key: row[key]
         for key in (
@@ -73,6 +160,13 @@ def present(db, row):
             "domain",
             "redirect_uri",
             "scopes",
+            "privacy_url",
+            "tos_url",
+            "scope_reasons",
+            "client_type",
+            "device_flow",
+            "slug",
+            "review_reason",
             "hosting",
             "subdomain",
             "status",
@@ -82,6 +176,15 @@ def present(db, row):
         if key in row
     }
     item["id"] = row["_id"]
+    item["secret_rotation_required"] = bool(row.get("secret_rotation_required"))
+    item["mini"] = mini_apps.view(row.get("mini"))
+    item["login_url"] = row.get("login_url") or None
+    item["directory_hidden"] = bool(row.get("directory_hidden"))
+    item["redirect_uris"] = client_addresses(
+        row,
+        state.settings,
+        active_domains(db, row["_id"]) if row.get("mini") else (),
+    )["redirect_uris"]
     item["icon_url"] = "/api/icons/" + row["_id"] if row.get("icon") else ""
     item["testers"] = [
         {
@@ -93,6 +196,148 @@ def present(db, row):
         for t in db.web_test_invites.find({"app_id": row["_id"]})
     ]
     return item
+
+
+def keep_login_url(payload: Application, stored):
+    """The fields to save. Older clients do not send `login_url`: it stays as it is."""
+    data = payload.model_dump()
+    if "login_url" not in payload.model_fields_set:
+        if "login_url" not in stored:
+            del data["login_url"]
+        elif stored["login_url"].startswith(f"https://{payload.domain}/"):
+            data["login_url"] = stored["login_url"]
+    return data
+
+
+@router.get("/apps")
+def list_apps(request: Request, has_mini: bool | None = None):
+    uid = actor(request)
+    state = request.app.state
+    query: dict = {"$or": [{"owner": uid}, {"manager_ids": uid}]}
+    if has_mini is not None:
+        # None matches a missing field and a null one.
+        query["mini"] = {"$ne": None} if has_mini else None
+    return [present(state, row) for row in state.db.web_apps.find(query)]
+
+
+@router.put("/apps/{key}")
+def edit(key: UUID, payload: Application, request: Request):
+    state = request.app.state
+    row = own(request, key)
+    check_scopes(state, payload.scopes, sandbox=True)
+    query = {"_id": str(key), "owner": row["owner"], "status": "pending"}
+    apps = state.db.web_apps
+    if not apps.update_one(query, {"$set": {"status": "editing"}}).matched_count:
+        raise HTTPException(409, "Only pending requests can be edited")
+    updating = bool(row.get("test_client_id"))
+    # Only these are written back: slug, managers and icon may change meanwhile.
+    data = keep_login_url(payload, row)
+    changes = {
+        **data,
+        "test_client_id": row.get("test_client_id") or str(uuid4()),
+        "test_enabled": True,
+    }
+    fields = sorted(k for k, v in data.items() if row.get(k) != v)
+    row.update(changes)
+    try:
+        provision(state, row, edit=updating)
+    except HTTPException:
+        apps.update_one({"_id": str(key)}, {"$set": {"status": "pending"}})
+        raise
+    apps.update_one(
+        {"_id": str(key), "status": "editing"},
+        {"$set": {**changes, "status": "pending"}},
+    )
+    state.db.web_test_tokens.delete_one({"_id": str(key)})
+    audit(request, "app.update", str(key), fields=fields)
+
+
+class SecretRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    environment: Literal["test", "production"]
+
+
+@router.post("/apps/{key}/secret")
+def rotate_secret(key: UUID, payload: SecretRequest, request: Request):
+    """Set a new client secret. It is returned once and never stored here."""
+    state = request.app.state
+    row = own(request, key)
+    if row.get("client_type") != "confidential":
+        raise Problem(409, "public_client", "Public apps have no secret")
+    if payload.environment == "test":
+        client_id = row.get("test_client_id") if row.get("test_enabled") else None
+    else:
+        client_id = row.get("client_id") if row["status"] == "approved" else None
+    if not client_id:
+        raise Problem(409, "client_unavailable", "This client is not active yet")
+    require_fresh(request)
+    secret = secrets.token_urlsafe(32)
+    try:
+        state.hydra.patch(
+            client_path(client_id),
+            json=[{"op": "add", "path": "/client_secret", "value": secret}],
+        ).raise_for_status()
+    except httpx.HTTPError:
+        raise Problem(
+            503, "secret_unavailable", "Cannot set the client secret"
+        ) from None
+    if payload.environment == "production":
+        state.db.web_apps.update_one(
+            {"_id": row["_id"]}, {"$unset": {"secret_rotation_required": ""}}
+        )
+    audit(request, "app.secret.rotate", row["_id"], environment=payload.environment)
+    return {"client_id": client_id, "client_secret": secret}
+
+
+@router.get("/apps/{key}/consent-preview")
+def consent_preview(key: UUID, request: Request, lang: str = "en"):
+    """What the consent screen will show for this app."""
+    if lang not in ("en", "ru", "uz", "uz_new", "tg"):
+        lang = "en"
+    state = request.app.state
+    row = own(request, key)
+    rows = catalog(state, lang)
+    actions = {
+        a["_id"]: a for a in state.db.app_actions.find({"_id": {"$in": row["scopes"]}})
+    }
+    scopes = []
+    for scope in row["scopes"]:
+        entry, action = rows.get(scope), actions.get(scope)
+        if not entry and action:
+            provider = state.db.web_apps.find_one({"_id": action["app_id"]}) or {}
+            entry = {
+                **action,
+                "provider": {
+                    "app_id": action["app_id"],
+                    "name": provider.get("name", ""),
+                },
+            }
+        entry = entry or {}
+        titles = entry.get("titles") or {}
+        descriptions = entry.get("descriptions") or {}
+        scopes.append(
+            {
+                "id": scope,
+                "title": titles.get(lang) or titles.get("en") or scope,
+                "description": descriptions.get(lang) or descriptions.get("en", ""),
+                "sensitive": bool(entry.get("sensitive")),
+                "locked": bool(entry.get("locked")),
+                "reason": row.get("scope_reasons", {}).get(scope, ""),
+                "provider": entry.get("provider"),
+            }
+        )
+    return {
+        "app": {
+            "name": row["name"],
+            "description": row.get("description", ""),
+            "domain": row.get("domain", ""),
+            "icon_url": "/api/icons/" + row["_id"] if row.get("icon") else "",
+            "privacy_url": row.get("privacy_url", ""),
+            "tos_url": row.get("tos_url", ""),
+            "reviewed": bool(row.get("security_reviewed")),
+        },
+        "scopes": scopes,
+    }
 
 
 @router.post("/apps/{key}/testers")
@@ -131,6 +376,7 @@ def invite(key: UUID, payload: Nickname, request: Request):
         )
     except DuplicateKeyError:
         raise HTTPException(409, "Invitation already sent") from None
+    audit(request, "app.tester.invite", str(key))
 
 
 @router.post("/apps/{key}/test-token")
@@ -144,6 +390,7 @@ def token(key: UUID, request: Request):
     state.db.web_test_tokens.replace_one(
         {"_id": str(key)}, {"hash": digest(raw), "expires_at": expires}, upsert=True
     )
+    audit(request, "app.test_token.create", str(key))
     return {"token": raw, "expires_at": expires}
 
 
@@ -227,13 +474,19 @@ def auth_photo(token: str, request: Request):
     return image(state, (profile or {}).get("photo"))
 
 
-def history(db, subject):
+def last_used(db, subject, client_id):
+    row = db.web_client_usage.find_one({"_id": f"{subject}:{client_id}"})
+    return row["at"] if row else None
+
+
+def history(db, subject, *, hidden=""):
+    """Apps the student signed in to; `hidden` is the portal itself."""
     entries = {}
     for event in db.audit.find({"event": "consent.granted", "user_id": subject}).sort(
         "at", -1
     ):
         client = event.get("client_id")
-        if not client or client in entries:
+        if not client or client == hidden or client in entries:
             continue
         removed = db.web_disconnected.find_one({"_id": subject + ":" + client})
         if removed and (not event.get("at") or event["at"] <= removed["at"]):
@@ -246,6 +499,8 @@ def history(db, subject):
             "client_id": client,
             "name": event.get("client_name") or app.get("name") or client,
             "scopes": event.get("scopes", []),
+            "granted_at": event.get("at"),
+            "last_used_at": last_used(db, subject, client),
             "devices": [event["device_hint"]] if event.get("device_hint") else [],
         }
     return list(entries.values())

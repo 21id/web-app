@@ -2,33 +2,52 @@
 
 ## [Unreleased]
 
-- Add container image builds to CI and offline Telegram key rotation and card workflow documentation.
-
+- Mini-apps can send thanks and greetings that an administrator approves before delivery (`moderated.*`, admin-granted `messages:moderated`; new collections `moderated_messages`, `moderated_deliveries`, `moderated_quotas`), and can read the signed-in student's weekly logtime (`school:logtime:read`) and peer review averages (`school:feedback:read`).
+- The scan page has "Show my QR" (the public profile QR). Inside Telegram the in-app camera can be opened by hand and takes over when Telegram's scanner throws. Camera errors say what is wrong: access denied, no camera, insecure connection or unsupported.
+- "Sign in with Telegram" opens the bot by a one-use link (QR on a computer) instead of the Telegram widget. The student presses the number the page shows; then proves the nickname by school email. Telegram is connected only if the signed-in student then says so. New: `POST /api/telegram-signin/start|status|email|connect`. Sign-in messages show the IP address and, with `GEOIP_DATABASE_PATH`, the approximate place; a browser new to an account that signs in by email code is announced in Telegram. "This was not me" in the bot, from the student's connected Telegram, ends all sessions and app access and removes what was added since that sign-in; from any other Telegram it ends only that sign-in. `POST /api/login` now accepts only Mini App `init_data`. The widget remains only for confirming identity (`/api/me/reauth/telegram`).
+- Students can download their data (`POST /api/me/export`) and delete their account (`GET/POST/DELETE /api/me/deletion`), after 7 days or at once. The School 21 record stays. Administrators process requests under `/api/admin/deletions`. After a database restore, repeat the deletions: see `docs/operations.md`.
+- Deploy authorization answers 403 (`insufficient_scope`, `client_not_allowed`) to a valid token without the right, and 401 only to an invalid one.
+- Door cameras that approve on their own (`FACE_ROOM_STANDALONE`, off by default) require a face that looks ahead, three turns and a return to the front between them, run the liveness check, use a roster-sized threshold and cool down after every unfinished attempt. Test it against presentation attacks before turning it on.
+- `POST /api/issuance/checkout` is removed; use `POST /api/issuance/orders`. A card order is printed and exported only after its photo is approved, including older orders that have no review.
+- CSV exports keep names and other values from being read as formulas, also in `;` locales.
+- First sign-in opens a full-screen setup with one optional task per step. Profile is its own page (`/profile`), Settings holds preferences, security, accounts and apps, and earlier addresses redirect. `GET /api/me` answers `onboarding` and `passkeys`, `POST /api/onboarding/finish` closes it.
+- Adding an account that cannot be added (8 are linked, the sign-in expired, was cancelled or failed) returns to Settings, Accounts with a message instead of a raw error.
+- A custom domain that lost its TXT proof stops being a sign-in address after 24 hours instead of 7 days. A client created again after a suspension or a changed request no longer keeps a lost domain.
+- Apps can add widgets to the main screen. New: `GET/PUT/DELETE /api/me/dashboard`, `GET /api/public/widgets` with demo data, `POST /api/widgets/{id}/data`, and review for owners and administrators. Needs rights on `web_widgets`, `web_widget_data` and `web_dashboards`.
+- All settings are in one place, sign-out is always visible, an expired session opens a dialog instead of losing the page, and the card shows whether its public page is on.
+- A hosted app's address and its verified domains are registered for sign-in by themselves. Existing apps: `python -m web21.sync_clients`, then `--apply`.
+- Confirm your account again by email, passkey or Telegram without signing in again or losing linked accounts.
+- "End all sessions" and signing out this device now sign the browser out of every linked account; `POST /api/logout`.
+- Email codes say how many tries are left. `CAMPUS_NETWORKS` raises per-address limits on campus.
+- After a suspension is lifted, a confidential app is asked to create a new secret.
+- Communities are public or private, can have a logo, and a private Telegram link is shown only to its members and staff. Existing ones: `python -m web21.migrate_communities`, then `--apply`.
+- Terminals and door cameras recognise students by default after a new Face ID setup; earlier enrollments without the switch stay off.
+- Messages from apps are on by default and a refusal answers `recipient_refused`. Existing choices: `python -m web21.migrate_preferences`, then `--apply`.
+- Terminals can ask why one named student cannot be recognised (`POST /api/room-identity/resolve`).
+- Unpaid card orders can be cancelled and expire after 24 hours; a late payment is marked for refund.
+- The Face ID camera check starts by itself, both at sign-in and setup. Consent is asked once, before setup.
+- Each portal sign-in step is titled by its method, has one main action and leads back to the other methods; the school email code is sent in one step.
+- Face ID signs you in without typing a nickname and asks "Is this you?"; one small head turn replaces four, with an anti-spoofing check. Set up Face ID again to use it without a nickname.
+- Sign in to the portal on the same hosted pages as other apps, including Telegram confirmation by nickname and QR. Needs the `21id-portal` OAuth client (`python -m app.register_cli` in auth-api).
+- Face ID now asks for four head turns shown as a ring around the face, which fills as you turn and moves on when the turn is seen. Smaller turns are enough, at your own pace.
+- Face ID: turns register more easily (especially looking up) and always on the side you turn to, the guide is a circle, a developer mode on this device shows what is measured, and Continue works after signing in to an app with one account.
+- Private community join links (`community.21id.uz/<code>`) with campus, wave, nickname, track, expiry and use limits, and per-community join check and warning settings.
 - Let students verify their school email again from Face ID setup after their authorization expires or a capture fails.
-
 - Reject exact face capture replays across challenges and expand randomized motion sequences.
-
 - Add authenticated School 21 campus and self-data gateway with a local wave catalog.
-
 - Split owner and administrator management routes and add administrator-only ID card numbering settings.
-
 - Added browser-bound portal sign-in using a passkey on a phone.
-
 - Add portal management for Telegram communities, student identities, OAuth applications, and physical card issuance, with operator audit history.
 - Display digital card numbers with D campus codes and assign separate C numbers to Classic card applications and replacements.
-
 - Add school email access, optional Telegram linking, consent-based face provider integration and one-use card proofs.
 - Add immediate sandbox registration, scoped test tokens, tester invitations, icons, permission discovery and disconnectable sign-in history.
 - Add photo cropping, mobile navigation refinements and interactive digital cards.
-
 - Restored the front and back SVG artwork with dynamic student fields, portraits, barcode and QR.
 - Added mobile glass navigation, custom controls and reduced-motion support.
 - Added timed sign-in scanning, image upload and manual link review. Students approve or deny each sign-in.
 - Added a separate operator command to mark or revoke a security review.
-
 - Added Telegram sign-in, linked accounts, device revocation and OAuth access controls.
 - Added profile editing, private photo storage, campus and tribe management, digital cards and public QR pages.
 - Added student OAuth application requests, operator review and Hydra client registration.
 - Added API and frontend checks, replica-set tests and CodeQL analysis.
-
 - Add an opt-in local face recognition experiment with encrypted references and fresh independent authentication for enrollment; head motion is not certified presentation-attack detection.

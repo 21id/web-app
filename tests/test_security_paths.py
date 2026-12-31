@@ -29,7 +29,9 @@ def test_school_unsafe_paths_blocked(monkeypatch, path):
     monkeypatch.setattr(school.httpx, "stream", stream)
     request = SimpleNamespace(
         app=SimpleNamespace(
-            state=SimpleNamespace(settings=SimpleNamespace(school_api_token="t"))
+            state=SimpleNamespace(
+                settings=SimpleNamespace(s21api_login="l", s21api_password="p")
+            )
         )
     )
     with pytest.raises(HTTPException) as e:
@@ -50,7 +52,14 @@ def test_school_valid_path_requested(monkeypatch):
     monkeypatch.setattr(school, "limited", lambda *a, **k: None)
     request = SimpleNamespace(
         app=SimpleNamespace(
-            state=SimpleNamespace(settings=SimpleNamespace(school_api_token="t"))
+            state=SimpleNamespace(
+                settings=SimpleNamespace(
+                    s21api_base_url="https://school.test/api",
+                    s21api_login="l",
+                    s21api_password="p",
+                ),
+                school_session=("t", "r"),
+            )
         )
     )
     assert school.call(request, "/v1/campuses", actor="u") == {"ok": 1}

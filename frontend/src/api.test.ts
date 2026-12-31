@@ -42,6 +42,21 @@ describe('student API', () => {
     expect(headers.has('Content-Type')).toBe(false)
   })
 
+  it('reports an ended session once per refused request, but not a refused sign-in', async () => {
+    fetchMock(401, { detail: 'Sign in to continue' })
+    const dispatchEvent = vi.fn()
+    vi.stubGlobal('window', { dispatchEvent })
+    await expect(api('/me/contacts')).rejects.toMatchObject({ status: 401 })
+    await expect(api('/login', 'POST', {})).rejects.toMatchObject({ status: 401 })
+    await expect(api('/me/reauth/telegram', 'POST', {})).rejects.toMatchObject({ status: 401 })
+    expect(dispatchEvent).toHaveBeenCalledOnce()
+  })
+
+  it('prefers the text of a known error code to the server message', async () => {
+    fetchMock(409, { code: 'nothing_to_share', message: 'internal wording' })
+    await expect(api('/students/a/actions', 'POST', {})).rejects.toMatchObject({ code: 'nothing_to_share', message: 'Add a contact first.' })
+  })
+
   it('preserves the server status and user-facing error message', async () => {
     fetchMock(409, { detail: 'Only pending requests can be edited' })
     await expect(api('/apps/example', 'PUT', {})).rejects.toMatchObject({ status: 409, message: 'Only pending requests can be edited' })

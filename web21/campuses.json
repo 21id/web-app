@@ -1,0 +1,632 @@
+[
+  {
+    "slug": "tashkent",
+    "code": "TAS",
+    "school21_id": "bad03b39-ffd4-4217-9d24-65535fe1f293",
+    "school21_name": "21 Tashkent",
+    "city": {
+      "en": "Tashkent",
+      "ru": "Ташкент",
+      "uz": "Toshkent",
+      "uz_new": "Toşkent",
+      "tg": "Тошканд"
+    },
+    "country": "Uzbekistan",
+    "emblem": "tashkent.webp"
+  },
+  {
+    "slug": "samarkand",
+    "code": "SKD",
+    "school21_id": "667a42af-5469-4a33-9858-677d9d20956a",
+    "school21_name": "21 Samarkand",
+    "city": {
+      "en": "Samarkand",
+      "ru": "Самарканд",
+      "uz": "Samarqand",
+      "uz_new": "Samarqand",
+      "tg": "Самарқанд"
+    },
+    "country": "Uzbekistan",
+    "emblem": "samarkand.webp"
+  },
+  {
+    "slug": "anadyr",
+    "code": null,
+    "school21_id": "c3b555f4-4504-4ce4-9457-9ca75c1a354d",
+    "school21_name": "21 Anadyr",
+    "city": {
+      "en": "Anadyr",
+      "ru": "Анадырь",
+      "uz": "Anadir",
+      "uz_new": "Anadir",
+      "tg": "Анадир"
+    },
+    "country": "Russia",
+    "emblem": "anadyr.webp"
+  },
+  {
+    "slug": "belgorod",
+    "code": null,
+    "school21_id": "981e10b5-7553-406a-940e-83d34342c113",
+    "school21_name": "21 Belgorod",
+    "city": {
+      "en": "Belgorod",
+      "ru": "Белгород",
+      "uz": "Belgorod",
+      "uz_new": "Belgorod",
+      "tg": "Белгород"
+    },
+    "country": "Russia",
+    "emblem": "belgorod.webp"
+  },
+  {
+    "slug": "chelyabinsk",
+    "code": null,
+    "school21_id": "c1f23996-0661-4fa8-ae27-6e0fb707d73e",
+    "school21_name": "21 Chelyabinsk",
+    "city": {
+      "en": "Chelyabinsk",
+      "ru": "Челябинск",
+      "uz": "Chelyabinsk",
+      "uz_new": "Çelyabinsk",
+      "tg": "Челябинск"
+    },
+    "country": "Russia",
+    "emblem": "chelyabinsk.webp"
+  },
+  {
+    "slug": "izhevsk",
+    "code": null,
+    "school21_id": "11c46287-4a3e-462d-b6b2-bcfe71b5d9dd",
+    "school21_name": "21 Izhevsk",
+    "city": {
+      "en": "Izhevsk",
+      "ru": "Ижевск",
+      "uz": "Ijevsk",
+      "uz_new": "Ijevsk",
+      "tg": "Ижевск"
+    },
+    "country": "Russia",
+    "emblem": "izhevsk.webp"
+  },
+  {
+    "slug": "kazan",
+    "code": null,
+    "school21_id": "7c293c9c-f28c-4b10-be29-560e4b000a34",
+    "school21_name": "21 Kazan",
+    "city": {
+      "en": "Kazan",
+      "ru": "Казань",
+      "uz": "Qozon",
+      "uz_new": "Qozon",
+      "tg": "Қазон"
+    },
+    "country": "Russia",
+    "emblem": "kazan.webp"
+  },
+  {
+    "slug": "kemerovo",
+    "code": null,
+    "school21_id": "ac9e4106-9747-4571-8aa6-571034acdd59",
+    "school21_name": "21 Kemerovo",
+    "city": {
+      "en": "Kemerovo",
+      "ru": "Кемерово",
+      "uz": "Kemerovo",
+      "uz_new": "Kemerovo",
+      "tg": "Кемерово"
+    },
+    "country": "Russia",
+    "emblem": "kemerovo.webp"
+  },
+  {
+    "slug": "khabarovsk",
+    "code": null,
+    "school21_id": "e73155ef-0fc1-4f9a-82df-9d41db6b60d1",
+    "school21_name": "21 Khabarovsk",
+    "city": {
+      "en": "Khabarovsk",
+      "ru": "Хабаровск",
+      "uz": "Xabarovsk",
+      "uz_new": "Xabarovsk",
+      "tg": "Хабаровск"
+    },
+    "country": "Russia",
+    "emblem": "khabarovsk.webp"
+  },
+  {
+    "slug": "lipetsk",
+    "code": null,
+    "school21_id": "ebc4fada-4f32-4948-9ec6-8a2e73a3077a",
+    "school21_name": "21 Lipetsk",
+    "city": {
+      "en": "Lipetsk",
+      "ru": "Липецк",
+      "uz": "Lipetsk",
+      "uz_new": "Lipetsk",
+      "tg": "Липетск"
+    },
+    "country": "Russia",
+    "emblem": "lipetsk.webp"
+  },
+  {
+    "slug": "magadan",
+    "code": null,
+    "school21_id": "bfe5399d-33e9-43b4-a97f-732c39a6ddc8",
+    "school21_name": "21 Magadan",
+    "city": {
+      "en": "Magadan",
+      "ru": "Магадан",
+      "uz": "Magadan",
+      "uz_new": "Magadan",
+      "tg": "Магадан"
+    },
+    "country": "Russia",
+    "emblem": "magadan.webp"
+  },
+  {
+    "slug": "magas",
+    "code": null,
+    "school21_id": "c3809b97-5910-453c-b486-8fcc58a8cc32",
+    "school21_name": "21 Magas",
+    "city": {
+      "en": "Magas",
+      "ru": "Магас",
+      "uz": "Magas",
+      "uz_new": "Magas",
+      "tg": "Магас"
+    },
+    "country": "Russia",
+    "emblem": "magas.webp"
+  },
+  {
+    "slug": "moscow",
+    "code": null,
+    "school21_id": "6bfe3c56-0211-4fe1-9e59-51616caac4dd",
+    "school21_name": "21 Moscow",
+    "city": {
+      "en": "Moscow",
+      "ru": "Москва",
+      "uz": "Moskva",
+      "uz_new": "Moskva",
+      "tg": "Маскав"
+    },
+    "country": "Russia",
+    "emblem": "moscow.webp"
+  },
+  {
+    "slug": "moscow-rudn",
+    "code": null,
+    "school21_id": "29800e0c-12d3-4a46-b9ff-45866a6ff605",
+    "school21_name": "21 RUDN",
+    "city": {
+      "en": "Moscow",
+      "ru": "Москва",
+      "uz": "Moskva",
+      "uz_new": "Moskva",
+      "tg": "Маскав"
+    },
+    "country": "Russia",
+    "emblem": "moscow.webp"
+  },
+  {
+    "slug": "moscow-sechenov",
+    "code": null,
+    "school21_id": "52acbcb1-f203-401e-a013-ecd0e74fb531",
+    "school21_name": "21 Sechenov",
+    "city": {
+      "en": "Moscow",
+      "ru": "Москва",
+      "uz": "Moskva",
+      "uz_new": "Moskva",
+      "tg": "Маскав"
+    },
+    "country": "Russia",
+    "emblem": "moscow.webp"
+  },
+  {
+    "slug": "moscow-vgik",
+    "code": null,
+    "school21_id": "406287c1-89e2-45d8-a1a4-0839c48cd5c7",
+    "school21_name": "21 VGIK",
+    "city": {
+      "en": "Moscow",
+      "ru": "Москва",
+      "uz": "Moskva",
+      "uz_new": "Moskva",
+      "tg": "Маскав"
+    },
+    "country": "Russia",
+    "emblem": "moscow.webp"
+  },
+  {
+    "slug": "nizhny-novgorod",
+    "code": null,
+    "school21_id": "5a23bec9-f989-485d-935b-3f0dc61c4812",
+    "school21_name": "21 Nizhny Novgorod",
+    "city": {
+      "en": "Nizhny Novgorod",
+      "ru": "Нижний Новгород",
+      "uz": "Nijniy Novgorod",
+      "uz_new": "Nijniy Novgorod",
+      "tg": "Нижний Новгород"
+    },
+    "country": "Russia",
+    "emblem": "nizhny-novgorod.webp"
+  },
+  {
+    "slug": "novosibirsk",
+    "code": null,
+    "school21_id": "46e7d965-21e9-4936-bea9-f5ea0d1fddf2",
+    "school21_name": "21 Novosibirsk",
+    "city": {
+      "en": "Novosibirsk",
+      "ru": "Новосибирск",
+      "uz": "Novosibirsk",
+      "uz_new": "Novosibirsk",
+      "tg": "Новосибирск"
+    },
+    "country": "Russia",
+    "emblem": "novosibirsk.webp"
+  },
+  {
+    "slug": "novy-urengoy",
+    "code": null,
+    "school21_id": "7551a717-01a3-455f-8857-e5e79896f4f5",
+    "school21_name": "21 Novy Urengoy",
+    "city": {
+      "en": "Novy Urengoy",
+      "ru": "Новый Уренгой",
+      "uz": "Novy Urengoy",
+      "uz_new": "Novy Urengoy",
+      "tg": "Новый Уренгой"
+    },
+    "country": "Russia",
+    "emblem": "novy-urengoy.webp"
+  },
+  {
+    "slug": "omsk",
+    "code": null,
+    "school21_id": "4e77f0e8-7b08-4024-b7cc-c21542235995",
+    "school21_name": "21 Omsk",
+    "city": {
+      "en": "Omsk",
+      "ru": "Омск",
+      "uz": "Omsk",
+      "uz_new": "Omsk",
+      "tg": "Омск"
+    },
+    "country": "Russia",
+    "emblem": "omsk.webp"
+  },
+  {
+    "slug": "perm",
+    "code": null,
+    "school21_id": "e7e2ef82-0c24-48b6-9e22-2468323083eb",
+    "school21_name": "21 Perm",
+    "city": {
+      "en": "Perm",
+      "ru": "Пермь",
+      "uz": "Perm",
+      "uz_new": "Perm",
+      "tg": "Перм"
+    },
+    "country": "Russia",
+    "emblem": "perm.webp"
+  },
+  {
+    "slug": "petropavlovsk-kamchatsky",
+    "code": null,
+    "school21_id": "613abce2-0c1a-439c-bcab-704a6be7f317",
+    "school21_name": "21 Petropavlovsk-Kamchatsky",
+    "city": {
+      "en": "Petropavlovsk-Kamchatsky",
+      "ru": "Петропавловск-Камчатский",
+      "uz": "Petropavlovsk-Kamchatskiy",
+      "uz_new": "Petropavlovsk-Kamçatskiy",
+      "tg": "Петропавловск-Камчатский"
+    },
+    "country": "Russia",
+    "emblem": "petropavlovsk-kamchatsky.webp"
+  },
+  {
+    "slug": "ryazan",
+    "code": null,
+    "school21_id": "ad947f5a-a5a5-4d73-a721-9cfb141e3e32",
+    "school21_name": "21 Ryazan",
+    "city": {
+      "en": "Ryazan",
+      "ru": "Рязань",
+      "uz": "Ryazan",
+      "uz_new": "Ryazan",
+      "tg": "Рязан"
+    },
+    "country": "Russia",
+    "emblem": "ryazan.webp"
+  },
+  {
+    "slug": "saint-petersburg-almazov",
+    "code": null,
+    "school21_id": "decb6a3a-efd7-4224-945a-c4e81d8ab90b",
+    "school21_name": "21 Almazov",
+    "city": {
+      "en": "Saint Petersburg",
+      "ru": "Санкт-Петербург",
+      "uz": "Sankt-Peterburg",
+      "uz_new": "Sankt-Peterburg",
+      "tg": "Санкт-Петербург"
+    },
+    "country": "Russia",
+    "emblem": "saint-petersburg.webp"
+  },
+  {
+    "slug": "saratov",
+    "code": null,
+    "school21_id": "dfb4b14e-90f0-460f-8e5a-5d514bede71a",
+    "school21_name": "21 Saratov",
+    "city": {
+      "en": "Saratov",
+      "ru": "Саратов",
+      "uz": "Saratov",
+      "uz_new": "Saratov",
+      "tg": "Саратов"
+    },
+    "country": "Russia",
+    "emblem": "saratov.webp"
+  },
+  {
+    "slug": "smolensk",
+    "code": null,
+    "school21_id": "102bba27-2b95-47df-8132-3890b0aa0a76",
+    "school21_name": "21 Smolensk",
+    "city": {
+      "en": "Smolensk",
+      "ru": "Смоленск",
+      "uz": "Smolensk",
+      "uz_new": "Smolensk",
+      "tg": "Смоленск"
+    },
+    "country": "Russia",
+    "emblem": "smolensk.webp"
+  },
+  {
+    "slug": "stavropol",
+    "code": null,
+    "school21_id": "6967bc67-955b-444a-8d8d-be8b1584374d",
+    "school21_name": "21 Stavropol",
+    "city": {
+      "en": "Stavropol",
+      "ru": "Ставрополь",
+      "uz": "Stavropol",
+      "uz_new": "Stavropol",
+      "tg": "Ставропол"
+    },
+    "country": "Russia",
+    "emblem": "stavropol.webp"
+  },
+  {
+    "slug": "surgut",
+    "code": null,
+    "school21_id": "911fbc82-b821-4699-82ee-15184a5e6cef",
+    "school21_name": "21 Surgut",
+    "city": {
+      "en": "Surgut",
+      "ru": "Сургут",
+      "uz": "Surgut",
+      "uz_new": "Surgut",
+      "tg": "Сургут"
+    },
+    "country": "Russia",
+    "emblem": "surgut.webp"
+  },
+  {
+    "slug": "ufa",
+    "code": null,
+    "school21_id": "e786cbfb-ed04-4e0e-8a01-6b0fa2256634",
+    "school21_name": "21 Ufa",
+    "city": {
+      "en": "Ufa",
+      "ru": "Уфа",
+      "uz": "Ufa",
+      "uz_new": "Ufa",
+      "tg": "Уфа"
+    },
+    "country": "Russia",
+    "emblem": "ufa.webp"
+  },
+  {
+    "slug": "ulan-ude",
+    "code": null,
+    "school21_id": "11213bb0-c331-4980-8316-944a35f1c905",
+    "school21_name": "21 Ulan-Ude",
+    "city": {
+      "en": "Ulan-Ude",
+      "ru": "Улан-Удэ",
+      "uz": "Ulan-Ude",
+      "uz_new": "Ulan-Ude",
+      "tg": "Улан-Удэ"
+    },
+    "country": "Russia",
+    "emblem": "ulan-ude.webp"
+  },
+  {
+    "slug": "veliky-novgorod",
+    "code": null,
+    "school21_id": "a4a9fa63-63c0-4e81-a5ff-e1501d74362c",
+    "school21_name": "21 Veliky Novgorod",
+    "city": {
+      "en": "Veliky Novgorod",
+      "ru": "Великий Новгород",
+      "uz": "Buyuk Novgorod",
+      "uz_new": "Buyuk Novgorod",
+      "tg": "Великий Новгород"
+    },
+    "country": "Russia",
+    "emblem": "veliky-novgorod.webp"
+  },
+  {
+    "slug": "vladivostok",
+    "code": null,
+    "school21_id": "c56d16c0-22d3-4935-a7a4-51dd67aacfbc",
+    "school21_name": "21 Vladivostok",
+    "city": {
+      "en": "Vladivostok",
+      "ru": "Владивосток",
+      "uz": "Vladivostok",
+      "uz_new": "Vladivostok",
+      "tg": "Владивосток"
+    },
+    "country": "Russia",
+    "emblem": "vladivostok.webp"
+  },
+  {
+    "slug": "volgograd",
+    "code": null,
+    "school21_id": "14b2cc80-bdce-4c71-b29e-3c1457d81130",
+    "school21_name": "21 Volgograd",
+    "city": {
+      "en": "Volgograd",
+      "ru": "Волгоград",
+      "uz": "Volgograd",
+      "uz_new": "Volgograd",
+      "tg": "Волгоград"
+    },
+    "country": "Russia",
+    "emblem": "volgograd.webp"
+  },
+  {
+    "slug": "yakutsk",
+    "code": null,
+    "school21_id": "07a3fa7e-2640-4330-a902-0752178df949",
+    "school21_name": "21 Yakutsk",
+    "city": {
+      "en": "Yakutsk",
+      "ru": "Якутск",
+      "uz": "Yakutsk",
+      "uz_new": "Yakutsk",
+      "tg": "Якутск"
+    },
+    "country": "Russia",
+    "emblem": "yakutsk.webp"
+  },
+  {
+    "slug": "yaroslavl",
+    "code": null,
+    "school21_id": "b4b36a53-d253-4840-9000-49061d74bf50",
+    "school21_name": "21 Yaroslavl",
+    "city": {
+      "en": "Yaroslavl",
+      "ru": "Ярославль",
+      "uz": "Yaroslavl",
+      "uz_new": "Yaroslavl",
+      "tg": "Ярославл"
+    },
+    "country": "Russia",
+    "emblem": "yaroslavl.webp"
+  },
+  {
+    "slug": "yekaterinburg-urfu",
+    "code": null,
+    "school21_id": "e019e60e-2652-4e13-bec1-e2760d514a82",
+    "school21_name": "21 URFU",
+    "city": {
+      "en": "Yekaterinburg",
+      "ru": "Екатеринбург",
+      "uz": "Yekaterinburg",
+      "uz_new": "Yekaterinburg",
+      "tg": "Екатеринбург"
+    },
+    "country": "Russia",
+    "emblem": "yekaterinburg.webp"
+  },
+  {
+    "slug": "yuzhno-sakhalinsk",
+    "code": null,
+    "school21_id": "04989f19-21a3-41c0-af4e-89db4d8d4c6b",
+    "school21_name": "21 Sakhalin",
+    "city": {
+      "en": "Yuzhno-Sakhalinsk",
+      "ru": "Южно-Сахалинск",
+      "uz": "Yujno-Saxalinsk",
+      "uz_new": "Yujno-Saxalinsk",
+      "tg": "Южно-Сахалинск"
+    },
+    "country": "Russia",
+    "emblem": "yuzhno-sakhalinsk.webp"
+  },
+  {
+    "slug": "minsk",
+    "code": null,
+    "school21_id": "66352d2e-0854-4101-bba1-1214c8ef96be",
+    "school21_name": "21 Minsk",
+    "city": {
+      "en": "Minsk",
+      "ru": "Минск",
+      "uz": "Minsk",
+      "uz_new": "Minsk",
+      "tg": "Минск"
+    },
+    "country": "Belarus",
+    "emblem": "minsk.webp"
+  },
+  {
+    "slug": "bishkek",
+    "code": null,
+    "school21_id": "c1196f1a-a228-4043-9d90-e1fcd1253ac4",
+    "school21_name": "21 Bishkek",
+    "city": {
+      "en": "Bishkek",
+      "ru": "Бишкек",
+      "uz": "Bishkek",
+      "uz_new": "Bişkek",
+      "tg": "Бишкек"
+    },
+    "country": "Kyrgyzstan",
+    "emblem": "bishkek.webp"
+  },
+  {
+    "slug": "dushanbe",
+    "code": null,
+    "school21_id": "2a2cc733-e994-468d-ba5f-f7a5592ac7f6",
+    "school21_name": "21 Dushanbe",
+    "city": {
+      "en": "Dushanbe",
+      "ru": "Душанбе",
+      "uz": "Dushanbe",
+      "uz_new": "Duşanbe",
+      "tg": "Душанбе"
+    },
+    "country": "Tajikistan",
+    "emblem": "dushanbe.webp"
+  },
+  {
+    "slug": "beijing-tsinghua",
+    "code": null,
+    "school21_id": "25895d18-12e6-4ed4-8a1c-83ae2881b571",
+    "school21_name": "21 Tsinghua",
+    "city": {
+      "en": "Beijing",
+      "ru": "Пекин",
+      "uz": "Pekin",
+      "uz_new": "Pekin",
+      "tg": "Пекин"
+    },
+    "country": "China",
+    "emblem": null
+  },
+  {
+    "slug": "donetsk",
+    "code": null,
+    "school21_id": "c97bb9c4-f4a2-454c-8c7d-e917ae693ed7",
+    "school21_name": "21 Donetsk",
+    "city": {
+      "en": "Donetsk",
+      "ru": "Донецк",
+      "uz": "Donetsk",
+      "uz_new": "Donetsk",
+      "tg": "Донецк"
+    },
+    "country": null,
+    "emblem": "donetsk.webp"
+  }
+]

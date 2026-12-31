@@ -1,0 +1,20 @@
+.search-page { display: grid; gap: 14px; max-width: 760px; }
+.search-page .page-heading { margin-bottom: 4px; }
+.search-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.search-tabs button { min-height: 44px; border: 0; border-radius: 9px; background: none; color: var(--muted); font-weight: 700; }
+.search-tabs button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); }
+.directory-search { display: grid; gap: 10px; }
+.directory-searchbar { display: flex; align-items: center; gap: 10px; padding: 4px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.directory-searchbar:focus-within { outline: 2px solid var(--accent); }
+.directory-searchbar input { flex: 1; min-width: 0; min-height: 42px; border: 0; outline: 0; background: none; color: var(--text); font-size: 1rem; }
+.directory-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.directory-filters label { display: grid; gap: 4px; min-width: 0; color: var(--muted); font-size: .8rem; font-weight: 700; }
+.directory-filters select { width: 100%; min-width: 0; min-height: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 1rem; }
+.student-rows { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); overflow: hidden; }
+.student-rows li + li { border-top: 1px solid var(--line); }
+.student-rows a { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 68px; padding: 10px 14px; }
+.student-rows a:hover { background: var(--raised); }
+.student-rows .avatar { width: 46px; height: 46px; font-size: .8rem; }
+.student-rows span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.directory-more { justify-self: center; }
+@media (min-width: 700px) { .directory-filters { grid-template-columns: repeat(4, minmax(0, 1fr)); } }

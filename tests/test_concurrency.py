@@ -72,7 +72,7 @@ def test_student_http_card_and_physical_application(client, monkeypatch):
             monkeypatch.setattr(state, "s3", store, raising=False)
             monkeypatch.setattr(state.settings, "s3_bucket", "test", raising=False)
 
-            assert client.post("/api/login", json=signed()).is_success
+            assert client.post("/api/login", json=signed(True)).is_success
             assert client.post("/api/card").is_success
             first = db.web_cards.find_one({"_id": user["_id"]})
             assert client.post("/api/card").is_success
@@ -88,9 +88,17 @@ def test_student_http_card_and_physical_application(client, monkeypatch):
             assert client.post(path, json=payload).is_success
             row = db.physical_cards.find_one()
             assert db.physical_cards.count_documents({}) == 1
+            assert row is not None
             assert row["status"] == "submitted"
             assert row["details"]["photo"].startswith("profiles/print/")
-            assert row["document"] == "CTAS 000001"
+            assert "document" not in row and "document" not in row["details"]
+            assert row["details"]["name"] == "Test"
+            assert row["details"]["surname"] == "Student"
+            counters = list(db.web_counters.find())
+            for _ in range(2):
+                assert client.get(path).json()["rows"][0]["document"] is None
+            assert db.physical_cards.find_one() == row
+            assert list(db.web_counters.find()) == counters
             assert client.post(path, json=payload).status_code == 409
             assert db.physical_cards.count_documents({}) == 1
         finally:

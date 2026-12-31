@@ -3,6 +3,7 @@
 !web21/*.py
 !pyproject.toml
 !uv.lock
+!openapi.json
 !frontend/
 !frontend/src/**
 !frontend/public/**
@@ -10,3 +11,4 @@
 !frontend/*.ts
 !frontend/index.html
 !nginx.conf
+!nginx.campus.conf
