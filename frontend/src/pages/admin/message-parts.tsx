@@ -48,15 +48,15 @@ export function AudiencePicker({ audience, facets, disabled, change }: { audienc
 }
 
 /** How the bot's message will look in the chat. */
-export function TelegramPreview({ texts, buttons, lang }: { texts: Texts; buttons: MessageButton[][]; lang: MessageLang }) {
+export function TelegramPreview({ image, texts, buttons, lang }: { image?: string; texts: Texts; buttons: MessageButton[][]; lang: MessageLang }) {
   const t = useT()
   const text = pickText(texts, lang)
   return <div className="telegram" aria-label={t('Preview')}>
     <div className="telegram-bar">21ID<small>{t('bot')}</small></div>
     <div className="telegram-chat">
-      {text ? <div className="telegram-bubble"><p>{text}</p><time aria-hidden>12:00</time></div>
+      {text || image ? <div className="telegram-bubble" data-image={image ? true : undefined}>{image && <img src={image} alt={t('Image')} />}{text && <p>{text}</p>}<time aria-hidden>12:00</time></div>
         : <p className="telegram-empty">{t('Write a message to see it here.')}</p>}
-      {text && buttons.map((row, index) => <div key={index} className="telegram-row">{row.map((button, column) => {
+      {(text || image) && buttons.map((row, index) => <div key={index} className="telegram-row">{row.map((button, column) => {
         const Kind = button.type === 'web_app' ? AppWindow : ArrowUpRight
         return <span key={column} className="telegram-button" data-style={button.style}>
           {button.icon_custom_emoji_id && <Sticker size={14} aria-label={t('Custom emoji')} />}

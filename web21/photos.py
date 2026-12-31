@@ -26,6 +26,42 @@ def clean_photo(content: bytes):
         raise HTTPException(422, "Choose a JPEG, PNG or WebP photo") from None
 
 
+MESSAGE_UPLOAD_BYTES = 10 * 1024 * 1024
+MESSAGE_SIDE = 2560
+
+
+def message_image(content: bytes):
+    """A picture for a Telegram message: `(jpeg, width, height)` without metadata."""
+    if len(content) > MESSAGE_UPLOAD_BYTES:
+        raise HTTPException(
+            413, {"code": "image_too_large", "message": "Maximum image size is 10 MB"}
+        )
+    try:
+        with Image.open(BytesIO(content), formats=["JPEG", "PNG", "WEBP"]) as image:
+            # Telegram refuses photos more than 20 times longer than wide.
+            if image.width * image.height > 40_000_000 or max(image.size) > 20 * min(
+                image.size
+            ):
+                raise ValueError
+            image.draft("RGB", (MESSAGE_SIDE, MESSAGE_SIDE))
+            layer = ImageOps.exif_transpose(image)
+            layer.thumbnail((MESSAGE_SIDE, MESSAGE_SIDE))
+            layer = layer.convert("RGBA")
+    except Image.DecompressionBombError, ValueError, OSError, SyntaxError:
+        raise HTTPException(
+            422,
+            {"code": "invalid_image", "message": "Choose a JPEG, PNG or WebP image"},
+        ) from None
+    photo = Image.new("RGB", layer.size, "white")
+    photo.paste(layer, mask=layer)
+    for quality in (90, 80, 65, 40):
+        output = BytesIO()
+        photo.save(output, format="JPEG", quality=quality)
+        if output.tell() <= MAX_BYTES:
+            break
+    return output.getvalue(), *photo.size
+
+
 # The portrait on the card is 3:4 and about 29 mm wide: 600 pixels print sharply.
 CARD_WIDTH, CARD_HEIGHT = 600, 800
 CARD_PHOTO = {

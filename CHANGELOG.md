@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- An administrator can attach one image to a message (`PUT|GET|DELETE /api/admin/broadcasts/{id}/image`, new collection `broadcast_images`); each text is then at most 1024 characters. The web API role needs find, insert, update and remove on it.
 - Signing out, switching or removing an account also ends the sign-in to apps in this browser, which 21ID now remembers for 30 days. "End all sessions", signing out another device and removing a passkey, ID card or Face ID end it in every browser; one still signed in to the portal gets a new one without asking.
 - Every permission a mini-app declares is now required: it comes with the app on the consent screen. The owner marks single ones optional (`mini.optional_scopes`, reviewed like other settings). A stored answer that lacks a required permission is asked again at the next launch.
 - Mini-apps can send thanks and greetings that an administrator approves before delivery (`moderated.*`, admin-granted `messages:moderated`; new collections `moderated_messages`, `moderated_deliveries`, `moderated_quotas`), and can read the signed-in student's weekly logtime (`school:logtime:read`) and peer review averages (`school:feedback:read`).

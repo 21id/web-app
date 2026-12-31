@@ -88,9 +88,15 @@ def test_every_route_denies_other_students(world):
     }
     for method, path in seen:
         url = path.replace("{key}", str(other) if "students" in path else str(uuid4()))
-        url = re.sub(r"\{[a-z_]+\}", str(uuid4()), url) + "?reason=because"
+        url = re.sub(r"\{[a-z_]+\}", str(uuid4()), url) + "?reason=because&revision=1"
         fields = app.openapi()["paths"][path][method]
         sent = None
+        if "multipart/form-data" in str(fields.get("requestBody")):
+            response = client.request(
+                method.upper(), url, files={"file": b"x"}, data={"revision": "1"}
+            )
+            assert response.status_code == 403, (method, path, response.text)
+            continue
         if "requestBody" in fields:
             schema = str(fields["requestBody"])
             name = schema.split("#/components/schemas/")[-1].split("'")[0]

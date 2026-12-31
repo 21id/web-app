@@ -1,10 +1,11 @@
 """Messages to campuses and waves. The web writes documents; the bot delivers them."""
 
+from hashlib import sha256
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile
 from pydantic import Field, field_validator, model_validator
 from pymongo.errors import DuplicateKeyError
 
@@ -22,12 +23,15 @@ from .apps import https_url
 from .broadcast_rules import LANGS, buttons_of, campus_names, recipients
 from .developers import Problem
 from .onboarding import limited
+from .photos import MESSAGE_UPLOAD_BYTES, message_image
 from .sessions import now
 
 router = APIRouter(prefix="/api/admin/broadcasts")
 Lang = Literal["en", "ru", "uz", "uz_new", "tg"]
 MAX_TEXT = 3500
 MAX_DEFAULTS = 20
+# Telegram's limit for a photo caption, in UTF-16 units.
+MAX_CAPTION = 1024
 CONTENT = ("texts", "buttons", "audience")
 # A mini-app button signs the student in, so only 21ID pages may receive one.
 WEB_APP_HOST = "app.21id.uz"
@@ -123,6 +127,39 @@ def clean_texts(texts):
     return {k: result[k] for k in LANGS if k in result}
 
 
+def fits_caption(texts):
+    if any(len(v.encode("utf-16-le")) // 2 > MAX_CAPTION for v in texts.values()):
+        raise Problem(
+            422, "caption_too_long", "With an image, write at most 1024 characters"
+        )
+
+
+def editable(row, request):
+    """What was sent stays as sent; a default message changes for later students."""
+    if row["status"] != "draft" and (
+        not row["is_default"] or row["status"] in ("sending", "archived")
+    ):
+        raise problem(409, "already_sent", "A sent message cannot change")
+    if row["is_default"]:
+        sessions.require_recent(request)
+
+
+def revise(db, row, revision, update):
+    """Apply a change to the message exactly as the admin saw it."""
+    update["$inc"] = {"revision": 1}
+    if not db.broadcasts.update_one(
+        {
+            "_id": row["_id"],
+            "revision": revision,
+            "status": row["status"],
+            # Turning a default on does not bump the revision.
+            "is_default": row["is_default"],
+        },
+        update,
+    ).matched_count:
+        raise revision_changed()
+
+
 def clean_audience(db, audience: Audience):
     campuses, unknown = campus_names(db, audience.campuses)
     if unknown:
@@ -155,6 +192,7 @@ def view(row, names):
             )
         },
         "buttons": buttons_of(row),
+        "image": row.get("image"),
         "created_by": names.get(row["created_by"], ""),
     }
 
@@ -213,6 +251,7 @@ def create(payload: Draft, request: Request):
             "title": payload.title,
             "texts": clean_texts(payload.texts),
             "buttons": stored(payload.buttons),
+            "image": None,
             "audience": clean_audience(db, payload.audience),
             "is_default": False,
             "default_since": None,
@@ -252,29 +291,15 @@ def change(key: UUID, payload: Change, request: Request):
     if payload.audience is not None:
         values["audience"] = clean_audience(db, payload.audience)
     if set(values) & set(CONTENT):
-        # What was sent stays as sent; a default message changes for later students.
-        if row["status"] != "draft" and (
-            not row["is_default"] or row["status"] in ("sending", "archived")
-        ):
-            raise problem(409, "already_sent", "A sent message cannot change")
-        if row["is_default"]:
-            sessions.require_recent(request)
-    update: dict = {"$set": values, "$inc": {"revision": 1}}
+        editable(row, request)
+    if "texts" in values and row.get("image"):
+        fits_caption(values["texts"])
+    update: dict = {"$set": values}
     # Saving a message from before button rows moves it to them.
     if row.get("button") and (row["status"] == "draft" or "buttons" in values):
         values.setdefault("buttons", buttons_of(row))
         update["$unset"] = {"button": ""}
-    if not db.broadcasts.update_one(
-        {
-            "_id": row["_id"],
-            "revision": payload.revision,
-            "status": row["status"],
-            # Turning a default on does not bump the revision.
-            "is_default": row["is_default"],
-        },
-        update,
-    ).matched_count:
-        raise revision_changed()
+    revise(db, row, payload.revision, update)
     audit(state, actor, "broadcast.update", key, fields=sorted(values))
     return one(db, key)
 
@@ -287,7 +312,58 @@ def delete(key: UUID, request: Request):
     ).deleted_count:
         broadcast(state.db, key)
         raise problem(409, "not_a_draft", "Only unused drafts can be deleted")
+    state.db.broadcast_images.delete_one({"_id": str(key)})
     audit(state, actor, "broadcast.delete", key)
+
+
+@router.put("/{key}/image")
+def put_image(
+    key: UUID,
+    request: Request,
+    file: Annotated[UploadFile, File()],
+    revision: Annotated[int, Form()],
+):
+    state, actor = operator(request)
+    db = state.db
+    row = broadcast(db, key)
+    editable(row, request)
+    fits_caption(row["texts"])
+    data, width, height = message_image(file.file.read(MESSAGE_UPLOAD_BYTES + 1))
+    image = {"sha256": sha256(data).hexdigest(), "width": width, "height": height}
+    # The revision is claimed first, so a stale request never replaces the picture.
+    revise(db, row, revision, {"$set": {"image": image}})
+    db.broadcast_images.replace_one(
+        {"_id": row["_id"]},
+        {"data": data, **image, "created_at": now()},
+        upsert=True,
+    )
+    audit(state, actor, "broadcast.image", key, sha256=image["sha256"])
+    return one(db, key)
+
+
+@router.get("/{key}/image", response_class=Response)
+def get_image(key: UUID, request: Request):
+    state, _ = operator(request)
+    stored_image = state.db.broadcast_images.find_one({"_id": str(key)})
+    if not stored_image:
+        raise problem(404, "image_not_found", "This message has no image")
+    return Response(
+        bytes(stored_image["data"]),
+        media_type="image/jpeg",
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"},
+    )
+
+
+@router.delete("/{key}/image")
+def delete_image(key: UUID, revision: int, request: Request):
+    state, actor = operator(request)
+    db = state.db
+    row = broadcast(db, key)
+    editable(row, request)
+    revise(db, row, revision, {"$set": {"image": None}})
+    db.broadcast_images.delete_one({"_id": row["_id"]})
+    audit(state, actor, "broadcast.image_delete", key)
+    return one(db, key)
 
 
 class CountRequest(Input):

@@ -292,6 +292,7 @@ INVENTORY = {
         "delete", "Legacy notification requests", ids=("sender_id", "recipient_id")
     ),
     "broadcasts": entry("keep", "Announcements to students", refs=("created_by",)),
+    "broadcast_images": entry("keep", "Pictures of announcements"),
     "broadcast_deliveries": entry("delete", "Who got what", ids=("user_id",)),
     "broadcast_dismissals": entry("delete", "Dismissed notices", ids=("user_id",)),
     "broadcast_tests": entry("delete", "Test sends", ids=("user_id",)),

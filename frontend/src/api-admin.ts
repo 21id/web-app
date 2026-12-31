@@ -142,6 +142,7 @@ export type Broadcast = {
   title: string
   texts: Texts
   buttons: MessageButton[][]
+  image?: { sha256: string; width: number; height: number } | null
   audience: Audience
   is_default: boolean
   position: number | null
