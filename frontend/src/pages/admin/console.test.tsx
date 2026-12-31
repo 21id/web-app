@@ -58,7 +58,7 @@ beforeEach(() => {
     const body = options.body ? JSON.parse(options.body) : undefined
     calls.push({ path, method: options.method, body })
     if (path === '/admin/students/facets') return respond(200, facets)
-    if (path.endsWith('/audience-count')) return respond(200, { count: 42, blocked: 0 })
+    if (path.endsWith('/audience-count')) return respond(200, { total: 42, telegram: 40, email: 0, portal_only: 2 })
     if (path.endsWith('/send')) return respond(200, stored = { ...stored, status: 'sent' })
     if (path.endsWith('/default')) return respond(200, stored = { ...stored, is_default: body.is_default })
     if (path === '/admin/broadcasts/m1') return respond(200, options.method === 'PATCH' ? (stored = { ...stored, ...body, revision: 4 }) : stored)

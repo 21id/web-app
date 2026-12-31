@@ -1,0 +1,14 @@
+.app-history { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.app-history > li { display: grid; gap: 4px; min-width: 0; padding-inline-start: 14px; border-inline-start: 3px solid var(--line); overflow-wrap: anywhere; }
+.app-history > li[data-refused] { border-color: var(--danger); }
+.app-history p { margin: 0; }
+.app-history .manage-diff { margin: 2px 0 0; }
+.app-history dd > strong, .app-history dd > s { white-space: pre-wrap; }
+.special-switches { list-style: none; margin: 0; padding: 0; display: grid; }
+.special-switches li { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; min-height: 44px; padding-block: 12px; }
+.special-switches li + li { border-top: 1px solid var(--line); }
+.special-switches li > span { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.special-switches small { color: var(--muted); }
+.special-switches .switch { flex: none; }
+.data-table .permission-name { display: grid; gap: 2px; min-width: 0; }
+.data-table .permission-name code { font-size: .74rem; color: var(--muted); overflow-wrap: anywhere; }

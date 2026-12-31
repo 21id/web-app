@@ -2,31 +2,33 @@ import { useEffect, useState } from 'react'
 import { ImagePlus, Send, Trash2, X } from 'lucide-react'
 import { api } from '../../api'
 import { isMiniAppHost, messageLangs } from '../../api-admin'
-import type { Audience, AudienceCount, Broadcast, MessageButton, MessageLang, StudentFacets, Texts } from '../../api-admin'
+import type { Audience, AudienceCount, Broadcast, DeliveryClass, MessageButton, MessageLang, StudentFacets, Texts } from '../../api-admin'
 import { Button, Checkbox, Dialog, Panel } from '../../components/ui'
 import { localeNames, useT } from '../../i18n'
 import { useConfirm } from '../../components/use-confirm'
 import { ButtonBuilder } from './button-builder'
-import { AudiencePicker, TelegramPreview, useAudienceSummary } from './message-parts'
+import { AudiencePicker, ClassPicker, Reach, TelegramPreview, className, useAudienceSummary } from './message-parts'
 import { MessageStatus } from './messages'
 import { Failure, Loaded, useAction, useResource } from './shared'
 
 const textLimit = 3500
 /** Telegram's limit for a photo caption, counted like `String.length`. */
 const captionLimit = 1024
+/** Why everyone must get an essential message, as the server asks for it. */
+const reasonLength = 10
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp']
 const imageBytes = 10 * 1024 * 1024
 const tabNames: Record<MessageLang, string> = { en: 'EN', ru: 'RU', uz: 'UZ', uz_new: 'UZ new', tg: 'TG' }
 const length = (text: string) => [...text].length
 
-type Draft = { title: string; texts: Texts; buttons: MessageButton[][]; audience: Audience }
-const empty: Draft = { title: '', texts: {}, buttons: [], audience: { campuses: [], waves: [], parallels: [] } }
-const draftOf = (row: Broadcast): Draft => ({ title: row.title, texts: row.texts, buttons: row.buttons, audience: row.audience })
+type Draft = { title: string; texts: Texts; buttons: MessageButton[][]; audience: Audience; delivery_class: DeliveryClass }
+const empty: Draft = { title: '', texts: {}, buttons: [], audience: { campuses: [], waves: [], parallels: [] }, delivery_class: 'optional' }
+const draftOf = (row: Broadcast): Draft => ({ title: row.title, texts: row.texts, buttons: row.buttons, audience: row.audience, delivery_class: row.delivery_class ?? 'optional' })
 
 const filled = (values: Texts) => Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.trim()]).filter(([, value]) => value)) as Texts
 const buttonsOf = (draft: Draft) => draft.buttons.map(row => row.map(({ type, url, labels, style, icon_custom_emoji_id: icon }): MessageButton => (
   { type, url: url.trim(), labels: filled(labels), ...(style ? { style } : {}), ...(icon?.trim() ? { icon_custom_emoji_id: icon.trim() } : {}) })))
-const bodyOf = (draft: Draft) => ({ title: draft.title.trim(), texts: filled(draft.texts), buttons: buttonsOf(draft), audience: draft.audience })
+const bodyOf = (draft: Draft) => ({ title: draft.title.trim(), texts: filled(draft.texts), buttons: buttonsOf(draft), audience: draft.audience, delivery_class: draft.delivery_class })
 
 const linkPattern = /^https:\/\/[^\s#<>"\\]+$/
 const hostOf = (url: string) => { try { return new URL(url).hostname } catch { return '' } }
@@ -68,20 +70,23 @@ function Editor({ account, initial }: { account: string; initial?: Broadcast }) 
   const [counted, setCounted] = useState<{ key: string; value: AudienceCount }>()
   const [confirm, setConfirm] = useState<{ row: Broadcast; count: AudienceCount }>()
   const [sentToMe, setSentToMe] = useState(false)
+  const [reason, setReason] = useState('')
   const action = useAction()
   const facets = useResource<StudentFacets>('/admin/students/facets', account)
 
   const status = row?.status ?? 'draft'
   // A sent default message can still change for later students.
   const editable = status === 'draft' || Boolean(row?.is_default && status !== 'sending' && status !== 'archived')
-  const audienceKey = JSON.stringify(draft.audience)
+  const essential = draft.delivery_class === 'essential'
+  // The stored class is counted unless the one on screen may differ from it.
+  const audienceKey = JSON.stringify({ audience: draft.audience, ...(essential || row?.delivery_class === 'essential' ? { delivery_class: draft.delivery_class } : {}) })
   const id = row?.id
 
   useEffect(() => {
     if (!id || status === 'sending') return
     let active = true
     const timer = setTimeout(() => {
-      void api<AudienceCount>(`/admin/broadcasts/${id}/audience-count`, 'POST', { audience: JSON.parse(audienceKey) }, account)
+      void api<AudienceCount>(`/admin/broadcasts/${id}/audience-count`, 'POST', JSON.parse(audienceKey), account)
         .then(value => { if (active) setCounted({ key: audienceKey, value }) }, () => undefined)
     }, 250)
     return () => { active = false; clearTimeout(timer) }
@@ -131,8 +136,8 @@ function Editor({ account, initial }: { account: string; initial?: Broadcast }) 
       setPicked(undefined)
     }
     if (!saved) {
-      const body = bodyOf(draft)
-      keep(await api<Broadcast>('/admin/broadcasts', 'POST', { ...body, buttons: body.buttons.length ? body.buttons : undefined }, account))
+      const { delivery_class: kind, ...body } = bodyOf(draft)
+      keep(await api<Broadcast>('/admin/broadcasts', 'POST', { ...body, buttons: body.buttons.length ? body.buttons : undefined, ...(kind === 'essential' ? { delivery_class: kind } : {}) }, account))
       history.replaceState(history.state, '', `/admin/messages/${saved!.id}`)
     } else {
       const changes = changesOf(saved, draft)
@@ -159,13 +164,14 @@ function Editor({ account, initial }: { account: string; initial?: Broadcast }) 
       return
     }
     const count = await api<AudienceCount>(`/admin/broadcasts/${saved.id}/audience-count`, 'POST', { audience: saved.audience }, account)
+    setReason('')
     setConfirm({ row: saved, count })
   })
 
   const deliver = () => void action.run(async () => {
     const target = confirm!.row
     if (sendNow) {
-      setRow(await api<Broadcast>(`/admin/broadcasts/${target.id}/send`, 'POST', { revision: target.revision }, account))
+      setRow(await api<Broadcast>(`/admin/broadcasts/${target.id}/send`, 'POST', { revision: target.revision, ...(essential ? { reason: reason.trim() } : {}) }, account))
       setSendNow(false)
     }
     if (forNew !== target.is_default) await setDefault(target.id, forNew)
@@ -173,7 +179,7 @@ function Editor({ account, initial }: { account: string; initial?: Broadcast }) 
   })
 
   const current = counted?.key === audienceKey ? counted.value : undefined
-  const progress = row && row.counts.total ? Math.round((row.counts.total - Math.max(0, row.counts.total - row.counts.delivered - row.counts.failed - row.counts.blocked)) / row.counts.total * 100) : 0
+  const progress = row && row.counts.total ? Math.round((row.counts.total - Math.max(0, row.counts.total - row.counts.delivered - row.counts.failed - row.counts.blocked - (row.counts.emailed ?? 0))) / row.counts.total * 100) : 0
 
   return <div className="editor">
     <div className="editor-main">
@@ -185,6 +191,7 @@ function Editor({ account, initial }: { account: string; initial?: Broadcast }) 
           <div><dt>{t('Delivered')}</dt><dd>{row.counts.delivered}</dd></div>
           <div><dt>{t('Failed')}</dt><dd>{row.counts.failed}</dd></div>
           <div><dt>{t('Blocked the bot')}</dt><dd>{row.counts.blocked}</dd></div>
+          {essential && <div><dt>{t('Emailed')}</dt><dd>{row.counts.emailed ?? 0}</dd></div>}
         </dl>
         {status === 'sending' && <div><Button variant="danger" icon={X} onClick={() => confirmation.ask(t('Cancel sending? Messages already delivered stay; everyone still waiting gets nothing.'), () => { void action.run(async () => setRow(await api<Broadcast>(`/admin/broadcasts/${id}/cancel`, 'POST', undefined, account))) })}>{t('Cancel sending')}</Button></div>}
       </Panel>}
@@ -219,6 +226,7 @@ function Editor({ account, initial }: { account: string; initial?: Broadcast }) 
         <ButtonBuilder account={account} rows={draft.buttons} lang={lang} disabled={!editable} change={buttons => set({ buttons })} />
       </Panel>
       <Panel title={t('Audience')}>
+        <ClassPicker value={draft.delivery_class} disabled={!editable} welcome={row?.is_default || forNew} change={value => set({ delivery_class: value })} />
         {facets.error !== undefined && <Failure error={facets.error} retry={facets.reload} />}
         <AudiencePicker audience={draft.audience} facets={facets.data} disabled={!editable} change={audience => set({ audience })} />
       </Panel>
@@ -227,10 +235,11 @@ function Editor({ account, initial }: { account: string; initial?: Broadcast }) 
       <Panel title={t('Preview')}><TelegramPreview image={image} texts={draft.texts} buttons={draft.buttons} lang={lang} /></Panel>
       <Panel title={t('Delivery options')}>
         {status !== 'sending' && <p className="live-count" role="status">{!id ? t('Save the draft to count the recipients.')
-          : !current ? t('Counting…') : <><strong>{current.count}</strong> {t('students match now')}{current.blocked > 0 && <small>{t('{count} of them blocked the bot', { count: current.blocked })}</small>}</>}</p>}
+          : !current ? t('Counting…') : <><strong>{current.total}</strong> {t('students match now')}</>}</p>}
+        {status !== 'sending' && current && <Reach count={current} />}
         <div className="switches">
           <Checkbox role="switch" checked={sendNow} disabled={status !== 'draft'} onChange={event => setSendNow(event.target.checked)}>{t('Send to current students now')}</Checkbox>
-          <Checkbox role="switch" checked={forNew} disabled={status === 'archived'} onChange={event => setForNew(event.target.checked)}>{t('Show to new students when they join')}</Checkbox>
+          <Checkbox role="switch" checked={forNew} disabled={status === 'archived' || essential} onChange={event => setForNew(event.target.checked)}>{t('Show to new students when they join')}</Checkbox>
         </div>
         {problems.length > 0 && <ul className="problems">{problems.map(text => <li key={text}>{t(text)}</li>)}</ul>}
         <div className="editor-actions">
@@ -255,16 +264,19 @@ function Editor({ account, initial }: { account: string; initial?: Broadcast }) 
     {confirm && <Dialog title={t(sendNow ? 'Send this message?' : 'Turn on for new students?')} close={() => setConfirm(undefined)}>
       <p className="confirm-title">{confirm.row.title}</p>
       <dl className="management-pairs">
-        {sendNow && <div><dt>{t('Recipients now')}</dt><dd><strong>{confirm.count.count}</strong></dd></div>}
+        {sendNow && <div><dt>{t('Recipients now')}</dt><dd><strong>{confirm.count.total}</strong></dd></div>}
+        <div><dt>{t('Kind of message')}</dt><dd>{t(className(draft.delivery_class))}</dd></div>
         <div><dt>{t('Audience')}</dt><dd>{summary(confirm.row.audience)}</dd></div>
         <div><dt>{t('Languages')}</dt><dd>{Object.keys(confirm.row.texts).map(key => tabNames[key as MessageLang]).join(', ')}</dd></div>
         <div><dt>{t('New students')}</dt><dd>{t(forNew ? 'Also get it when they join' : 'Do not get it')}</dd></div>
       </dl>
+      {sendNow && <Reach count={confirm.count} />}
+      {sendNow && essential && <div className="form"><label>{t('Why must everyone get this? At least 10 characters.')}<textarea rows={2} maxLength={240} value={reason} onChange={event => setReason(event.target.value)} /></label></div>}
       <p className="muted">{t('This needs a sign-in from the last few minutes. A sent message cannot be changed or sent again.')}</p>
       {action.error !== undefined && <Failure error={action.error} />}
       <div className="dialog-actions">
         <Button onClick={() => setConfirm(undefined)}>{t('Back')}</Button>
-        <Button variant="primary" disabled={action.busy || (sendNow && !confirm.count.count)} onClick={deliver}>{sendNow ? t('Send to {count} students', { count: confirm.count.count }) : t('Turn on')}</Button>
+        <Button variant="primary" disabled={action.busy || (sendNow && (!confirm.count.total || (essential && reason.trim().length < reasonLength)))} onClick={deliver}>{sendNow ? t('Send to {count} students', { count: confirm.count.total }) : t('Turn on')}</Button>
       </div>
     </Dialog>}
   </div>

@@ -5,6 +5,7 @@ import { apiPath, followSync, readQuery, studentFilterKeys, writeQuery } from '.
 import type { CursorPage, Snapshot, StudentDetails, StudentFacets, StudentRow, SyncJob } from '../../api-admin'
 import { Avatar, Button, Empty, Panel } from '../../components/ui'
 import { useT } from '../../i18n'
+import { staffLabels } from '../../locales/staff'
 import { useConfirm } from '../../components/use-confirm'
 import { StudentActivity, StudentSignIns } from './sign-ins'
 import { EditProfile, StudentControls } from './student-edit'
@@ -70,7 +71,7 @@ export function Students({ account }: { account: string }) {
         <tbody>{page.items.map(row => <tr key={row.id}>
           <td data-label={t('Student')}><a className="row-link" href={`/admin/students/${encodeURIComponent(row.id)}${back ? '?' + new URLSearchParams({ back }) : ''}`}>
             <Avatar nickname={row.nickname} />
-            <span><span>{row.nickname} {row.verified && <BadgeCheck size={15} aria-label={t('Verified')} />}</span><small>{[row.name, row.surname].filter(Boolean).join(' ')}</small></span>
+            <span><span>{row.nickname} {row.verified && <BadgeCheck size={15} aria-label={t('Verified')} />}</span><small>{[[row.name, row.surname].filter(Boolean).join(' '), row.account_type && t(staffLabels[row.account_type])].filter(Boolean).join(' · ')}</small></span>
           </a></td>
           <td data-label={t('Campus')}>{row.campus || '—'}</td>
           <td data-label={t('Wave')}>{row.wave || '—'}</td>
@@ -200,7 +201,7 @@ export function StudentPage({ account, id }: { account: string; id: string }) {
     <Loaded resource={resource}>{student => <>
       <header className="student-head">
         {student.photo ? <Avatar url={student.photo} nickname={student.nickname} /> : <Avatar nickname={student.nickname} />}
-        <div><h2>{student.nickname}</h2><p>{[[student.name, student.surname].filter(Boolean).join(' '), student.campus, student.wave].filter(Boolean).join(' · ')}</p></div>
+        <div><h2>{student.nickname}</h2><p>{[[student.name, student.surname].filter(Boolean).join(' '), student.account_type && t(staffLabels[student.account_type]), student.campus, student.wave].filter(Boolean).join(' · ')}</p></div>
         <span className={student.verified ? 'chip verified' : 'chip'}>{student.verified ? t('Verified') : t('Not verified')}</span>
       </header>
       <nav ref={nav} className="section-nav" aria-label={t('Student')}>
@@ -227,7 +228,7 @@ export function StudentPage({ account, id }: { account: string; id: string }) {
           {student.migration && <p><strong>{t('Migration pending')}</strong></p>}
           {student.pending.map(row => <p key={row.expires_at}>{t('{method} pending until {time}', { method: row.method, time: when(row.expires_at) })}</p>)}
         </Panel>
-        <PlatformSync key={student.id} account={account} student={student} done={resource.reload} />
+        {!student.account_type && <PlatformSync key={student.id} account={account} student={student} done={resource.reload} />}
         <EditProfile account={account} student={student} done={resource.reload} />
         <StudentControls account={account} student={student} done={resource.reload} />
         <StudentActions account={account} student={student} done={resource.reload} />

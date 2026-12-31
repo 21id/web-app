@@ -24,6 +24,7 @@ export type Counts = Partial<Record<'card_applications' | 'apps' | 'app_changes'
 export type StudentRow = {
   id: string
   nickname: string
+  account_type?: 'adm' | 'sup' | null
   name: string
   surname: string
   verified: boolean
@@ -64,7 +65,6 @@ export type StudentFacets = { campuses: Count[]; waves: (Count & { campus: strin
 
 export const studentFilterKeys = ['q', 'campus', 'wave', 'parallel', 'tribe', 'status', 'telegram', 'passkey', 'face', 'card', 'owner', 'community', 'registered_from', 'registered_to'] as const
 export const registryFilterKeys = ['kind', 'q', 'status', 'campus', 'wave', 'parallel', 'tribe', 'created_from', 'created_to', 'offset'] as const
-export const appFilterKeys = ['status', 'q', 'owner', 'reviewed', 'created_from', 'created_to'] as const
 export const auditFilterKeys = ['actor', 'subject', 'action', 'service', 'from', 'to'] as const
 
 /** Filters and the cursor trail live in the address bar, so a reload or a shared link shows the same page. */
@@ -137,7 +137,9 @@ export type InvitationMail = { id: string; subject: string; status: 'queued' | '
 export type Invitation = { status: 'none' | 'active' | 'expired' | 'accepted'; expires_at?: string; inviter?: string; messages: InvitationMail[] }
 export type SignInCode = { purpose: 'migration' | 'registration' | 'mass_invite' | 'website_sign_in' | 'sso_sign_in'; code?: string; hashed?: boolean; expires_at: string }
 export type BroadcastStatus = 'draft' | 'sending' | 'sent' | 'canceled' | 'archived'
+export type DeliveryClass = 'optional' | 'essential'
 export type Broadcast = {
+  delivery_class?: DeliveryClass
   id: string
   title: string
   texts: Texts
@@ -152,9 +154,10 @@ export type Broadcast = {
   started_at: string | null
   finished_at: string | null
   revision: number
-  counts: { total: number; delivered: number; failed: number; blocked: number }
+  counts: { total: number; delivered: number; failed: number; blocked: number; emailed?: number }
 }
-export type AudienceCount = { count: number; blocked: number }
+/** Who a message reaches: by Telegram, by email (essential only), or only as a portal notice. */
+export type AudienceCount = { total: number; telegram: number; email: number; portal_only: number }
 
 /** Same fallback as the server: the other Uzbek alphabet, ru for tg, then English, then any. */
 export function pickText(values: Texts, lang: MessageLang) {

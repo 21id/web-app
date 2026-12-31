@@ -14,7 +14,9 @@ describe('management routing', () => {
     expect(route('/communities/manage')).toEqual({ area: 'owner', page: 'communities', id: undefined })
     expect(route('/communities/group')).toEqual({ area: 'owner', page: 'communities', id: 'group' })
     expect(route('/admin/apps/app')).toEqual({ area: 'admin', page: 'apps', id: 'app' })
-    expect(route('/admin/apps/mini')).toEqual({ area: 'admin', page: 'mini-apps' })
+    expect(route('/admin/apps/review?kind=widget')).toEqual({ area: 'admin', page: 'app-review' })
+    expect(route('/admin/apps/catalogue')).toEqual({ area: 'admin', page: 'catalogue' })
+    expect(route('/admin/settings/staff')).toEqual({ area: 'admin', page: 'staff' })
     expect(route('/admin/communities/group')).toEqual({ area: 'admin', page: 'communities', id: 'group' })
     expect(route('/admin/students/abc')).toEqual({ area: 'admin', page: 'student', id: 'abc' })
     expect(route('/admin/cards/setup')).toEqual({ area: 'admin', page: 'card-setup' })
@@ -32,6 +34,19 @@ describe('management routing', () => {
     expect(route('/admin', true)).toEqual({ area: 'admin', page: 'overview' })
     expect(route('/admin?section=audit', true)).toEqual({ area: 'admin', page: 'audit', redirect: '/admin/settings/audit' })
     expect(route('/admin?section=apps', true)).toEqual({ area: 'admin', page: 'apps', redirect: '/admin/apps' })
+  })
+
+  it.each([
+    ['/admin/settings', 'app-review', '/admin/apps/review?kind=template'],
+    ['/admin/apps?status=changes', 'app-review', '/admin/apps/review?kind=app_change'],
+    ['/admin/apps?status=actions', 'app-review', '/admin/apps/review?kind=action'],
+    ['/admin/apps/mini', 'app-review', '/admin/apps/review'],
+    ['/admin/apps/mini?status=approved', 'catalogue', '/admin/apps/catalogue'],
+    ['/admin/apps/mini?status=rejected', 'apps', '/admin/apps?type=mini'],
+    ['/admin/apps/widgets', 'app-review', '/admin/apps/review?kind=widget'],
+    ['/admin/apps/widgets?status=draft', 'apps', '/admin/apps?type=widgets'],
+  ])('sends the old address %s to where it is now', (old, page, redirect) => {
+    expect(route(old, true)).toEqual({ area: 'admin', page, redirect })
   })
 
   it('preserves legacy bookmarks in the signed-in account’s scope', () => {

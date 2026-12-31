@@ -5,7 +5,7 @@ import type { Blocker, BlockerItem, Deletion } from '../api-deletion'
 import { formatDate } from '../dates'
 import { useLocale, useT } from '../i18n'
 import { LoadState, useResource } from '../pages/developer-ui'
-import { EmailCode } from './email-code'
+import { EmailCode, hasSchoolEmail } from './email-code'
 import { Button, Dialog, ErrorMessage } from './ui'
 import { useConfirm } from './use-confirm'
 
@@ -68,6 +68,7 @@ export function DeleteAccount({ account, changed, close }: { account: string; ch
   const [mailing, setMailing] = useState(false)
   const result = useRef<Deletion>(undefined)
   const deletion = state.data
+  const staff = Boolean(deletion) && !hasSchoolEmail(deletion!.nickname)
   const matches = Boolean(deletion) && typed.trim().toLowerCase() === deletion!.nickname.toLowerCase()
 
   async function run(work: () => Promise<void>) {
@@ -94,7 +95,7 @@ export function DeleteAccount({ account, changed, close }: { account: string; ch
   const schedule = () => run(async () => { done(await api<Deletion>('/me/deletion', 'POST', { confirm: typed.trim(), immediately: false }, account)) })
 
   return <Dialog title={t('Delete account')} className="delete-account" close={close}>
-    <p>{t('Deletes your 21ID account and the data you gave 21ID. Your School 21 record (nickname, campus, wave) stays, because it is open data.')}</p>
+    <p>{staff ? t('Deletes your 21ID account and the data you gave 21ID.') : t('Deletes your 21ID account and the data you gave 21ID. Your School 21 record (nickname, campus, wave) stays, because it is open data.')}</p>
     <p>{t('Face ID is erased and apps and terminals are locked at once. Everything else is erased after 7 days; until then you can sign in and cancel.')}</p>
     <p className="muted">{t('Records of card orders and payments (amounts, dates and payment numbers) are kept without your name; how long is not set.')}</p>
     <p className="muted">{t('Data already given to apps you connected stays with them; ask each app to delete it.')}</p>
@@ -128,7 +129,7 @@ export function DeleteAccount({ account, changed, close }: { account: string; ch
         <label>{t('Type your nickname {nickname} to confirm', { nickname: deletion.nickname })}<input value={typed} autoComplete="off" autoCapitalize="none" spellCheck={false} onChange={event => setTyped(event.target.value)} /></label>
         <div className="dialog-actions">
           <Button onClick={close}>{t('Cancel')}</Button>
-          <Button variant="danger" disabled={busy || !matches} onClick={() => confirm.ask(t('Delete now cannot be undone.'), () => setMailing(true))}>{t('Delete now')}</Button>
+          {!staff && <Button variant="danger" disabled={busy || !matches} onClick={() => confirm.ask(t('Delete now cannot be undone.'), () => setMailing(true))}>{t('Delete now')}</Button>}
           <Button type="submit" variant="danger" disabled={busy || !matches}>{t('Delete in 7 days')}</Button>
         </div>
       </form>}

@@ -42,10 +42,10 @@ const adminLinks: NavLink[] = [
   { href: '/admin/cards', text: 'Cards', icon: CreditCard },
   { href: '/admin/apps', text: 'Applications', icon: AppWindow },
   { href: '/admin/communities', text: 'Communities', icon: Users },
-  { href: '/admin/settings', text: 'Settings', icon: ShieldCheck },
+  { href: '/admin/settings/reports', text: 'Settings', icon: ShieldCheck },
 ]
 
-const adminSection = (path: string) => path === '/admin' ? '/admin' : path === '/admin/sign-ins' ? '/admin/students' : adminLinks.find(item => item.href !== '/admin' && path.startsWith(item.href))?.href
+const adminSection = (path: string) => path === '/admin' ? '/admin' : path === '/admin/sign-ins' ? '/admin/students' : path.startsWith('/admin/settings/') ? '/admin/settings/reports' : path === '/admin/settings' ? '/admin/apps' : adminLinks.find(item => item.href !== '/admin' && path.startsWith(item.href))?.href
 
 const adminLink = { href: '/admin', text: 'Administration', icon: ShieldCheck }
 
@@ -66,6 +66,8 @@ export function ThemeSwitch() {
 export function AccountNavigation({ path, student, signOut }: { path: string; student: Student; signOut?: () => void }) {
   const t = useT()
   const [moreOpen, setMoreOpen] = useState(false)
+  // Staff accounts have no student card.
+  const links = student.account_type ? mainLinks.filter(({ href }) => href !== '/card') : mainLinks
   // An app offered to this student waits under Settings; without an answer there is simply no badge.
   const [offers, setOffers] = useState(0)
   useEffect(() => {
@@ -80,7 +82,7 @@ export function AccountNavigation({ path, student, signOut }: { path: string; st
     : path === '/physical' || path.startsWith('/physical/') ? '/card'
     : path === '/widgets' ? '/'
     : path === '/communities' || path.startsWith('/students/') ? '/search' : path
-  const active = [...mainLinks, ...accountLinks].sort((a, b) => b.href.length - a.href.length).find(({ href }) => navPath === href || href !== '/' && navPath.startsWith(href + '/'))?.href ?? navPath
+  const active = [...links, ...accountLinks].sort((a, b) => b.href.length - a.href.length).find(({ href }) => navPath === href || href !== '/' && navPath.startsWith(href + '/'))?.href ?? navPath
   const onMorePage = accountLinks.some(({ href }) => href === active)
   const link = ({ href, text, icon: Icon }: NavLink) => <a key={href} href={target(href)} aria-current={href === active ? 'page' : undefined}><Icon size={19} aria-hidden />{t(text)}{badge(href)}</a>
 
@@ -93,7 +95,7 @@ export function AccountNavigation({ path, student, signOut }: { path: string; st
           <p className="nav-group-title">{t('Administration')}</p>
           <SearchButton />
           {adminLinks.map(item => <a key={item.href} href={item.href} aria-current={adminSection(path) === item.href ? 'page' : undefined}><item.icon size={19} aria-hidden />{t(item.text)}</a>)}
-        </> : mainLinks.map(link)}
+        </> : links.map(link)}
         {!admin && groups.map(group => <div className="nav-group" role="group" aria-label={t(group.title)} key={group.title}>
           <p className="nav-group-title" aria-hidden>{t(group.title)}</p>
           {group.links.map(link)}
@@ -113,7 +115,7 @@ export function AccountNavigation({ path, student, signOut }: { path: string; st
       </span>
     </header>
     <nav className="mobile-nav glass" aria-label={t('Student account')}>
-      {mainLinks.map(({ href, text, short, icon: Icon }) => <a key={href} className="mobile-nav-item" style={{ minWidth: 0 }} href={href} aria-label={short ? t(text) : undefined} aria-current={href === active ? 'page' : undefined}>
+      {links.map(({ href, text, short, icon: Icon }) => <a key={href} className="mobile-nav-item" style={{ minWidth: 0 }} href={href} aria-label={short ? t(text) : undefined} aria-current={href === active ? 'page' : undefined}>
         <span className="mobile-nav-icon"><Icon size={20} aria-hidden /></span><span style={labelStyle}>{t(short ?? text)}</span>
       </a>)}
       <button className="mobile-nav-item" type="button" data-active={onMorePage} style={{ minWidth: 0 }} aria-haspopup="dialog" aria-expanded={moreOpen} aria-controls={moreOpen ? 'mobile-more' : undefined} onClick={() => setMoreOpen(true)}>

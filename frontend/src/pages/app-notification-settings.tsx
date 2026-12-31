@@ -1,23 +1,19 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { FormEvent } from 'react'
 import { MessageSquareText } from 'lucide-react'
 import { api } from '../api'
 import { errorText, messageLimits } from '../api-platform'
+import { ReviewState } from '../components/review-state'
+import { TemplateForm } from '../components/template-form'
+import type { Scalar, TemplateContent } from '../components/template-form'
 import { Button, ErrorMessage, Panel, Row, Switch } from '../components/ui'
 import { useT } from '../i18n'
 import { LoadState, useResource } from './developer-ui'
 
-type ScalarType = 'string' | 'integer' | 'number' | 'boolean'
-type Scalar = { type: ScalarType; max_length: number; minimum: number; maximum: number }
-type Template = { id: string; app_id: string; app_name?: string; text: string; fields: Record<string, Scalar>; status: 'pending' | 'approved' | 'rejected' | 'revoked' }
-const defaults = (): Scalar => ({ type: 'string', max_length: 200, minimum: -1000000, maximum: 1000000 })
-const hasControlCharacters = (text: string) => {
-  for (const character of text) {
-    const codePoint = character.codePointAt(0)!
-    if (codePoint < 32 && codePoint !== 10) return true
-  }
-  return false
+interface Template {
+  id: string; app_id: string; app_name?: string; text: string; fields: Record<string, Scalar>; status: 'pending' | 'approved' | 'rejected' | 'revoked'
+  created_at?: string | null; reviewed_at?: string | null; review_reason?: string | null; replaces?: string | null; created_by_admin?: boolean
 }
+const statusNames = { pending: 'Pending review', approved: 'Approved', rejected: 'Rejected', revoked: 'Approval withdrawn' }
 
 function Limits({ appId, account }: { appId: string; account: string }) {
   const t = useT()
@@ -32,16 +28,13 @@ function Limits({ appId, account }: { appId: string; account: string }) {
 
 export function AppNotificationSettings({ appId, account }: { appId: string; account: string }) {
   const t = useT()
-  const [text, setText] = useState('')
-  const [fields, setFields] = useState<Record<string, Scalar>>({})
+  /** The refused text being corrected; the review shows what changed in it. */
+  const [corrected, setCorrected] = useState<Template>()
   const [templates, setTemplates] = useState<Template[]>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(true)
-  const [samples, setSamples] = useState<Record<string, string>>({})
-  const names = [...new Set(Array.from(text.matchAll(/{{([A-Za-z_][A-Za-z0-9_]{0,39})}}/g), match => match[1]))]
   const path = `/apps/${encodeURIComponent(appId)}/notification-templates`
-  const invalid = /[{}]/.test(text.replace(/{{([A-Za-z_][A-Za-z0-9_]{0,39})}}/g, '')) || hasControlCharacters(text) || names.length > 30
   useEffect(() => {
     let active = true
     setLoading(true)
@@ -49,41 +42,27 @@ export function AppNotificationSettings({ appId, account }: { appId: string; acc
     void api<Template[]>(path, 'GET', undefined, account).then(rows => { if (active) setTemplates(rows) }).catch(error => { if (active) setError(errorText(error)) }).finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [path, account, t])
-  function update(name: string, patch: Partial<Scalar>) {
-    setFields(previous => ({ ...previous, [name]: { ...(previous[name] ?? defaults()), ...patch } }))
-  }
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (invalid || busy) return
+  async function submit(content: TemplateContent) {
     setBusy(true)
     setError('')
     try {
-      const row = await api<Template>(path, 'POST', { text, fields: Object.fromEntries(names.map(name => [name, fields[name] ?? defaults()])) }, account)
+      const row = await api<Template>(path, 'POST', { ...content, ...(corrected && { replaces: corrected.id }) }, account)
       setTemplates(previous => [row, ...previous])
-      setText('')
-      setFields({})
-      setSamples({})
-    } catch (error) { setError(errorText(error)) } finally { setBusy(false) }
+      setCorrected(undefined)
+      return true
+    } catch (error) {
+      setError(errorText(error))
+      return false
+    } finally {
+      setBusy(false)
+    }
   }
   return <Panel title={t('Application notifications')}>
     <p className="muted">{t('Submit plain-text templates for administrator approval. Use literal placeholders such as {example}; each placeholder has a typed value. Templates cannot contain HTML or executable expressions.', { example: '{{event_name}}' })}</p>
     <Limits appId={appId} account={account} />
     <p className="muted">{t('Up to five templates can wait for review at once.')}</p>
-    <form className="form" onSubmit={submit}>
-      <label>{t('Message template')}<textarea required maxLength={3000} rows={5} value={text} onChange={event => setText(event.target.value)} /></label>
-      {names.map(name => {
-        const field = fields[name] ?? defaults()
-        return <fieldset key={name}><legend>{name}</legend><div className="field-grid">
-          <label>{t('Value type')}<select value={field.type} onChange={event => update(name, { type: event.target.value as ScalarType })}>{(['string', 'integer', 'number', 'boolean'] as const).map(type => <option key={type}>{type}</option>)}</select></label>
-          {field.type === 'string' && <label>{t('Maximum characters')}<input required type="number" min={1} max={1000} value={field.max_length} onChange={event => update(name, { max_length: event.target.valueAsNumber })} /></label>}
-          {(field.type === 'integer' || field.type === 'number') && <><label>{t('Minimum')}<input required type="number" step="any" min={-1000000} max={field.maximum} value={field.minimum} onChange={event => update(name, { minimum: event.target.valueAsNumber })} /></label><label>{t('Maximum')}<input required type="number" step="any" min={field.minimum} max={1000000} value={field.maximum} onChange={event => update(name, { maximum: event.target.valueAsNumber })} /></label></>}
-          <label>{t('Preview value')}{field.type === 'boolean' ? <select value={samples[name] ?? 'false'} onChange={event => setSamples(previous => ({ ...previous, [name]: event.target.value }))}><option>false</option><option>true</option></select> : <input type={field.type === 'string' ? 'text' : 'number'} step={field.type === 'integer' ? 1 : 'any'} maxLength={field.type === 'string' ? field.max_length : undefined} min={field.minimum} max={field.maximum} value={samples[name] ?? ''} onChange={event => setSamples(previous => ({ ...previous, [name]: event.target.value }))} />}</label>
-        </div></fieldset>
-      })}
-      {text && <div><strong>{t('Plain-text preview')}</strong><pre tabIndex={0} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{text.replace(/{{([A-Za-z_][A-Za-z0-9_]{0,39})}}/g, (_, name: string) => samples[name] ?? (fields[name]?.type === 'boolean' ? 'false' : `[${name}]`))}</pre></div>}
-      {invalid && <ErrorMessage>{t('Use only literal {placeholder} placeholders, no other braces or control characters, and at most 30 fields.', { placeholder: '{{identifier}}' })}</ErrorMessage>}
-      <Button type="submit" variant="primary" disabled={busy || invalid}>{busy ? t('Submitting…') : t('Submit for approval')}</Button>
-    </form>
+    {corrected && <p className="notice" role="status">{t('You are correcting a refused text.')} <button type="button" className="text-button" onClick={() => setCorrected(undefined)}>{t('Write a new one instead')}</button></p>}
+    <TemplateForm key={corrected?.id ?? 'new'} start={corrected} busy={busy} label={t('Submit for approval')} submit={submit} />
     <ErrorMessage>{t(error)}</ErrorMessage>
     <h3>{t('Submitted templates')}</h3>
     <Button disabled={loading || busy} onClick={async () => {
@@ -91,7 +70,16 @@ export function AppNotificationSettings({ appId, account }: { appId: string; acc
       setError('')
       try { setTemplates(await api<Template[]>(path, 'GET', undefined, account)) } catch (error) { setError(errorText(error)) } finally { setLoading(false) }
     }}>{t('Refresh status')}</Button>
-    {loading ? <p role="status">{t('Loading templates…')}</p> : templates.length === 0 ? <p className="muted">{t('No submitted templates.')}</p> : <ul className="item-list">{templates.map(template => <li key={template.id}><span className={`chip ${template.status === 'approved' ? 'verified' : template.status === 'pending' ? '' : 'danger-chip'}`}>{t(template.status)}</span>{(template.status === 'rejected' || template.status === 'revoked') && <p className="muted">{t('This template cannot be sent. Submit a corrected one.')}</p>}<p>{t('Template UUID:')} <code>{template.id}</code></p><pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{template.text}</pre></li>)}</ul>}
+    {loading ? <p role="status">{t('Loading templates…')}</p> : templates.length === 0 ? <p className="muted">{t('No submitted templates.')}</p> : <ul className="item-list">{templates.map(template => <li key={template.id}>
+      <span className={`chip ${template.status === 'approved' ? 'verified' : template.status === 'pending' ? '' : 'danger-chip'}`}>{t(statusNames[template.status])}</span>
+      {template.created_by_admin && <span className="chip">{t('Written by an administrator')}</span>}
+      <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{template.text}</pre>
+      {(template.status === 'rejected' || template.status === 'revoked') && <p className="notice">{t(template.status === 'rejected' ? 'Rejected: {reason}' : 'Approval withdrawn: {reason}', { reason: template.review_reason || t('No reason given.') })}</p>}
+      {template.status === 'approved' && template.review_reason && <p>{t('Reason')}: {template.review_reason}</p>}
+      <ReviewState status={template.status} submitted={template.created_at} reviewed={template.reviewed_at} />
+      {(template.status === 'rejected' || template.status === 'revoked') && <Button disabled={busy} onClick={() => setCorrected(template)}>{t('Correct and send again')}</Button>}
+      <p>{t('Template UUID:')} <code>{template.id}</code></p>
+    </li>)}</ul>}
     <p className="muted">{t('With the “send messages” permission, send as the signed-in student: {call} with their access token.', { call: 'POST /api/v1/messages' })}</p>
     <details><summary>{t('Calling the notification API')}</summary><p>{t('After approval, call the endpoint from your server with an active application bearer token. A student who turned app messages off gets nothing: the answer is recipient_refused. Reuse the same idempotency UUID when retrying the same notification.')}</p><pre tabIndex={0} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{`POST /api/app-notifications/send\nAuthorization: Bearer <APPLICATION_TOKEN>\nContent-Type: application/json\n\n${JSON.stringify({ template_id: templates.find(template => template.status === 'approved')?.id ?? '<APPROVED_TEMPLATE_UUID>', recipient: '<SCHOOL_LOGIN>', values: Object.fromEntries(Object.entries(templates.find(template => template.status === 'approved')?.fields ?? {}).map(([name, field]) => [name, field.type === 'boolean' ? false : field.type === 'string' ? '<VALUE>' : field.minimum])), idempotency_key: '<NEW_UUID>' }, null, 2)}`}</pre><p className="muted">{t('Accepted response: {response}. Acceptance does not guarantee delivery. The values object must exactly match the approved template’s typed fields.', { response: '{"status":"accepted"}' })}</p></details>
   </Panel>

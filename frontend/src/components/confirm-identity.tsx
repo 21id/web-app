@@ -44,18 +44,19 @@ function ConfirmDialog({ student, finish }: { student: Student; finish: (confirm
   const [wrongAccount, setWrongAccount] = useState(false)
   const [busy, setBusy] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  const staff = Boolean(student.account_type)
   useEffect(() => {
     let active = true
     setError('')
     void api<{ methods: Method[] }>('/me/reauth', 'GET', undefined, student.id).then(row => {
       if (!active) return
       // Launch data of a Mini App is used up by opening it, and Telegram blocks the sign-in window there.
-      const possible = row.methods.filter(method => method === 'telegram' ? !window.Telegram?.WebApp?.initData : method !== 'passkey' || passkeysSupported())
+      const possible = row.methods.filter(method => method === 'telegram' ? !window.Telegram?.WebApp?.initData : method === 'passkey' ? passkeysSupported() : !staff)
       setMethods(possible)
-      setByEmail(possible.every(method => method === 'email'))
+      setByEmail(possible.length > 0 && possible.every(method => method === 'email'))
     }).catch((reason: Error) => { if (active) setError(reason.message) })
     return () => { active = false }
-  }, [student.id, attempt])
+  }, [student.id, staff, attempt])
 
   async function prove(work: () => Promise<unknown>) {
     setBusy(true)
@@ -81,6 +82,7 @@ function ConfirmDialog({ student, finish }: { student: Student; finish: (confirm
     {wrongAccount && <ErrorMessage>{t('That belongs to another account. Confirm as {name}.', { name: student.nickname })}</ErrorMessage>}
     <ErrorMessage>{error}</ErrorMessage>
     {!methods ? error ? <Button onClick={() => setAttempt(value => value + 1)}>{t('Try again')}</Button> : <p role="status" className="muted">{t('Loading…')}</p>
+      : !methods.length ? <p>{t('This account has no school email, so no code can be sent.')} {t('Open 21ID in a browser and confirm with Telegram or a passkey.')}</p>
       : byEmail ? <>
         <EmailCode nickname={student.nickname} start={() => api('/me/reauth/email/start', 'POST', undefined, student.id)}
           verify={(id, code) => api('/me/reauth/email/verify', 'POST', { id, code }, student.id)} complete={() => finish(true)} />
@@ -89,7 +91,7 @@ function ConfirmDialog({ student, finish }: { student: Student; finish: (confirm
       : <div className="signin-methods">
         {methods.includes('passkey') && <Button icon={Fingerprint} disabled={busy} onClick={() => { void passkey() }}>{t('Confirm with a passkey')}</Button>}
         {methods.includes('telegram') && <TelegramLogin label={t('Confirm with Telegram')} disabled={busy} signIn={user => prove(() => telegram(user))} />}
-        <Button icon={Mail} disabled={busy} onClick={() => { setError(''); setWrongAccount(false); setByEmail(true) }}>{t('Code by school email')}</Button>
+        {methods.includes('email') && <Button icon={Mail} disabled={busy} onClick={() => { setError(''); setWrongAccount(false); setByEmail(true) }}>{t('Code by school email')}</Button>}
       </div>}
   </Dialog>
 }

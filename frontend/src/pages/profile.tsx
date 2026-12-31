@@ -9,6 +9,7 @@ import type { Contacts, Visibility } from '../components/contacts-form'
 import { PhotoPicker } from '../components/photo-picker'
 import { Avatar, Button, Dialog, ErrorMessage, Heading, Panel, Row } from '../components/ui'
 import { useT } from '../i18n'
+import { staffLabels } from '../locales/staff'
 import { settingsHref } from '../settings-routes'
 import { PublicProfileManager } from './public-profile'
 import './profile.css'
@@ -65,14 +66,16 @@ export function ProfilePage({ student, save, reload, busy, error, faceAvailable,
   const fullName = [student.name, student.surname].filter(Boolean).join(' ')
   const [tribe, setTribe] = useState<{ name: string | null }>()
   const tribeName = tribe ? tribe.name : student.tribe_name
+  const staff = student.account_type
 
   useEffect(() => {
+    if (staff) return
     let active = true
     void api<{ membership: { id: string; name: string } | null }>('/school/tribes', 'GET', undefined, student.id)
       .then(result => { if (active) setTribe({ name: result.membership?.name ?? null }) })
       .catch(() => { /* Tribe lookup must not block the profile. */ })
     return () => { active = false }
-  }, [student.id])
+  }, [student.id, staff])
 
   async function update(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -92,24 +95,25 @@ export function ProfilePage({ student, save, reload, busy, error, faceAvailable,
           <button type="button" className="profile-photo" aria-label={t('Change photo')} onClick={() => setPhotoOpen(true)}>
             <Avatar url={student.photo_url} nickname={student.nickname} /><span aria-hidden><Camera size={15} /></span>
           </button>
-          <div><h2>{fullName || student.nickname}</h2><span className="muted">{student.nickname}</span><span className="chip verified"><BadgeCheck size={15} aria-hidden />{t('Verified student')}</span></div>
+          <div><h2>{fullName || student.nickname}</h2><span className="muted">{student.nickname}</span><span className="chip verified"><BadgeCheck size={15} aria-hidden />{staff ? t(staffLabels[staff]) : t('Verified student')}</span></div>
           <Button icon={Pencil} onClick={() => setEditing(true)}>{t('Edit')}</Button>
         </div>
-        <dl className="facts">
+        {!staff && <dl className="facts">
           <div><dt>{t('Campus')}</dt><dd>{student.campus || '—'}</dd></div>
           <div><dt>{t('Wave')}</dt><dd>{student.wave || '—'}</dd></div>
           <div><dt>{t('Tribe')}</dt><dd>{tribeName || '—'}</dd></div>
           <div><dt>{t('ISIC number')}</dt><dd>{student.isic || t('Not set')}</dd></div>
-        </dl>
+        </dl>}
       </Panel>
       <ContactsPanel student={student} reload={reload} />
-      <Panel title={t('Public profile')}>
+      {/* The public page is addressed by a School 21 login or a student card, so staff have none. */}
+      {!staff && <Panel title={t('Public profile')}>
         <ul className="todo"><LinkRow href={settingsHref('public-profile')} icon={Globe} title={enabled ? t('Published') : t('Not published')}
           detail={enabled && url ? url.replace('https://', '') : t('Nobody can open this page yet.')} /></ul>
-      </Panel>
+      </Panel>}
       <Panel title={t('Sign-in and security')}>
         <ul className="todo">
-          {(faceAvailable || student.face_enrolled) && <LinkRow href={settingsHref('security')} icon={ScanFace} title={t('21ID Face ID')} detail={!student.face_enrolled ? t('Not set up') : faceAvailable ? t('Set up. You can sign in with your face.') : t('Enrolled; sign-in unavailable')} />}
+          {!staff && (faceAvailable || student.face_enrolled) && <LinkRow href={settingsHref('security')} icon={ScanFace} title={t('21ID Face ID')} detail={!student.face_enrolled ? t('Not set up') : faceAvailable ? t('Set up. You can sign in with your face.') : t('Enrolled; sign-in unavailable')} />}
           {(hardware || passkeys > 0) && <LinkRow href={settingsHref('security')} icon={Fingerprint} title={t('Device passkeys')} detail={passkeys ? t('Added: {count}', { count: passkeys }) : t('Not set up')} />}
           <LinkRow href={settingsHref('security')} icon={MessageCircle} title="Telegram" detail={student.telegram_linked === false ? t('Not linked') : t('Linked')} />
           <LinkRow href={settingsHref('security')} icon={Smartphone} title={t('Devices')} detail={t('Signed in: {count}', { count: student.devices.length })} />
@@ -120,8 +124,8 @@ export function ProfilePage({ student, save, reload, busy, error, faceAvailable,
     </div>
     {editing && <Dialog title={t('Personal information')} close={() => setEditing(false)}><form className="form" onSubmit={update}>
       <div className="field-grid"><label>{t('Given name')}<input name="name" autoComplete="given-name" maxLength={80} defaultValue={student.name} /></label><label>{t('Surname')}<input name="surname" autoComplete="family-name" maxLength={80} defaultValue={student.surname} /></label></div>
-      <label>{t('ISIC number')}<input name="isic" pattern="[A-Za-z0-9 \-]{1,32}" title={t('Letters, digits, spaces or hyphens')} maxLength={32} defaultValue={student.isic} /></label>
-      <p className="muted">{t('Campus, wave and tribe come from School 21 and cannot be changed here.')}</p>
+      {!staff && <><label>{t('ISIC number')}<input name="isic" pattern="[A-Za-z0-9 \-]{1,32}" title={t('Letters, digits, spaces or hyphens')} maxLength={32} defaultValue={student.isic} /></label>
+        <p className="muted">{t('Campus, wave and tribe come from School 21 and cannot be changed here.')}</p></>}
       <ErrorMessage>{error}</ErrorMessage>
       <Button type="submit" variant="primary" disabled={busy}>{busy ? t('Saving…') : t('Save changes')}</Button>
     </form></Dialog>}

@@ -9,6 +9,7 @@ export interface Screen { revision: number; items: Item[] }
 export interface MarketWidget extends WidgetCard { scopes: MiniScope[]; demo: unknown }
 export interface ManagedWidget extends WidgetCard {
   scopes: string[]; demo: unknown; status: 'draft' | 'pending' | 'approved' | 'rejected'; review_reason: string
+  submitted_at?: string | null; reviewed_at?: string | null
   live: boolean; hidden: boolean; hidden_reason: string; retired: boolean; deployment: number; revision: string
 }
 

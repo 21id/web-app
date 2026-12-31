@@ -2,8 +2,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Student } from '../../api'
 import { answer, button, click, dialog, field, find, held, offline, page, refusal, routes, sent, setup, show, shows, submit, type, until, writes } from '../../../test/harness'
-import { AppManagement } from './apps'
-import { AppNotificationReview } from './templates'
+import { ActionReview, AppManagement } from './apps'
+import { AppPage } from './app-page'
+import { AppTemplates } from './templates'
 import { Reports } from './settings'
 
 setup()
@@ -27,10 +28,9 @@ describe('deciding about an app', () => {
     routes[`GET ${detail}`] = managed
     const slow = held()
     routes[`POST ${detail}/approve`] = slow.route
-    await show(<AppManagement student={boss} admin id="a 1" />)
+    await show(<AppPage student={boss} admin id="a 1" tab="overview" />)
     await shows('Lunch 2')
     await shows('lunch.21id.uz')
-    await shows('No reason given')
     await click('approve')
     await answer(false)
     expect(writes()).toHaveLength(0)
@@ -48,7 +48,7 @@ describe('deciding about an app', () => {
   it('never rejects without a reason of at least four characters', async () => {
     routes[`GET ${detail}`] = { ...managed, status: 'rejected', actions: ['reject', 'suspend'] }
     routes[`POST ${detail}/reject`] = {}
-    await show(<AppManagement student={boss} admin id="a 1" />)
+    await show(<AppPage student={boss} admin id="a 1" tab="overview" />)
     await until(() => find('reject'))
     await click('reject')
     await click('Cancel', dialog())
@@ -69,7 +69,7 @@ describe('deciding about an app', () => {
   ])('keeps the decision on screen when the server does not take it: %#', async (route, message) => {
     routes[`GET ${detail}`] = managed
     routes[`POST ${detail}/approve`] = route
-    await show(<AppManagement student={boss} admin id="a 1" />)
+    await show(<AppPage student={boss} admin id="a 1" tab="overview" />)
     await until(() => find('approve'))
     await click('approve')
     await answer(true)
@@ -81,7 +81,7 @@ describe('deciding about an app', () => {
     routes[`GET ${detail}`] = { ...managed, status: 'approved', owner: true, actions: [], changes: [], review_reason: null, security_reviewed: false, hosting: true, subdomain: '' }
     routes[`POST ${detail}/manager`] = {}
     routes[`POST ${detail}/change`] = {}
-    await show(<AppManagement student={boss} admin={false} id="a 1" />)
+    await show(<AppPage student={boss} admin={false} id="a 1" tab="overview" />)
     await until(() => find('Assign manager'))
     expect(find('Developer tools')?.getAttribute('href')).toBe('/apps/a 1')
     await click('Remove')
@@ -100,19 +100,24 @@ describe('deciding about an app', () => {
     expect(sent('POST', `${detail}/change`)[0].body).toMatchObject({ scopes: ['openid', 'email'], scope_reasons: { email: 'receipts' }, client_type: 'public', device_flow: false, login_url: 'https://lunch.example/in', hosting: true })
   })
 
-  it('lists applications by status, filters them and pages with the cursor in the address', async () => {
+  it('lists every app in one list, filters it and keeps the cursor in the address', async () => {
     history.replaceState(null, '', '/admin/apps')
-    routes['GET /admin/apps'] = call => ({ items: call.query.get('q') === 'none' ? [] : [managed], next: call.query.get('after') ? null : 'n1', total: 1 })
-    await show(<AppManagement student={boss} admin counts={{ apps: 3 }} />)
+    const row = { ...managed, owner_name: 'neo', types: ['login', 'mini'], waiting: 2, reports_open: 1 }
+    routes['GET /admin/apps'] = call => ({ items: call.query.get('q') === 'none' ? [] : [row], next: call.query.get('after') ? null : 'n1', total: 1 })
+    await show(<AppManagement student={boss} admin />)
     await shows('lunch.example')
-    const first = sent('GET', '/admin/apps')[0].query
-    expect(Object.fromEntries(first)).toEqual({ scope: 'global', status: 'pending', sort: 'oldest' })
+    expect(Object.fromEntries(sent('GET', '/admin/apps')[0].query)).toEqual({ scope: 'global', sort: 'name' })
+    expect([...document.querySelectorAll('td')].map(cell => cell.textContent)).toEqual(['Lunchlunch.example', 'neo', 'Mini-app', 'Pending review', '2', '1'])
+    expect(find('Open reports: 1')?.getAttribute('href')).toBe('/admin/apps/a%201?tab=reports')
     await click('Next')
     expect(location.search).toBe('?after=n1')
     await click('Previous')
     await type(field('Application name'), 'none')
+    await type(field('Review'), 'yes')
+    await type(field('Access'), 'special')
     await submit(field('Application name'))
-    await shows('Nothing to review.')
+    await shows('No apps match these filters.')
+    expect(Object.fromEntries(sent('GET', '/admin/apps').at(-1)!.query)).toEqual({ scope: 'global', sort: 'name', q: 'none', waiting: 'yes', permission: 'special' })
   })
 
   it('shows an assigned developer their own apps and a way to create one', async () => {
@@ -124,11 +129,10 @@ describe('deciding about an app', () => {
   })
 
   it('reviews a custom action in every language and reloads when it changed meanwhile', async () => {
-    history.replaceState(null, '', '/admin/apps?status=actions')
     const action = { id: 'lunch.pay', app_name: 'Lunch', name: 'Pay', titles: { en: 'Pay for lunch' }, descriptions: { en: 'Charges you' }, sensitive: true, status: 'approved', actions: ['reject'], revision: 'z' }
     routes['GET /admin/app-actions'] = call => call.query.get('status') === 'approved' ? { items: [action], next: 'c2' } : { items: [], next: null }
     routes['POST /admin/app-actions/lunch.pay'] = refusal(409, 'x', 'revision_changed')
-    await show(<AppManagement student={boss} admin />)
+    await show(<ActionReview account="boss" done={() => undefined} />)
     await shows('Nothing to review.')
     await click('approved')
     await shows('Pay for lunch')
@@ -145,39 +149,50 @@ describe('deciding about an app', () => {
   })
 })
 
-describe('notification texts', () => {
-  const template = { id: 't/1', app_id: 'lunch', text: 'Order {n} is ready', app_name: 'Lunch', fields: { n: { type: 'integer' } }, status: 'pending', revision: 'v1' }
+describe('message texts of an app', () => {
+  const template = {
+    id: 't/1', app_id: 'lunch', app_name: 'Lunch', text: 'Order {{n}} is ready', fields: { n: { type: 'integer', max_length: 200, minimum: 1, maximum: 9 } }, status: 'pending', revision: 'v1',
+    created_at: '2026-01-01T00:00:00Z', reviewed_at: null, reviewed_by: null, review_reason: null, replaces: null, created_by_admin: false,
+  }
+  const path = '/admin/apps/lunch/templates'
+  const open = () => show(<AppTemplates account="boss" app="lunch" approved done={() => undefined} />)
 
-  it('approves at once, but asks before rejecting or revoking', async () => {
-    routes['GET /admin/notification-templates'] = call => call.query.get('status') === 'approved' ? [{ ...template, status: 'approved', revision: 'v2' }] : [template]
-    for (const verb of ['approve', 'reject', 'revoke']) routes[`POST /admin/notification-templates/t%2F1/${verb}`] = template
-    await show(<AppNotificationReview account="boss" />)
-    await shows('Order {n} is ready')
+  it('describes the fields in words, approves at once and asks why before refusing', async () => {
+    routes[`GET ${path}`] = { items: [template, { ...template, id: 't2', status: 'approved', revision: 'v2', reviewed_at: '2026-01-02T00:00:00Z', reviewed_by: 'trin' }], next: null }
+    for (const key of ['t%2F1/approve', 't%2F1/reject', 't2/revoke']) routes[`POST /admin/notification-templates/${key}`] = template
+    await open()
+    await shows('Whole number from 1 to 9')
+    expect(page()).toContain('by trin')
     await click('Approve')
-    expect(document.querySelector('dialog')).toBeNull()
     expect(sent('POST')[0].body).toEqual({ revision: 'v1' })
     await click('Reject')
-    await answer(false)
+    await reason('no')
     expect(sent('POST')).toHaveLength(1)
-    await click('Reject')
-    await answer(true)
-    await click('approved')
+    await reason('Not clear')
     await click('Revoke approval')
-    await answer(true)
-    expect(sent('POST').map(call => call.path.split('/').pop())).toEqual(['approve', 'reject', 'revoke'])
-    expect(sent('POST')[2].body).toEqual({ revision: 'v2' })
+    await reason('Too many complaints')
+    expect(sent('POST').slice(1).map(call => call.body)).toEqual([{ revision: 'v1', reason: 'Not clear' }, { revision: 'v2', reason: 'Too many complaints' }])
   })
 
-  it('pages past a full page and says when the queue is empty', async () => {
-    const full = Array.from({ length: 100 }, (_, index) => ({ ...template, id: `id${index}` }))
-    routes['GET /admin/notification-templates'] = call => call.query.get('after') ? [] : full
-    await show(<AppNotificationReview account="boss" />)
-    await until(() => find('Next'))
+  it('filters by status, pages, and says when an old refusal has no reason', async () => {
+    routes[`GET ${path}`] = call => call.query.get('after') ? { items: [], next: null } : { items: [{ ...template, status: 'rejected' }], next: '40' }
+    await open()
+    await shows('No reason was recorded.')
+    await click('Rejected')
+    expect(sent('GET', path).at(-1)!.query.get('status')).toBe('rejected')
     await click('Next')
-    expect(sent('GET').at(-1)!.query.get('after')).toBe('id99')
-    await shows('Nothing to review.')
-    await click('Previous')
-    await shows('Order {n} is ready')
+    await shows('No texts here.')
+  })
+
+  it('writes a text for the app with a reason', async () => {
+    routes[`GET ${path}`] = { items: [], next: null }
+    routes[`POST ${path}`] = { ...template, status: 'approved' }
+    await open()
+    await type(field('Message template'), 'Hello')
+    await type(field('Why the app needs this text'), 'Asked by phone')
+    await submit(field('Message template'))
+    expect(sent('POST', path)[0].body).toEqual({ text: 'Hello', fields: {}, reason: 'Asked by phone' })
+    expect(field<HTMLTextAreaElement>('Message template').value).toBe('')
   })
 })
 

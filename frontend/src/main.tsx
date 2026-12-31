@@ -248,7 +248,10 @@ function AccountApp() {
   const welcome = ready && Boolean(student?.onboarding) && welcomed !== account && route !== '/scan'
   // The bot still opens this address; a student who is past the steps gets the profile.
   const welcomeOver = ready && !student?.onboarding && welcomed !== account && route === '/onboarding'
-  useEffect(() => { if (welcomeOver) location.replace(settingsHref('profile')) }, [welcomeOver])
+  // Staff have no student card and no public page.
+  const studentsOnly = ready && Boolean(student?.account_type) && (route === '/card' || route === '/physical' || settings?.page === 'public-profile')
+  const toProfile = welcomeOver || (studentsOnly && !welcome)
+  useEffect(() => { if (toProfile) location.replace(settingsHref('profile')) }, [toProfile])
 
   if (signedOut || methodList || ownSignIn || starting || !config || (challenge && !app && !loginInfoError)) return challenge || route === '/signin' || signedOut
     ? <main className="standalone"><div className="standalone-card"><Brand /><p role="status">{t('Loading your account…')}</p></div></main>
@@ -296,11 +299,11 @@ function AccountApp() {
     <AccountNavigation path={route} student={student} signOut={leave} />
     <ConfirmIdentity key={student.id} student={student} />
     {expired && <SessionEnded account={student.id} resumed={resumed} close={() => setExpired(false)} />}
-    {student.global_admin && <AdminSearch key={student.id} account={student.id} />}
+    {student.global_admin && <AdminSearch key={`search-${student.id}`} account={student.id} />}
     <main id="main" className="main-content">
       <ErrorMessage>{t(error)}</ErrorMessage>
       <ErrorBoundary><Suspense fallback={<Skeleton label={t('Loading…')} />}>
-        {management ? <Management key={student.id} student={student} route={management}/>
+        {studentsOnly ? <Skeleton label={t('Loading…')} /> : management ? <Management key={student.id} student={student} route={management}/>
           : nickname ? <StudentPage key={`${student.id}-${nickname}`} account={student.id} nickname={nickname} />
           : route === '/search' || route === '/directory' || route === '/peers' || route === '/communities' ? <SearchPage key={student.id} account={student.id} communities={route === '/communities'} />
           : settings?.page === 'profile' ? <ProfilePage key={student.id} student={student} save={save} reload={reload} busy={busy} error={error} faceAvailable={config?.face_available} hardware={config?.hardware} />

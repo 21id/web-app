@@ -14,6 +14,7 @@ export interface MiniConfig extends MiniDraft {
   /** An edit of an approved app: students keep the live version until it is reviewed. */
   change?: MiniDraft | null
   status: 'draft' | 'pending' | 'approved' | 'rejected'; review_reason?: string | null
+  submitted_at?: string | null; reviewed_at?: string | null
   hidden?: boolean; hidden_reason?: string | null; position?: number
 }
 export interface MiniSettings { mini: MiniConfig | null; available_scopes: MiniScope[]; special_scopes: string[]; hosting_domain: string; hosts_on: string }

@@ -209,13 +209,16 @@ describe('keys and secrets', () => {
 
 describe('notification templates', () => {
   it('types every placeholder, previews it and submits', async () => {
-    const template = { id: 't1', app_id: id, app_name: 'Study', text: 'Old', fields: {}, status: 'rejected', revision: 'v1' }
+    const template = { id: 't1', app_id: id, app_name: 'Study', text: 'Old', fields: {}, status: 'rejected', review_reason: 'Too vague', reviewed_at: '2026-01-02T00:00:00Z', revision: 'v1' }
     routes[`GET /apps/${id}/notification-templates`] = [template]
     routes[`GET /apps/${id}/message-limits`] = limits
     routes[`POST /apps/${id}/notification-templates`] = { ...template, id: 't2', text: 'New', status: 'pending' }
     await show(<AppNotificationSettings appId={id} account="a1" />)
     await shows('3 of 10')
-    await shows('This template cannot be sent.')
+    await shows('Rejected: Too vague')
+    await shows('Next: fix what the reason says and send it again.')
+    await click('Correct and send again')
+    expect(field<HTMLTextAreaElement>('Message template').value).toBe('Old')
     await type(field('Message template'), 'Hi {{name}}, {{n}} at {{when}} {bad')
     await shows('Use only literal')
     expect(button('Submit for approval').disabled).toBe(true)
@@ -230,7 +233,7 @@ describe('notification templates', () => {
     await shows('Hi Neo, [n] false')
     await type(field('Preview value', set('ok')), 'true')
     await submit(button('Submit for approval'))
-    expect(sent('POST')[0].body).toEqual({ text: 'Hi {{name}}, {{n}} {{ok}}', fields: {
+    expect(sent('POST')[0].body).toEqual({ replaces: 't1', text: 'Hi {{name}}, {{n}} {{ok}}', fields: {
       name: { type: 'string', max_length: 20, minimum: -1000000, maximum: 1000000 },
       n: { type: 'integer', max_length: 200, minimum: 1, maximum: 9 },
       ok: { type: 'boolean', max_length: 200, minimum: -1000000, maximum: 1000000 },
@@ -238,7 +241,7 @@ describe('notification templates', () => {
     await shows('t2')
     routes[`GET /apps/${id}/notification-templates`] = [{ ...template, status: 'approved' }]
     await click('Refresh status')
-    await shows('approved')
+    await shows('Approved')
     routes[`GET /apps/${id}/notification-templates`] = refusal(500, 'Cannot load templates')
     await click('Refresh status')
     await shows('Cannot load templates')

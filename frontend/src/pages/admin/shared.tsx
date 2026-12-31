@@ -171,12 +171,14 @@ export function ResourceLink({ href, title, icon: Icon, description, badge }: { 
   </a>
 }
 
+const eventNames: Record<string, string> = { 'consent.granted': 'Access allowed', 'consent.rejected': 'Access refused' }
+
 export function Log({ rows }: { rows: EventRow[] }) {
   const t = useT()
   return <div className="manage-log">
     {rows.length ? rows.map((e, i) => <div key={i}>
       <span>{[
-        e.event || e.action || e.method,
+        e.event && Object.hasOwn(eventNames, e.event) ? t(eventNames[e.event]) : e.event || e.action || e.method,
         e.target,
         e.actor && t('by {actor}', { actor: e.actor }),
         e.status || e.outcome,

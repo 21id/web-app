@@ -5,7 +5,8 @@ import { errorText, createAction, languages, listActions, submitAction, updateAc
 import type { ActionInput, ActionStatus, AppAction, Translations } from '../api-platform'
 import { Button, Checkbox, Empty, ErrorMessage, Panel } from '../components/ui'
 import { localeNames, useLocale, useT } from '../i18n'
-import { LoadState, useResource } from './developer-ui'
+import { ReviewState } from '../components/review-state'
+import { formatDate, LoadState, useResource } from './developer-ui'
 
 const statusNames: Record<ActionStatus, string> = { draft: 'Sandbox only', pending: 'Pending review', approved: 'Approved', rejected: 'Rejected' }
 const blank = (): Translations => ({ en: '', ru: '', uz: '', uz_new: '', tg: '' })
@@ -22,6 +23,8 @@ export function ActionCard({ action, slug, busy, edit, submit }: { action: AppAc
     <code>app.{slug}.{action.name}</code>
     {action.status === 'rejected' && !withdrawn && <p className="notice">{t('Rejected: {reason}', { reason: action.review_reason || t('No reason given.') })}</p>}
     {action.status === 'draft' && <p className="muted">{t('Works for you and your testers. Send it for review to use it with everyone.')}</p>}
+    {!withdrawn && action.status !== 'draft' && <ReviewState status={action.status} submitted={action.submitted_at} reviewed={action.reviewed_at} />}
+    {withdrawn && action.withdrawn_at && <p className="muted">{t('Decided {date}.', { date: formatDate(action.withdrawn_at) })}</p>}
     {withdrawn && <p className="notice">{t('Withdrawn: {reason}', { reason: action.review_reason || t('No reason given.') })} {t('This is final, and the code cannot be used again.')}</p>}
     {action.status === 'approved' && <p className="muted">{t('Approved actions cannot change. If one is withdrawn, that is final and its code cannot be used again.')}</p>}
     {action.status !== 'approved' && !withdrawn && <div className="actions-row">

@@ -58,10 +58,13 @@ describe('management', () => {
 
   it('shows what waits on the section tabs', async () => {
     routes['GET /admin/counts'] = { card_applications: 2, apps: 1, app_changes: 1, app_actions: 1, community_suggestions: 4, notification_templates: 5, reports: 100 }
+    routes['GET /admin/review-queue'] = { items: [], next: null, total: 0 }
     await at('/admin/settings')
+    expect(location.pathname + location.search).toBe('/admin/apps/review?kind=template')
     await shows('99+')
     const badges = [...document.querySelectorAll('.manage-badge')].map(node => node.textContent)
-    expect(badges).toEqual(['2', '3', '4', '99+', '5', '99+'])
+    // Sections, then the one number for apps again, then each kind.
+    expect(badges).toEqual(['2', '8', '4', '99+', '8', '8', '1', '1', '1', '5'])
   })
 
   it('offers a way back from a page that does not exist', async () => {

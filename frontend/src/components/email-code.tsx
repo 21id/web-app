@@ -42,8 +42,10 @@ function codeProblem(error: unknown): Problem {
   return { message: error.message, spent: error.status === 410 }
 }
 
-/** Sends a code to the student's school address and checks it. What the code proves is up to `start` and `verify`. */
-export function EmailCode({ nickname: initial, editable = false, auto = false, action, start, verify, complete }: {
+/** Staff nicknames have a prefix with an underscore, which no School 21 login can have. */
+export const hasSchoolEmail = (nickname: string) => !/^(adm|sup)_/i.test(nickname)
+
+interface EmailCodeProps {
   nickname: string
   editable?: boolean
   /** Send the first code without a click. */
@@ -53,7 +55,16 @@ export function EmailCode({ nickname: initial, editable = false, auto = false, a
   start: (nickname: string) => Promise<{ id: string; demo_code?: string }>
   verify: (id: string, code: string, signal: AbortSignal) => Promise<unknown>
   complete: () => void | Promise<void>
-}) {
+}
+
+/** Sends a code to the student's school address and checks it. What the code proves is up to `start` and `verify`. */
+export function EmailCode(props: EmailCodeProps) {
+  const t = useT()
+  return props.editable || hasSchoolEmail(props.nickname) ? <CodeForm {...props} />
+    : <p className="muted" role="status">{t('This account has no school email, so no code can be sent.')}</p>
+}
+
+function CodeForm({ nickname: initial, editable = false, auto = false, action, start, verify, complete }: EmailCodeProps) {
   const t = useT()
   const [nickname, setNickname] = useState(initial)
   const [challenge, setChallenge] = useState<{ id: string; demo_code?: string }>()

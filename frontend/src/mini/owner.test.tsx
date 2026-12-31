@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MiniAdmin } from './admin'
+import { MiniReview } from './admin'
 import { MiniOwner } from './owner'
 
 const live = { source: 'hosted', slug: 'live-name', scopes: ['openid'], scope_reasons: {}, status: 'approved', revision: 'r1' }
@@ -64,24 +64,12 @@ describe('pending change of a live app', () => {
   })
 
   it('shows the admin the change and decides on its revision', async () => {
-    await act(async () => root.render(<MiniAdmin account="me" />))
+    await act(async () => root.render(<MiniReview account="me" app="a1" done={() => undefined} />))
     await settle()
     expect(host.textContent).toContain('next-name')
     await press('Approve')
     expect(calls.some(call => call.method === 'POST')).toBe(false)
     await press('Confirm')
     expect(calls.find(call => call.method === 'POST')?.body).toMatchObject({ decision: 'approve', revision: 'r2' })
-  })
-
-  it('says which permissions have no reason, which are optional and which grants are on', async () => {
-    await act(async () => root.render(<MiniAdmin account="me" />))
-    await settle()
-    const rows = [...host.querySelector('dl.management-pairs')!.children].map(row => [row.querySelector('dt')!.textContent, row.querySelector('dd')!.textContent])
-    expect(rows).toEqual([
-      ['openid', 'Basic sign-in · Required: every student shares it'],
-      ['school:read', 'No reason given · Required: comes with the app'],
-      ['school:students:read', 'Administrator grant: off'],
-      ['messages:moderated', 'Administrator grant: on'],
-    ])
   })
 })

@@ -131,7 +131,7 @@ describe('disconnecting an app', () => {
     const html = renderToStaticMarkup(<ConnectedAppCard app={rows[0]!} catalog={[booking]} busy={false} disconnect={vi.fn()} toggleBlock={vi.fn()} />)
     expect(html).toContain('book a room')
     expect(html).toContain('Through Rooms')
-    expect(html).toContain('Disconnect')
+    expect(html).toContain('Turn off')
     expect(html).toContain('Block messages')
   })
 })
