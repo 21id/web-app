@@ -7,7 +7,9 @@ message except by guessing: no answer, error or log here may carry the author.
 
 import base64
 import binascii
+import hashlib
 import json
+import re
 from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID, uuid4
@@ -24,6 +26,7 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from . import delegated_messages, directory, school
+from .administration import audit
 from .app_notifications import REFUSED_LIMIT, REFUSED_WINDOW
 from .developers import Problem
 from .onboarding import check_budget, spend_budget
@@ -46,6 +49,8 @@ async def indexes(db):
     db.moderated_messages.create_index(
         [("app_id", 1), ("audience.type", 1), ("decided_at", -1), ("_id", -1)]
     )
+    # The moderators' list of an app.
+    db.moderated_messages.create_index([("app_id", 1), ("created_at", -1), ("_id", -1)])
     db.moderated_deliveries.create_index(
         [("message_id", 1), ("user_id", 1)], unique=True
     )
@@ -204,6 +209,17 @@ def require_audience(state, app_id, user, audience):
     raise Problem(404, "audience_empty", "Nobody would receive this")
 
 
+def fingerprint(row):
+    """What was submitted; kept on a row once a moderator changes it."""
+    content = {name: row[name] for name in ("audience", "text", "signed")}
+    return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
+
+
+def edited(row):
+    """Marks a text a moderator changed, as it stands under a student's name."""
+    return {"edited": True} if row.get("edited") else {}
+
+
 def submit(state, app_id, user, params: Submit):
     db = state.db
     author = user["_id"]
@@ -214,7 +230,7 @@ def submit(state, app_id, user, params: Submit):
     query = {"app_id": app_id, "author_id": author, "idempotency_key": key}
 
     def replay(row):
-        if any(row[name] != value for name, value in content.items()):
+        if (row.get("fingerprint") or fingerprint(row)) != fingerprint(content):
             raise Problem(409, "idempotency_conflict", "Idempotency key already used")
         # The first answer, whatever the administrator has decided since.
         return {"id": row["_id"], "status": "pending"}
@@ -299,6 +315,7 @@ def mine(state, app_id, user, params: Listing):
                 "id": row["_id"],
                 **{name: row[name] for name in MINE},
                 **optional(row),
+                **edited(row),
             }
             for row in page
         ],
@@ -373,6 +390,7 @@ def received(state, app_id, user, params: Listing):
                     "$match": {
                         "message.app_id": app_id,
                         "message.audience.type": {"$ne": "tree"},
+                        "message.status": {"$ne": "removed"},
                     }
                 },
                 {"$limit": PAGE + 1},
@@ -393,6 +411,7 @@ def received(state, app_id, user, params: Listing):
             "received_at": row["finished_at"],
             "signed": message["signed"],
             "guesses_left": max(0, GUESSES - guesses),
+            **edited(message),
         }
         if known:
             item["author"] = shown_author(state, message, users, photos)
@@ -432,6 +451,7 @@ def wall(state, app_id, user, params: Listing):
             "text": row["text"],
             "signed": row["signed"],
             "approved_at": row["decided_at"],
+            **edited(row),
         }
         if row["signed"]:
             item["author"] = shown_author(state, row, users, photos)
@@ -450,7 +470,12 @@ def guess(state, app_id, user, params: Guess):
     key = str(params.id)
     delivery_query = {"message_id": key, "user_id": user["_id"], "status": "sent"}
     message = db.moderated_messages.find_one(
-        {"_id": key, "app_id": app_id, "audience.type": {"$ne": "tree"}}
+        {
+            "_id": key,
+            "app_id": app_id,
+            "audience.type": {"$ne": "tree"},
+            "status": {"$ne": "removed"},
+        }
     )
     delivery = message and db.moderated_deliveries.find_one(delivery_query)
     if not delivery:
@@ -492,3 +517,135 @@ def guess(state, app_id, user, params: Guess):
     # A parallel call spent the last guess, or found the author: nothing is judged.
     row = db.moderated_deliveries.find_one(delivery_query)
     return answer(row, right and knows_author(message, row))
+
+
+# Moderators. The gateway checks the app's grant and the global administrator.
+
+Status = Literal[
+    "pending", "approved", "rejected", "sending", "sent", "failed", "removed"
+]
+# The bot is working from these: a change could be lost or half delivered.
+BUSY = ("approved", "sending")
+EDITABLE = ("pending", "sent")
+
+
+class AdminListing(Listing):
+    status: Status | None = None
+    q: str = Field("", max_length=80)
+
+
+class AdminDelete(Strict):
+    id: UUID
+    revision: int = Field(ge=0)
+
+
+class AdminUpdate(AdminDelete):
+    text: str = Field(min_length=1, max_length=600)
+
+    @field_validator("text")
+    @classmethod
+    def not_blank(cls, value):
+        if not value.strip():
+            raise ValueError("Write something")
+        return value
+
+
+def admin_item(row):
+    item = {
+        "id": row["_id"],
+        "author": {"nickname": row["author_nickname"]},
+        **{name: row[name] for name in ("audience", "text", "signed", "status")},
+        "edited": bool(row.get("edited")),
+        "revision": row.get("revision", 0),
+        "created_at": row["created_at"],
+    }
+    if row.get("sent_at"):
+        item["sent_at"] = row["sent_at"]
+    return item
+
+
+def admin_list(state, app_id, user, params: AdminListing):
+    conditions: list = [{"app_id": app_id}]
+    if params.status:
+        conditions.append({"status": params.status})
+    if term := params.q.strip():
+        match = {"$regex": re.escape(term), "$options": "i"}
+        conditions.append({"$or": [{"author_nickname": match}, {"text": match}]})
+    if params.after:
+        conditions.append(before(params.after, "created_at", "_id"))
+    rows = list(
+        state.db.moderated_messages.find({"$and": conditions})
+        .sort([("created_at", -1), ("_id", -1)])
+        .limit(PAGE + 1)
+    )
+    page = rows[:PAGE]
+    # The search text may quote a message, so it is not recorded.
+    audit(state, user["_id"], "moderated.list", app_id, status=params.status)
+    return {
+        "items": [admin_item(row) for row in page],
+        "next": encode_cursor(page[-1]["created_at"], page[-1]["_id"])
+        if len(rows) > PAGE
+        else None,
+    }
+
+
+def moderate(state, app_id, params, allowed, change):
+    """Apply a moderator's change to the revision they saw, unless the bot holds it."""
+    messages = state.db.moderated_messages
+    query = {"_id": str(params.id), "app_id": app_id}
+    row = messages.find_one(query)
+    if not row:
+        raise Problem(404, "message_not_found", "Message not found")
+
+    def check(current):
+        if current["status"] in BUSY:
+            raise Problem(409, "busy", "The message is being delivered")
+        if current.get("revision", 0) != params.revision:
+            raise Problem(409, "revision_changed", "This changed. Reload and check.")
+        if current["status"] not in allowed:
+            raise Problem(409, "not_editable", "This message cannot be changed")
+
+    check(row)
+    updated = messages.find_one_and_update(
+        {
+            **query,
+            "status": row["status"],
+            "revision": row.get("revision"),
+        },
+        {
+            "$set": {
+                **change,
+                "revision": params.revision + 1,
+                "fingerprint": row.get("fingerprint") or fingerprint(row),
+            }
+        },
+        return_document=ReturnDocument.AFTER,
+    )
+    if not updated:
+        # The bot or another moderator got there first.
+        check(messages.find_one(query) or row)
+        raise Problem(409, "revision_changed", "This changed. Reload and check.")
+    return updated
+
+
+def admin_update(state, app_id, user, params: AdminUpdate):
+    row = state.db.moderated_messages.find_one(
+        {"_id": str(params.id), "app_id": app_id}, {"audience": 1}
+    )
+    if row and row["audience"]["type"] == "tree" and len(params.text) > TREE_TEXT:
+        raise Problem(422, "invalid_params", "Check text")
+    updated = moderate(
+        state, app_id, params, EDITABLE, {"text": params.text, "edited": True}
+    )
+    audit(state, user["_id"], "moderated.update", updated["_id"], app_id=app_id)
+    return admin_item(updated)
+
+
+def admin_delete(state, app_id, user, params: AdminDelete):
+    """Keeps the row, without its text: the author sees that it was removed."""
+    removable = ("pending", "rejected", "sent", "failed")
+    updated = moderate(
+        state, app_id, params, removable, {"status": "removed", "text": ""}
+    )
+    audit(state, user["_id"], "moderated.delete", updated["_id"], app_id=app_id)
+    return {"ok": True}
