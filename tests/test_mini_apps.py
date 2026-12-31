@@ -280,7 +280,7 @@ def test_consent_needed_then_revoked(world):
             "description": "",
             "sensitive": False,
             "reason": "needed",
-            "locked": False,
+            "locked": True,
         }
     ]
     stale = world.client.post(f"/api/mini-apps/{key}/consent", json={"scopes": []})
@@ -298,8 +298,31 @@ def test_consent_needed_then_revoked(world):
     assert world.launch(key).status_code == 409
 
 
+def test_revoking_ends_the_remembered_sign_in_consent_or_changes_nothing(world):
+    key = world.app("contacts:read")
+    world.consent(key, "contacts:read")
+    seen = []
+    answers = iter([503, 204])
+
+    def hydra(request):
+        seen.append((request.method, dict(request.url.params)))
+        return httpx.Response(next(answers))
+
+    app.state.hydra = httpx.Client(
+        transport=httpx.MockTransport(hydra), base_url="https://hydra"
+    )
+    path = f"/api/mini-apps/{key}/consent"
+    assert world.client.delete(path).status_code == 502
+    assert world.launch(key).status_code == 200
+    assert world.client.delete(path).status_code == 204
+    assert seen[-1] == ("DELETE", {"subject": str(world.me), "client": key})
+    assert world.launch(key).status_code == 409
+
+
 def test_declined_optional_permission_is_not_shared(world):
-    key = world.app("profile", "contacts:read")
+    key = world.app(
+        "profile", "contacts:read", mini={"optional_scopes": ["contacts:read"]}
+    )
     path = f"/api/mini-apps/{key}/consent"
     asked = ["contacts:read", "profile"]
     # A required permission cannot be declined; a list the student did not see is refused.
@@ -318,6 +341,60 @@ def test_declined_optional_permission_is_not_shared(world):
     assert world.call(key, "21id", "contacts", wider).status_code == 200
     world.client.post(path, json={"scopes": ["profile"], "asked": asked})
     assert world.call(key, "21id", "contacts", wider).status_code == 401
+
+
+def test_stored_partial_consent_is_asked_once_and_grants_grow(world):
+    key = world.app("profile", "contacts:read", "communities:read")
+    world.db.web_apps.update_one(
+        {"_id": key}, {"$set": {"special_scopes": ["school:students:read"]}}
+    )
+    # An answer from the time when everything but the profile started unticked.
+    world.db.mini_consents.insert_one(
+        {
+            "_id": "old",
+            "app_id": key,
+            "user_id": world.me,
+            "scopes": ["profile"],
+            "asked": ["communities:read", "contacts:read", "profile"],
+            "granted_at": now(),
+        }
+    )
+    refused = world.launch(key)
+    assert refused.status_code == 409
+    # The administrator's grant is never put to the student.
+    assert [(s["id"], s["locked"]) for s in refused.json()["scopes"]] == [
+        ("communities:read", True),
+        ("contacts:read", True),
+        ("profile", True),
+    ]
+    assert world.client.get("/api/mini-apps").json()["items"][0]["consent"] == (
+        "required"
+    )
+    world.consent(key, "communities:read", "contacts:read", "profile")
+    assert world.launch(key).status_code == 200
+    assert world.launch(key).status_code == 200
+
+    world.db.web_apps.update_one(
+        {"_id": key}, {"$push": {"mini.scopes": "school:read"}}
+    )
+    assert world.launch(key).status_code == 409
+
+
+def test_making_a_permission_required_asks_and_optional_never_widens(world):
+    key = world.app("contacts:read", mini={"optional_scopes": ["contacts:read"]})
+    path = f"/api/mini-apps/{key}/consent"
+    declined = {"scopes": [], "asked": ["contacts:read"]}
+    assert world.client.post(path, json=declined).status_code == 204
+    assert world.call(key, "21id", "contacts", world.session(key)).status_code == 403
+    world.db.web_apps.update_one({"_id": key}, {"$set": {"mini.optional_scopes": []}})
+    assert world.launch(key).status_code == 409
+    # Walking away stores nothing, and the next launch asks the same.
+    assert world.launch(key).status_code == 409
+    world.consent(key, "contacts:read")
+    world.db.web_apps.update_one(
+        {"_id": key}, {"$set": {"mini.optional_scopes": ["contacts:read"]}}
+    )
+    assert world.launch(key).status_code == 200
 
 
 def test_login_only_app_opens_at_once_and_launch_is_bound(world):

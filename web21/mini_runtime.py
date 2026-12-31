@@ -205,9 +205,9 @@ def open_session(state, row, payload: SessionRequest):
     mode = mini_apps.availability(state.db, row, user["_id"])
     if not mode:
         raise Problem(403, "app_inactive", "This app is not active")
-    if via == "launch" and not (
-        mini_apps.required_scopes(row["mini"])
-        <= mini_apps.consented(state.db, row["_id"], user["_id"])
+    if via == "launch" and not mini_apps.answered(
+        row["mini"],
+        state.db.mini_consents.find_one({"app_id": row["_id"], "user_id": user["_id"]}),
     ):
         raise Problem(403, "consent_required", "The student has not allowed access")
     raw = "21mini_" + secrets.token_urlsafe(32)

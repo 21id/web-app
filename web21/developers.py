@@ -300,6 +300,10 @@ def consent_preview(key: UUID, request: Request, lang: str = "en"):
     actions = {
         a["_id"]: a for a in state.db.app_actions.find({"_id": {"$in": row["scopes"]}})
     }
+    # A mini-app's permissions come with it unless its manager made them optional.
+    mini = row.get("mini") or {}
+    required = set(mini.get("scopes", ())) - {"s21:campus"}
+    required -= set(mini.get("optional_scopes") or ())
     scopes = []
     for scope in row["scopes"]:
         entry, action = rows.get(scope), actions.get(scope)
@@ -321,7 +325,7 @@ def consent_preview(key: UUID, request: Request, lang: str = "en"):
                 "title": titles.get(lang) or titles.get("en") or scope,
                 "description": descriptions.get(lang) or descriptions.get("en", ""),
                 "sensitive": bool(entry.get("sensitive")),
-                "locked": bool(entry.get("locked")),
+                "locked": bool(entry.get("locked")) or scope in required,
                 "reason": row.get("scope_reasons", {}).get(scope, ""),
                 "provider": entry.get("provider"),
             }

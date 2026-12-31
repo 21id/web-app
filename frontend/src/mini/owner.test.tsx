@@ -79,7 +79,7 @@ describe('pending change of a live app', () => {
     const rows = [...host.querySelector('dl.management-pairs')!.children].map(row => [row.querySelector('dt')!.textContent, row.querySelector('dd')!.textContent])
     expect(rows).toEqual([
       ['openid', 'Basic sign-in · Required: every student shares it'],
-      ['school:read', 'No reason given · Optional: off unless the student ticks it'],
+      ['school:read', 'No reason given · Required: comes with the app'],
       ['school:students:read', 'Administrator grant: off'],
       ['messages:moderated', 'Administrator grant: on'],
     ])

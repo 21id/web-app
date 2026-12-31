@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, RequestError } from '../api'
-import { Button, Checkbox, Dialog, Panel } from '../components/ui'
+import { Button, Checkbox, Dialog, Panel, Switch } from '../components/ui'
 import { MiniSource } from '../pages/developer-form'
 import { CopyButton, LoadState, useResource } from '../pages/developer-ui'
 import { useAction, useResource as useLoaded, when } from '../pages/admin/shared'
@@ -27,6 +27,7 @@ function SettingsForm({ id, account, settings, saved }: { id: string; account: s
   const [slug, setSlug] = useState(draft?.slug ?? '')
   const [scopes, setScopes] = useState(draft?.scopes ?? ['openid', 'profile'])
   const [reasons, setReasons] = useState<Record<string, string>>(draft?.scope_reasons ?? {})
+  const [optional, setOptional] = useState(draft?.optional_scopes ?? [])
   const [refusedSlug, setRefusedSlug] = useState('')
   const slugField = useRef<HTMLInputElement>(null)
   const state = useAction()
@@ -37,7 +38,7 @@ function SettingsForm({ id, account, settings, saved }: { id: string; account: s
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const body = {
-      source, slug: slug.trim().toLowerCase(), scopes, ...(source === 'external' ? { url: url.trim() } : {}),
+      source, slug: slug.trim().toLowerCase(), scopes, optional_scopes: optional.filter(scope => scopes.includes(scope)), ...(source === 'external' ? { url: url.trim() } : {}),
       scope_reasons: Object.fromEntries(scopes.filter(scope => !noReason.includes(scope)).map(scope => [scope, (reasons[scope] ?? '').trim()])),
     }
     setRefusedSlug(slug)
@@ -65,6 +66,7 @@ function SettingsForm({ id, account, settings, saved }: { id: string; account: s
         {source === 'external' && <label>{t('App address')}<input type="url" required pattern="https://.*" value={url} placeholder="https://example.org" onChange={event => setUrl(event.target.value)} /></label>}
         <fieldset className="mini-scopes"><legend>{t('Permissions')}</legend>
           <small>{t('Ask only for what the app uses. Students read your reasons before they allow access.')}</small>
+          <small>{t('Every permission comes with the app, unless you let students decline it.')}</small>
           {settings.available_scopes.map(scope => {
             const checked = scopes.includes(scope.id)
             return <div key={scope.id} className="scope-item">
@@ -72,6 +74,9 @@ function SettingsForm({ id, account, settings, saved }: { id: string; account: s
                 <span className="scope-title">{scope.title}{scope.sensitive && <span className="chip sensitive">{t('Sensitive')}</span>}</span><small>{scope.description}</small></Checkbox>
               {checked && !noReason.includes(scope.id) && <label className="scope-reason">{t('Why does the app need “{name}”?', { name: scope.title })}
                 <input required maxLength={300} value={reasons[scope.id] ?? ''} onChange={event => setReasons({ ...reasons, [scope.id]: event.target.value })} /></label>}
+              {checked && !scope.locked && scope.id !== 's21:campus' && <div className="scope-optional"><span aria-hidden>{t('Students may decline it')}</span>
+                <Switch on={optional.includes(scope.id)} label={t('Students may decline “{name}”', { name: scope.title })}
+                  change={on => setOptional(on ? [...optional, scope.id] : optional.filter(item => item !== scope.id))} /></div>}
             </div>
           })}
           {!!settings.special_scopes.length && <p className="muted">{t('Granted by an administrator: {scopes}', { scopes: settings.special_scopes.join(', ') })}</p>}

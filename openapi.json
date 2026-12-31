@@ -9175,6 +9175,7 @@
                       "openid"
                     ],
                     "scope_reasons": {},
+                    "optional_scopes": [],
                     "status": "draft",
                     "review_reason": "",
                     "hidden": false,
@@ -9337,6 +9338,7 @@
                       "openid"
                     ],
                     "scope_reasons": {},
+                    "optional_scopes": [],
                     "status": "draft",
                     "review_reason": "",
                     "hidden": false,
@@ -9553,6 +9555,7 @@
                       "openid"
                     ],
                     "scope_reasons": {},
+                    "optional_scopes": [],
                     "status": "draft",
                     "review_reason": "",
                     "hidden": false,
@@ -20765,6 +20768,14 @@
             "type": "object",
             "maxProperties": 32,
             "title": "Scope Reasons"
+          },
+          "optional_scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Optional Scopes"
           }
         },
         "additionalProperties": false,
@@ -22442,6 +22453,14 @@
             "title": "Scope Reasons",
             "description": "Why each is needed"
           },
+          "optional_scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Optional Scopes",
+            "description": "Permissions a student may decline; the rest are required"
+          },
           "change": {
             "anyOf": [
               {
@@ -22499,6 +22518,7 @@
           "slug",
           "scopes",
           "scope_reasons",
+          "optional_scopes",
           "change",
           "status",
           "review_reason",
@@ -22572,6 +22592,14 @@
             "title": "Scope Reasons",
             "description": "Why each is needed"
           },
+          "optional_scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Optional Scopes",
+            "description": "Permissions a student may decline; the rest are required"
+          },
           "revision": {
             "type": "string",
             "title": "Revision",
@@ -22586,6 +22614,7 @@
           "slug",
           "scopes",
           "scope_reasons",
+          "optional_scopes",
           "revision"
         ],
         "title": "MiniChange"
@@ -22997,6 +23026,14 @@
             "type": "object",
             "maxProperties": 32,
             "title": "Scope Reasons"
+          },
+          "optional_scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Optional Scopes"
           },
           "submit": {
             "type": "boolean",

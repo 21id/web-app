@@ -30,7 +30,7 @@ describe('the settings of a mini-app', () => {
     await click(field('EMAIL'))
     await type('Why does the app need', ' To write ')
     await submit(field('App address'))
-    expect(sent('PUT', base)[0].body).toEqual({ source: 'external', url: 'https://a.example', slug: 'demo', scopes: ['openid', 'profile', 'email'], scope_reasons: { email: 'To write' } })
+    expect(sent('PUT', base)[0].body).toEqual({ source: 'external', url: 'https://a.example', slug: 'demo', scopes: ['openid', 'profile', 'email'], scope_reasons: { email: 'To write' }, optional_scopes: [] })
     expect(find('Submit for review')).toBeTruthy()
   })
 

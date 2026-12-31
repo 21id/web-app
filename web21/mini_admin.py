@@ -129,7 +129,7 @@ def decide(key: UUID, payload: Decision, request: Request):
     if change:
         unset["mini.change"] = ""
         if approve:
-            values |= {"mini." + k: change[k] for k in mini_apps.CONTENT}
+            values |= {"mini." + k: v for k, v in mini_apps.content_of(change).items()}
             # The administrator trusted the code behind one address, not a new one.
             moved = (mini["source"], mini["url"]) != (change["source"], change["url"])
             if moved:

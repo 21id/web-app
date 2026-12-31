@@ -221,8 +221,9 @@ describe('the mini-app settings of an owner', () => {
     await type(field('App address'), 'https://demo.example')
     await click(field('Email'))
     await type(field('Why does the app need'), ' receipts ')
+    await click(document.querySelector<HTMLElement>('button[role=switch]')!)
     await submit(button('Save'))
-    expect(sent('PUT')[0].body).toEqual({ source: 'external', slug: 'demo', url: 'https://demo.example', scopes: ['openid', 'profile', 'email'], scope_reasons: { email: 'receipts' } })
+    expect(sent('PUT')[0].body).toEqual({ source: 'external', slug: 'demo', url: 'https://demo.example', scopes: ['openid', 'profile', 'email'], scope_reasons: { email: 'receipts' }, optional_scopes: ['email'] })
   })
 
   it('submits a draft and manages domains of a hosted app', async () => {

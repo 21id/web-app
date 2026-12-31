@@ -70,7 +70,10 @@ export function Consent({ app, account, host, scopes, busy, error, action, neede
           t('Your answer also applies when you open the app.'),
         ].filter(Boolean).join(' '))}
       </> : <>
-      {locked.length > 0 && <ul>{locked.map(scope => <li key={scope.id}>{detail(scope)}</li>)}</ul>}
+      {locked.length > 0 && <div className="consent-required" role="group" aria-label={t('Comes with the app')}>
+        <h4>{t('Comes with the app')}</h4>
+        <ul>{locked.map(scope => <li key={scope.id}><Check size={16} strokeWidth={2.5} aria-hidden />{detail(scope)}</li>)}</ul>
+      </div>}
       {optional.length > 0 && <fieldset>
         <legend>{t('Optional')}</legend>
         {optional.map(option)}

@@ -75,18 +75,20 @@ export function MiniSource({ value, change }: { value: 'hosted' | 'external'; ch
   </fieldset>
 }
 
-/** What the student sees: required items are ticked, everything optional starts unticked. */
-export function ConsentPreview({ input, catalog }: { input: Pick<ApplicationInput, 'name' | 'domain' | 'scopes' | 'scope_reasons' | 'privacy_url' | 'tos_url'>; catalog: ScopeInfo[] }) {
+/** What the student sees: required items are ticked, everything optional starts unticked.
+    With a mini-app every declared permission is required until its manager says otherwise. */
+export function ConsentPreview({ input, catalog, mini }: { mini?: boolean; input: Pick<ApplicationInput, 'name' | 'domain' | 'scopes' | 'scope_reasons' | 'privacy_url' | 'tos_url'>; catalog: ScopeInfo[] }) {
   const t = useT()
   const { locale } = useLocale()
   const app = input.name.trim() || t('Your app')
   const selected = catalog.filter(scope => scope.locked || input.scopes.includes(scope.id))
   const own = selected.filter(scope => !scope.provider)
   const through = selected.filter(scope => scope.provider)
+  const required = (scope: ScopeInfo) => scope.locked || Boolean(mini && !scope.provider)
   const row = (scope: ScopeInfo, text: string) => <li key={scope.id}>
-    <span className="preview-box" data-checked={scope.locked || undefined} aria-hidden />
+    <span className="preview-box" data-checked={required(scope) || undefined} aria-hidden />
     <span><span className="scope-title">{text}{scope.sensitive && <span className="chip sensitive">{t('Sensitive')}</span>}</span>
-      <small>{scope.locked ? t('Required') : t('Optional, off by default')}</small>
+      <small>{required(scope) ? t('Required') : t('Optional, off by default')}</small>
       {input.scope_reasons[scope.id]?.trim() && needsReason(scope.id) && <small>{t('Why: {reason}', { reason: input.scope_reasons[scope.id] })}</small>}
     </span>
   </li>
@@ -269,7 +271,7 @@ export function ApplicationForm({ app, account, save, busy, error }: { app?: Dev
           {text('tos_url', 'Terms of use URL', { maxLength: 1024, type: 'url', placeholder: 'https://example.org/terms' })}
         </>}
         {current === 'permissions' && <>
-          <p className="muted">{t('Ask only for what your app needs. Students can refuse optional permissions.')}{mini && ' ' + t('The mini-app gets the same list. You can change it later in its tab.')}</p>
+          <p className="muted">{mini ? t('The mini-app gets the same list, and students accept it as a whole. In its tab you can change it and let students decline single permissions.') : t('Ask only for what your app needs. Students can refuse optional permissions.')}</p>
           <ScopePicker catalog={rows} value={input} problems={problems} change={next => { setInput(previous => ({ ...previous, ...next })); setProblems([]); setFormError('') }} />
         </>}
         {current === 'review' && <dl className="facts">
@@ -287,6 +289,6 @@ export function ApplicationForm({ app, account, save, busy, error }: { app?: Dev
         </div>
       </form>
     </Panel>
-    <ConsentPreview input={{ ...input, domain: hosted ?? input.domain }} catalog={rows} />
+    <ConsentPreview input={{ ...input, domain: hosted ?? input.domain }} catalog={rows} mini={Boolean(mini ?? app?.mini)} />
   </div>
 }
