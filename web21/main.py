@@ -26,6 +26,7 @@ from . import (
     administration,
     app_actions,
     app_keys,
+    app_logins,
     app_notifications,
     campuses_public,
     card_registry,
@@ -84,7 +85,6 @@ from .sessions import (
     login,
     now,
     session,
-    sign_out,
 )
 
 
@@ -291,6 +291,8 @@ async def guard(request: Request, call_next):
 
 
 app.middleware("http")(account_deletion.lock)
+
+app.middleware("http")(app_logins.follow_sign_in)
 # Added last so it is outermost and answers preflight requests itself.
 app.middleware("http")(platform_api.cors)
 
@@ -467,10 +469,12 @@ def card(request: Request):
 
 
 @app.post("/api/accounts/{key}/main")
-def switch(key: str, request: Request):
+def switch(key: str, request: Request, response: Response):
     device, users, _ = current(request)
     if key not in users:
         raise HTTPException(404, "Account not linked")
+    if key != device["main"]:
+        app_logins.forget_here(request, response)
     app.state.db.web_devices.update_one(
         {"_id": device["_id"], "members." + key: device["members"][key]},
         {"$set": {"main": key}},
@@ -498,9 +502,11 @@ def unlink(device, key, user):
 
 
 @app.delete("/api/accounts/{key}")
-def remove_account(key: str, request: Request):
+def remove_account(key: str, request: Request, response: Response):
     device, users, _ = current(request)
     if key in users:
+        app_logins.forget_here(request, response)
+        app_logins.end_sessions(app.state.db, users[key]["_id"])
         unlink(device["_id"], key, users[key])
         audit(request, users[key]["_id"], "auth.account.unlink")
 
@@ -511,8 +517,9 @@ def revoke_device(key: UUID, request: Request, response: Response):
     device, _, user = current(request)
     here = str(key) == device["_id"]
     if here:
-        sign_out(request, response)
+        app_logins.sign_out(request, response)
     else:
+        app_logins.forget_everywhere(app.state, user)
         unlink(str(key), str(user["_id"]), user)
     audit(request, user["_id"], "auth.session.revoke")
     return {"signed_out": here}
@@ -522,7 +529,7 @@ def revoke_device(key: UUID, request: Request, response: Response):
 def logout(request: Request, response: Response):
     """Sign this browser out of every linked account; repeating it is harmless."""
     device = session(request)
-    sign_out(request, response)
+    app_logins.sign_out(request, response)
     if device:
         for key in device["members"]:
             audit(request, ObjectId(key), "auth.signout")

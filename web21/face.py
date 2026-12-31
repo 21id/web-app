@@ -17,6 +17,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException
 
 from . import face_engine, security_events
+from .app_logins import forget_everywhere
 from .client_ip import client_ip, ip_group
 from .onboarding import (
     Attempt,
@@ -862,6 +863,7 @@ def revoke(db, user):
 @router.delete("")
 def disable(request: Request):
     user = current(request)[2]
+    forget_everywhere(request.app.state, user)
     revoke(request.app.state.db, user)
     _audit(request, "face.remove", subject=user["_id"], actor=user["_id"])
 

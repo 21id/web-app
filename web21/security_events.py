@@ -173,7 +173,8 @@ def mine(request: Request, after: str | None = Query(default=None, max_length=80
 @router.post("/sessions/end")
 def end_sessions(request: Request, response: Response):
     """End every session of the active account, and this browser for all its accounts."""
-    from .sessions import current, end_all, sign_out
+    from .app_logins import sign_out
+    from .sessions import current, end_all
 
     user = current(request)[2]
     event = {

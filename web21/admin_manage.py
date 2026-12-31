@@ -21,6 +21,7 @@ from .administration import (
     operator,
     problem,
 )
+from .app_logins import forget_everywhere
 from .apps import CONSENTS
 from .developers import Problem
 from .onboarding import busy, limited
@@ -71,6 +72,8 @@ def end_session(key: str, session_id: str, request: Request, reason: str = Why):
     state, actor, user = target(request, key, destructive=True)
     member = "members." + str(user["_id"])
     devices = state.db.web_devices
+    if devices.find_one({"_id": session_id, member: {"$exists": True}}, {"_id": 1}):
+        forget_everywhere(state, user)
     if not devices.update_one(
         {"_id": session_id, member: {"$exists": True}}, {"$unset": {member: ""}}
     ).modified_count:
@@ -105,6 +108,7 @@ def remove_passkey(key: str, passkey_id: str, request: Request, reason: str = Wh
         subject=uid,
         id=passkey_id,
     )
+    forget_everywhere(state, user)
     db.web_devices.update_many(
         {"members." + uid: "passkey:" + passkey_id}, {"$unset": {"members." + uid: ""}}
     )
@@ -120,6 +124,7 @@ def remove_factors(key: str, request: Request, reason: str = Why):
     from .hardware import call
 
     call(state, "factors/revoke", origin=request, actor=actor, subject=uid)
+    forget_everywhere(state, user)
     member = "members." + uid
     state.db.web_devices.update_many(
         {member: {"$regex": "^(passkey|id_card):"}}, {"$unset": {member: ""}}
@@ -131,6 +136,7 @@ def remove_factors(key: str, request: Request, reason: str = Why):
 @router.post("/students/{key}/face/remove", status_code=204)
 def remove_face(key: str, payload: Reason, request: Request):
     state, actor, user = target(request, key, destructive=True)
+    forget_everywhere(state, user)
     face.revoke(state.db, user)
     done(state, actor, user, "student.face.remove", payload.reason, "face")
 
