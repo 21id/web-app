@@ -114,7 +114,7 @@ def test_audience_rules_and_language_fallback(world):
         return client.post(
             f"/api/admin/broadcasts/{row['id']}/audience-count",
             json={"audience": audience},
-        ).json()["count"]
+        ).json()["total"]
 
     assert count() == 2
     assert count(campuses=["SKD"]) == 1

@@ -42,6 +42,8 @@ def test_every_administrator_route_denies_other_students(portal):
         ("post", "app-actions/app.a.b", {"decision": "approve"}),
         ("post", f"apps/{app}/approve", None),
         ("get", "apps?scope=global", None),
+        ("get", "review-queue", None),
+        ("get", f"apps/{app}/history", None),
         ("get", "communities?scope=global", None),
         ("get", "community-groups", None),
         (

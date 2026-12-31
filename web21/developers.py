@@ -21,11 +21,16 @@ from .apps import (
 )
 from .onboarding import Nickname, digest, limited
 from .photos import clean_photo
+from .review_items import difference, note
 from .sessions import current, now, require_recent
 
 router = APIRouter(prefix="/api")
 # How long ago the docs console's user may have signed in for disruptive actions.
 DOCS_FRESH = timedelta(minutes=30)
+# Only an administrator grants these to an app; no app can ask for them.
+SPECIAL_SCOPES = frozenset(
+    {"school:students:read", "messages:moderated", "messages:images"}
+)
 
 
 class Problem(HTTPException):
@@ -82,11 +87,8 @@ def check_scopes(state, scopes, *, sandbox=False):
     rows = catalog(state)
     if any(row.get("locked") and key not in scopes for key, row in rows.items()):
         raise HTTPException(422, "Missing required permission")
-    # apps:manage belongs to the first-party clients, which are not registered here;
-    # the others are only granted by an administrator to a mini-app.
-    unknown = set(scopes) - (
-        set(rows) - {"apps:manage", "school:students:read", "messages:moderated"}
-    )
+    # apps:manage belongs to the first-party clients, which are not registered here.
+    unknown = set(scopes) - (set(rows) - {"apps:manage"} - SPECIAL_SCOPES)
     if unknown and sandbox:
         # A declared action works with test clients before it is reviewed.
         unknown -= {
@@ -167,6 +169,8 @@ def present(state, row):
             "device_flow",
             "slug",
             "review_reason",
+            "submitted_at",
+            "reviewed_at",
             "hosting",
             "subdomain",
             "status",
@@ -237,7 +241,7 @@ def edit(key: UUID, payload: Application, request: Request):
         "test_client_id": row.get("test_client_id") or str(uuid4()),
         "test_enabled": True,
     }
-    fields = sorted(k for k, v in data.items() if row.get(k) != v)
+    diff = difference(row, data)
     row.update(changes)
     try:
         provision(state, row, edit=updating)
@@ -249,7 +253,8 @@ def edit(key: UUID, payload: Application, request: Request):
         {"$set": {**changes, "status": "pending"}},
     )
     state.db.web_test_tokens.delete_one({"_id": str(key)})
-    audit(request, "app.update", str(key), fields=fields)
+    audit(request, "app.update", str(key), fields=sorted(diff["after"]))
+    note(state.db, actor(request), "app.update", key, app_id=str(key), **diff)
 
 
 class SecretRequest(BaseModel):

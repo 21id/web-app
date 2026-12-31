@@ -10,7 +10,8 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from pymongo.errors import DuplicateKeyError
 
-from .developers import Problem, audit, own
+from .developers import Problem, actor, audit, own
+from .review_items import note
 from .sessions import now
 
 router = APIRouter(prefix="/api")
@@ -73,6 +74,7 @@ def present(row):
                 "withdrawn_at",
                 "review_reason",
                 "created_at",
+                "submitted_at",
                 "reviewed_at",
             )
         },
@@ -158,7 +160,9 @@ def change(key: UUID, scope: str, payload: Change, request: Request):
     update = payload.model_dump(exclude={"submit"}, exclude_none=True)
     fields = sorted(k for k, v in update.items() if row.get(k) != v)
     if payload.submit:
-        update.update(status="pending", review_reason=None, reviewed_at=None)
+        update.update(
+            status="pending", submitted_at=now(), review_reason=None, reviewed_at=None
+        )
     elif update:
         # Edited text is withdrawn from review until it is submitted again.
         update["status"] = "draft"
@@ -170,4 +174,14 @@ def change(key: UUID, scope: str, payload: Change, request: Request):
         row.update(update)
         event = "app.action.submit" if payload.submit else "app.action.update"
         audit(request, event, app["_id"], action_id=scope, fields=fields)
+        if payload.submit:
+            note(
+                db,
+                actor(request),
+                "app_action.submit",
+                scope,
+                app_id=app["_id"],
+                before={},
+                after={k: row.get(k) for k in ("titles", "descriptions", "sensitive")},
+            )
     return present(row)

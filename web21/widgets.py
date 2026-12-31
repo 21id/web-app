@@ -38,6 +38,7 @@ from .administration import (
 )
 from .developers import Problem
 from .onboarding import digest
+from .review_items import difference, note
 from .sessions import current, now
 
 router = APIRouter(prefix="/api")
@@ -382,6 +383,8 @@ def managed(state, app, row, lang):
         "scopes": row["content"]["scopes"],
         "demo": row["content"]["demo"],
         "status": row["status"],
+        "submitted_at": row.get("submitted_at"),
+        "reviewed_at": row.get("reviewed_at"),
         "review_reason": row.get("review_reason", ""),
         "live": bool(row.get("live")) and not row.get("retired"),
         "hidden": bool(row.get("hidden")),
@@ -403,6 +406,11 @@ def own_widgets(key: UUID, request: Request, lang: Lang = "en"):
 class Submission(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: str = Field(max_length=64)
+
+
+def reviewed(content):
+    """What a reviewer reads, without the demo data, which may be long."""
+    return {k: v for k, v in (content or {}).items() if k != "demo"}
 
 
 def check_scopes(app, content):
@@ -440,6 +448,16 @@ def submit(
     ).matched_count:
         raise revision_changed()
     developers.audit(request, "app.widget.submit", app["_id"], widget=name)
+    note(
+        state.db,
+        developers.actor(request),
+        "widget.submit",
+        row["_id"],
+        app_id=app["_id"],
+        **difference(
+            reviewed((row.get("live") or {}).get("content")), reviewed(row["content"])
+        ),
+    )
     # The host must keep this version from now on.
     mini_apps.notify_host(state)
     return managed(state, app, state.db.web_widgets.find_one({"_id": row["_id"]}), lang)
@@ -461,13 +479,17 @@ def decisions(app, row):
 def review_list(
     request: Request,
     status: Literal["pending", "approved", "rejected", "draft"] | None = None,
+    app: UUID | None = None,
     after: str = "",
     limit: int = Query(40, ge=1, le=100),
     lang: Lang = "en",
 ):
     state, actor = operator(request)
     db = state.db
-    query = {"status": status} if status else {}
+    query = {
+        **({"status": status} if status else {}),
+        **({"app_id": str(app)} if app else {}),
+    }
     start = offset(after)
     order = [("submitted_at", 1), ("_id", 1)]
     rows = list(db.web_widgets.find(query).sort(order).skip(start).limit(limit + 1))
@@ -475,16 +497,16 @@ def review_list(
     audit(state, actor, "widgets.list", "widgets")
     items = []
     for row in rows[:limit]:
-        app = apps.get(row["app_id"])
-        if app and app.get("mini"):
+        parent = apps.get(row["app_id"])
+        if parent and parent.get("mini"):
             live = row.get("live")
             items.append(
                 {
-                    **managed(state, app, row, lang),
+                    **managed(state, parent, row, lang),
                     "content": row["content"],
-                    "actions": decisions(app, row),
+                    "actions": decisions(parent, row),
                     "live_frame_url": frame_url(
-                        state, app, live["deployment"], row["key"], preview=True
+                        state, parent, live["deployment"], row["key"], preview=True
                     )
                     if live
                     else None,
@@ -525,14 +547,29 @@ def decide(key: UUID, payload: Decision, request: Request):
         check_scopes(app, row["content"])
         live = {k: row[k] for k in ("content", "hash", "deployment")}
         update = {
-            "$set": {"status": "approved", "live": live},
+            "$set": {"status": "approved", "live": live, "reviewed_at": now()},
             "$unset": {"review_reason": ""},
         }
+        diff = difference(
+            {
+                "status": row["status"],
+                **reviewed((row.get("live") or {}).get("content")),
+            },
+            {"status": "approved", **reviewed(row["content"])},
+        )
     elif decision == "reject":
-        update = {"$set": {"status": "rejected", "review_reason": payload.reason}}
+        update = {
+            "$set": {
+                "status": "rejected",
+                "review_reason": payload.reason,
+                "reviewed_at": now(),
+            }
+        }
+        diff = difference({"status": row["status"]}, {"status": "rejected"})
     else:
         hidden = decision == "hide"
         update = {"$set": {"hidden": hidden, "hidden_reason": payload.reason}}
+        diff = difference({"hidden": bool(row.get("hidden"))}, {"hidden": hidden})
     if not db.web_widgets.update_one(query, update).matched_count:
         raise revision_changed()
     audit(
@@ -543,6 +580,7 @@ def decide(key: UUID, payload: Decision, request: Request):
         subject=app["owner"],
         app_id=app["_id"],
         reason=payload.reason,
+        **diff,
     )
     mini_apps.notify_host(state)
 
