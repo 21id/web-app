@@ -54,7 +54,7 @@ export function TelegramPreview({ image, texts, buttons, lang }: { image?: strin
   return <div className="telegram" aria-label={t('Preview')}>
     <div className="telegram-bar">21ID<small>{t('bot')}</small></div>
     <div className="telegram-chat">
-      {text || image ? <div className="telegram-bubble" data-image={image ? true : undefined}>{image && <img src={image} alt={t('Image')} />}{text && <p>{text}</p>}<time aria-hidden>12:00</time></div>
+      {text || image ? <div className="telegram-bubble" data-image={image ? true : undefined}>{image && <img src={encodeURI(image)} alt={t('Image')} />}{text && <p>{text}</p>}<time aria-hidden>12:00</time></div>
         : <p className="telegram-empty">{t('Write a message to see it here.')}</p>}
       {(text || image) && buttons.map((row, index) => <div key={index} className="telegram-row">{row.map((button, column) => {
         const Kind = button.type === 'web_app' ? AppWindow : ArrowUpRight
