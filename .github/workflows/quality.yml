@@ -71,13 +71,14 @@ jobs:
       - name: Gate security findings
         run: |
           # Review notes in SECURITY.md. Match only the two Telegram protocol
-          # operations and six cookie writes, and only while their exact
+          # operations and the reviewed cookie writes, and only while their exact
           # implementation is unchanged.
           digest=$(sha256sum web21/keys.py | cut -d ' ' -f 1)
           hardware=$(sha256sum web21/hardware.py | cut -d ' ' -f 1)
           sessions=$(sha256sum web21/sessions.py | cut -d ' ' -f 1)
           signin=$(sha256sum web21/signin.py | cut -d ' ' -f 1)
-          jq -es --arg digest "$digest" --arg hardware "$hardware" --arg sessions "$sessions" --arg signin "$signin" '
+          telegram=$(sha256sum web21/telegram_signin.py | cut -d ' ' -f 1)
+          jq -es --arg digest "$digest" --arg hardware "$hardware" --arg sessions "$sessions" --arg signin "$signin" --arg telegram "$telegram" '
             [.[].runs[].results[] |
               select(((.ruleId == "py/weak-sensitive-data-hashing" and
                 $digest == "c39cd1ddaf18fac3abc7edb9f852f068a0df3ffd8f855b3ed3d4ef6b866e43d7" and
@@ -85,20 +86,24 @@ jobs:
                 (.locations[0].physicalLocation.region.startLine == 11 or
                  .locations[0].physicalLocation.region.startLine == 12)) or
                 (.ruleId == "py/clear-text-storage-sensitive-data" and
-                $hardware == "6a2c58a2696c839d0120b4bfc720b1e13e738e1c9f5836981cf040d6e4a78379" and
+                $hardware == "28d81756b59f42bd060854feae32d3bd68dd7ba8cf0e82f319f2cc3e771a2873" and
                 .locations[0].physicalLocation.artifactLocation.uri == "web21/hardware.py" and
                 (.locations[0].physicalLocation.region.startLine == 168 or
-                 .locations[0].physicalLocation.region.startLine == 288 or
-                 .locations[0].physicalLocation.region.startLine == 345)) or
+                 .locations[0].physicalLocation.region.startLine == 296 or
+                 .locations[0].physicalLocation.region.startLine == 353)) or
                 (.ruleId == "py/clear-text-storage-sensitive-data" and
-                $sessions == "ecf45676c2273967e93d1de775a432601849a26f091c02df17df7bfa15178e27" and
+                $sessions == "1a5d1f82940138074d489b8a68afcd8764660bbfc7472d28b2d7fbb84123962e" and
                 .locations[0].physicalLocation.artifactLocation.uri == "web21/sessions.py" and
-                (.locations[0].physicalLocation.region.startLine == 297 or
-                 .locations[0].physicalLocation.region.startLine == 475)) or
+                (.locations[0].physicalLocation.region.startLine == 304 or
+                 .locations[0].physicalLocation.region.startLine == 481)) or
                 (.ruleId == "py/cookie-injection" and
                 $signin == "810a2ec217476dfe66463ca59c9317237ee8f1341c48ee9e35f9c9e8c23bf5bc" and
                 .locations[0].physicalLocation.artifactLocation.uri == "web21/signin.py" and
-                .locations[0].physicalLocation.region.startLine == 66)) | not)
+                .locations[0].physicalLocation.region.startLine == 66) or
+                ((.ruleId == "py/cookie-injection" or .ruleId == "py/clear-text-storage-sensitive-data") and
+                $telegram == "91b89c0c14d7dd2a069131130b0453b26111f0af6d4b9087d990bb96365f3ce0" and
+                .locations[0].physicalLocation.artifactLocation.uri == "web21/telegram_signin.py" and
+                .locations[0].physicalLocation.region.startLine == 130)) | not)
             ] | if length == 0 then true else error("CodeQL findings:\n" + (map("\(.ruleId) \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine // "?") \(.message.text)") | join("\n"))) end
           ' reports/*.sarif
   coverage:

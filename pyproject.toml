@@ -1,5 +1,6 @@
 [project]
 name="web21"
+license = "MIT"
 version="0.1.0"
 requires-python=">=3.14"
 dependencies=[
@@ -15,6 +16,7 @@ dependencies=[
     "opencv-python-headless>=5.1.0.95",
     "cryptography>=51.0.1",
     "dnspython>=2.8.0",
+    "maxminddb==3.3.0",
 ]
 
 [dependency-groups]
