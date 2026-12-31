@@ -181,8 +181,15 @@ def test_a_stranger_takes_back_only_what_that_session_added(world):
     db.web_profiles.insert_one(
         {"_id": uid, "face_consent_at": since, "face_reference": "x"}
     )
-    # Hydra is never asked: app and command-line access from before stays.
-    state.hydra = None
+    # Apps this session signed in to must ask again; what the student allowed them,
+    # and command-line access, stays.
+    asked = []
+    state.hydra = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda r: asked.append(str(r.url)) or httpx.Response(204)
+        ),
+        base_url="https://hydra",
+    )
 
     disown.run_due(state)
 
@@ -197,6 +204,7 @@ def test_a_stranger_takes_back_only_what_that_session_added(world):
     assert db.web_profiles.find_one({"_id": uid})["face_reference"] == "x"
     assert db.user.find_one({"_id": uid})["telegram_id"] == 123
     assert calls == []
+    assert asked == [f"https://hydra/admin/oauth2/auth/sessions/login?subject={uid}"]
 
 
 def test_a_stranger_takes_back_the_face_link_and_requests_of_that_session(world):

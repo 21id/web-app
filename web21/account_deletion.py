@@ -34,7 +34,7 @@ from . import face, mini_apps, mini_hosting, onboarding, security_events
 from .administration import audit, global_role, operator, problem
 from .issuance import DAILY_ORDERS, LATE_PAYMENT
 from .mini_state import end_mini
-from .sessions import current, now, require_recent, revoke_consents, session
+from .sessions import current, end_logins, now, require_recent, revoke_consents, session
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -632,11 +632,7 @@ def notify(state, nickname, language, kind, **values):
 
 def revoke_access(state, uid):
     """End OAuth logins and every consent, and with them the apps' tokens."""
-    response = state.hydra.delete(
-        "/admin/oauth2/auth/sessions/login", params={"subject": str(uid)}
-    )
-    if not response.is_success and response.status_code != 404:
-        response.raise_for_status()
+    end_logins(state, subject=str(uid))
     revoke_consents(state, uid)
 
 

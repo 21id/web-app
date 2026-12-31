@@ -21,6 +21,9 @@ IDLE = timedelta(days=14)
 # Remembers a browser so that only a new one is announced.
 DEVICE_COOKIE = "__Host-21device"
 DEVICE_AGE = 365 * 86400
+# Set by auth-api, on this host: the login session apps are signed in from in this browser.
+# The short name is used without TLS, in development.
+LOGIN_COOKIES = ("__Host-21id_login", "21id_login")
 # How fresh a sign-in must be for destructive actions.
 RECENT = timedelta(minutes=5)
 
@@ -183,6 +186,54 @@ def require_recent(request: Request):
     return user
 
 
+def end_logins(state, **whose):
+    """End remembered app sign-ins of a `subject` everywhere, or the one with this `sid`."""
+    response = state.hydra.delete("/admin/oauth2/auth/sessions/login", params=whose)
+    if not response.is_success and response.status_code != 404:
+        response.raise_for_status()
+
+
+def not_ended():
+    logging.getLogger(__name__).warning("OAuth login sessions were not ended")
+    return HTTPException(
+        502,
+        {
+            "code": "sessions_not_ended",
+            "message": "Could not end all sessions. Try again.",
+        },
+    )
+
+
+def end_app_sessions(db, *user_ids):
+    """Apps opened on their own page must sign in again. In the portal they renew by launch."""
+    db.mini_sessions.delete_many({"user_id": {"$in": list(user_ids)}, "via": "oauth"})
+
+
+def forget_logins(state, user):
+    """After a device or a credential is removed: apps must not outlive it.
+
+    Hydra cannot tell which browser it was, so every browser's app sign-in ends. One with a
+    portal session gets a new one without asking the student.
+    """
+    try:
+        end_logins(state, subject=str(user["_id"]))
+    except httpx.HTTPError:
+        raise not_ended() from None
+    end_app_sessions(state.db, user["_id"])
+
+
+def forget_browser_login(request, response):
+    """The active account changes or leaves: apps in this browser must not keep the old one."""
+    for name in LOGIN_COOKIES:
+        if not (sid := request.cookies.get(name)):
+            continue
+        try:
+            end_logins(request.app.state, sid=sid)
+        except httpx.HTTPError:
+            raise not_ended() from None
+        response.delete_cookie(name, secure=True, httponly=True, samesite="lax")
+
+
 def revoke_consents(state, user_id, client=None):
     """Revoke one client's consent, or every one, and with it its tokens."""
     scope = {"client": client} if client else {"all": "true"}
@@ -207,24 +258,13 @@ def end_all(state, user, *, apps=False):
     uid = user["_id"]
     # OAuth first: if it fails nothing is removed and the person can try again.
     try:
-        response = state.hydra.delete(
-            "/admin/oauth2/auth/sessions/login", params={"subject": str(uid)}
-        )
-        if not response.is_success and response.status_code != 404:
-            response.raise_for_status()
+        end_logins(state, subject=str(uid))
         if apps:
             revoke_consents(state, uid)
         else:
             revoke_cli(state, uid)
     except httpx.HTTPError:
-        logging.getLogger(__name__).warning("OAuth login sessions were not ended")
-        raise HTTPException(
-            502,
-            {
-                "code": "sessions_not_ended",
-                "message": "Could not end all sessions. Try again.",
-            },
-        ) from None
+        raise not_ended() from None
     member = "members." + str(uid)
     db.web_devices.update_many({member: {"$exists": True}}, {"$unset": {member: ""}})
     db.web_devices.delete_many({"members": {}})
@@ -320,9 +360,13 @@ def renew(request, response, user, method):
 
 def sign_out(request, response):
     """Forget this browser, with every account linked in it."""
+    # First: if it fails nothing is removed and the person can try again.
+    forget_browser_login(request, response)
+    db = request.app.state.db
     device = session(request)
     if device:
-        request.app.state.db.web_devices.delete_one({"_id": device["_id"]})
+        db.web_devices.delete_one({"_id": device["_id"]})
+        end_app_sessions(db, *(ObjectId(key) for key in device["members"]))
     response.delete_cookie(COOKIE, secure=True, httponly=True, samesite="lax")
 
 
@@ -444,19 +488,20 @@ def attach(request, response, user, credential, old, launch=None):
     key = str(user["_id"])
     if full(old, user):
         raise HTTPException(409, "Remove an account first")
+    main = old["main"] if old and launch else key
+    if not old or old["main"] != main:
+        forget_browser_login(request, response)
     welcome(db, user)
     secret = secrets.token_urlsafe(32)
     values = {
         "secret": hashlib.sha256(secret.encode()).hexdigest(),
         "last_seen": now(),
-        "main": key,
+        "main": main,
         # Proof of a fresh sign-in; every sign-in method counts.
         "face_reauth": {"subject": user["_id"], "at": now()},
     }
     if launch:
         values["launch"] = launch
-        if old:
-            values["main"] = old["main"]
     if old:
         values["members." + key] = credential
         if not db.web_devices.update_one(

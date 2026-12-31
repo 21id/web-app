@@ -80,7 +80,10 @@ from .qr import router as qr_router
 from .sessions import (
     current,
     device_filter,
+    end_app_sessions,
     end_face_sessions,
+    forget_browser_login,
+    forget_logins,
     login,
     now,
     session,
@@ -467,10 +470,12 @@ def card(request: Request):
 
 
 @app.post("/api/accounts/{key}/main")
-def switch(key: str, request: Request):
+def switch(key: str, request: Request, response: Response):
     device, users, _ = current(request)
     if key not in users:
         raise HTTPException(404, "Account not linked")
+    if key != device["main"]:
+        forget_browser_login(request, response)
     app.state.db.web_devices.update_one(
         {"_id": device["_id"], "members." + key: device["members"][key]},
         {"$set": {"main": key}},
@@ -498,9 +503,11 @@ def unlink(device, key, user):
 
 
 @app.delete("/api/accounts/{key}")
-def remove_account(key: str, request: Request):
+def remove_account(key: str, request: Request, response: Response):
     device, users, _ = current(request)
     if key in users:
+        forget_browser_login(request, response)
+        end_app_sessions(app.state.db, users[key]["_id"])
         unlink(device["_id"], key, users[key])
         audit(request, users[key]["_id"], "auth.account.unlink")
 
@@ -513,6 +520,7 @@ def revoke_device(key: UUID, request: Request, response: Response):
     if here:
         sign_out(request, response)
     else:
+        forget_logins(app.state, user)
         unlink(str(key), str(user["_id"]), user)
     audit(request, user["_id"], "auth.session.revoke")
     return {"signed_out": here}
