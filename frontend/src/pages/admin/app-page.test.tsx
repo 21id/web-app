@@ -160,3 +160,36 @@ describe('history', () => {
     expect(find('Previous')).toBeTruthy()
   })
 })
+
+describe('empty and incomplete answers', () => {
+  it('says that there is nothing to report on', async () => {
+    routes['GET /admin/apps/a1/reports'] = { mini: [], senders: [] }
+    await open('reports')
+    await shows('No open reports.')
+  })
+
+  it('says that no messages were sent, beside the limits', async () => {
+    routes['GET /admin/apps/a1/usage'] = { ...usage, days: [] }
+    routes['GET /admin/apps/a1/templates'] = { items: [], next: null }
+    await open('messages')
+    await shows('No messages in this time.')
+    expect(page()).toContain('Daily limits')
+  })
+
+  it('names a reporter and a sender that are no longer known with a dash', async () => {
+    routes['GET /admin/apps/a1/reports'] = { mini: [{ id: 'r1', reporter: null, reason: 'Spam', created_at: '2026-01-01T00:00:00Z' }], senders: [{ sender_id: 's2', nickname: null, count: 1, reporters: 1, paused: false }] }
+    await open('reports')
+    await shows('—: Spam')
+    expect(find('Resolve and unpause')).toBeUndefined()
+  })
+
+  it('offers to show a hidden app again and says since when a change waits', async () => {
+    routes['PATCH /apps/a1/directory'] = {}
+    await open('overview', true, { directory_hidden: true, waiting_kinds: ['app_change'], change_submitted_at: '2026-01-03T00:00:00Z' })
+    expect(page()).toContain('Hidden from the public list')
+    expect(page()).toContain('Waiting for review since')
+    await click('Show in the directory')
+    await click('Confirm', dialog())
+    expect(sent('PATCH')[0].body).toEqual({ hidden: false })
+  })
+})
