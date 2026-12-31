@@ -527,6 +527,7 @@ def admin_calls(message):
         ("list", {}),
         ("update", {"id": message, "text": "Changed", "revision": 0}),
         ("delete", {"id": message, "revision": 0}),
+        ("decide", {"id": message, "decision": "approved", "revision": 0}),
     )
 
 
@@ -587,6 +588,8 @@ def test_a_moderator_edits_and_removes_only_its_apps_items(world):
             {"_id": message}, {"$set": {"status": status}}
         )
         for method, params in admin_calls(message)[1:]:
+            if method == "decide":
+                continue
             busy = admin_ask(world, key, session, method, {**params, "revision": 1})
             assert busy.status_code == 409 and busy.json()["code"] == "busy"
     world.db.moderated_messages.update_one(
@@ -607,6 +610,41 @@ def test_a_moderator_edits_and_removes_only_its_apps_items(world):
     for word in ("moderated.list", "moderated.update", "moderated.delete"):
         assert word in trail
     assert "Kinder words" not in trail and "Guess me" not in trail
+
+
+def test_a_pending_item_is_decided_once_and_on_the_revision_seen(world):
+    admin(world)
+    author = add_student(world.db, SECRET)
+    key, session = moderated_app(world)
+    other, other_session = moderated_app(world)
+    message = deliver(world, key, author)
+    world.db.moderated_messages.update_one(
+        {"_id": message}, {"$set": {"status": "pending"}, "$unset": {"decided_at": ""}}
+    )
+    verdict = {"id": message, "decision": "rejected", "revision": 0}
+    missing = admin_ask(world, other, other_session, "decide", verdict)
+    assert missing.status_code == 404
+    stale = admin_ask(world, key, session, "decide", {**verdict, "revision": 3})
+    assert stale.status_code == 409 and stale.json()["code"] == "revision_changed"
+
+    def one(decision):
+        params = {**verdict, "decision": decision, "reason": " Not kind "}
+        return admin_ask(world, key, session, "decide", params)
+
+    with ThreadPoolExecutor(2) as pool:
+        answers = list(pool.map(one, ("approved", "rejected")))
+    won, lost = sorted(answers, key=lambda a: a.status_code)
+    assert (won.status_code, lost.status_code) == (200, 409)
+    assert lost.json()["code"] == "already_decided"
+    row = world.db.moderated_messages.find_one({"_id": message})
+    assert row["status"] == won.json()["status"] and row["revision"] == 1
+    assert row["decided_by"] == world.me and row["decided_at"]
+    assert row.get("reason") == ("Not kind" if row["status"] == "rejected" else None)
+    trail = repr(list(world.db.admin_audit.find())) + repr(
+        list(world.db.security_events.find())
+    )
+    assert "moderated." in trail
+    assert "Not kind" not in trail and "Guess me" not in trail
 
 
 def test_a_removed_tree_item_leaves_the_wall_and_the_author_sees_why(world):

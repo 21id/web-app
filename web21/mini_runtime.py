@@ -481,6 +481,11 @@ ID_METHODS: dict[str, tuple] = {
                 moderated_messages.admin_update,
             ),
             (
+                "admin_decide",
+                moderated_messages.AdminDecide,
+                moderated_messages.admin_decide,
+            ),
+            (
                 "admin_delete",
                 moderated_messages.AdminDelete,
                 moderated_messages.admin_delete,
