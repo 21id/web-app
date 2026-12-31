@@ -1,10 +1,10 @@
 /** Checks a faked success reply against the matching operation in the backend's openapi.json. */
 import Ajv from 'ajv'
 import type { ValidateFunction } from 'ajv'
-import raw from '../../openapi.json?raw'
+import document from '../../openapi.json'
 
 type Operation = { responses: Record<string, { content?: { 'application/json'?: { schema?: object } } }> }
-const spec = JSON.parse(raw) as { paths: Record<string, Record<string, Operation>>; components: object }
+const spec = document as unknown as { paths: Record<string, Record<string, Operation>>; components: object }
 const ajv = new Ajv({ format: false })
 const compiled = new Map<object, ValidateFunction>()
 const params = (template: string) => template.split('{').length

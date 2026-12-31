@@ -2306,7 +2306,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Start"
+                "$ref": "#/components/schemas/web21__face__Start"
               }
             }
           },
@@ -2416,7 +2416,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Confirm"
+                "$ref": "#/components/schemas/web21__face__Confirm"
               }
             }
           },
@@ -2622,7 +2622,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Attempt"
+                "$ref": "#/components/schemas/web21__onboarding__Attempt"
               }
             }
           },
@@ -16145,6 +16145,164 @@
         }
       }
     },
+    "/api/admin/students/{key}/invitation": {
+      "get": {
+        "summary": "Invitation",
+        "operationId": "invitation_api_admin_students__key__invitation_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/students/{key}/invitation/letters/{message_id}": {
+      "get": {
+        "summary": "Invitation Letter",
+        "operationId": "invitation_letter_api_admin_students__key__invitation_letters__message_id__get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Message Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/students/{key}/invitation/resend": {
+      "post": {
+        "summary": "Resend Invitation",
+        "operationId": "resend_invitation_api_admin_students__key__invitation_resend_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/students/{key}/otp-codes/view": {
+      "post": {
+        "summary": "View Codes",
+        "description": "A POST because showing a code is an audited disclosure.",
+        "operationId": "view_codes_api_admin_students__key__otp_codes_view_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/me/notices": {
       "get": {
         "summary": "Listing",
@@ -16872,6 +17030,568 @@
         }
       }
     },
+    "/api/telegram-signin/start": {
+      "post": {
+        "summary": "Start",
+        "operationId": "start_api_telegram_signin_start_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/web21__telegram_signin__Start"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/telegram-signin/status": {
+      "post": {
+        "summary": "Status",
+        "operationId": "status_api_telegram_signin_status_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/web21__telegram_signin__Attempt"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/telegram-signin/email": {
+      "post": {
+        "summary": "Email",
+        "operationId": "email_api_telegram_signin_email_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/web21__telegram_signin__Attempt"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/telegram-signin/connect": {
+      "post": {
+        "summary": "Connect",
+        "description": "Connect the Telegram account that answered, once the signed-in student says so.\n\nThe rules of the profile link hold: it never replaces a link and never takes a\nTelegram account from someone else.",
+        "operationId": "connect_api_telegram_signin_connect_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/web21__telegram_signin__Attempt"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/deletion": {
+      "get": {
+        "summary": "Status",
+        "operationId": "status_api_me_deletion_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deletion"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create",
+        "operationId": "create_api_me_deletion_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/web21__account_deletion__Confirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deletion"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Cancel",
+        "operationId": "cancel_api_me_deletion_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        }
+      }
+    },
+    "/api/me/deletion/code": {
+      "post": {
+        "summary": "Send Delete Code",
+        "operationId": "send_delete_code_api_me_deletion_code_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeSent"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/deletion/apps/{key}/withdraw": {
+      "post": {
+        "summary": "Withdraw",
+        "description": "The owner removes a published app, without an administrator.",
+        "operationId": "withdraw_api_me_deletion_apps__key__withdraw_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/web21__account_deletion__Confirm"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/deletion/apps/{key}/handover": {
+      "post": {
+        "summary": "Offer",
+        "description": "Offer the app to one of its managers, who has to accept.",
+        "operationId": "offer_api_me_deletion_apps__key__handover_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Offer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/app-handovers": {
+      "get": {
+        "summary": "Offers",
+        "operationId": "offers_api_me_app_handovers_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Offers"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/app-handovers/{key}/accept": {
+      "post": {
+        "summary": "Accept",
+        "operationId": "accept_api_me_app_handovers__key__accept_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/deletion/communities/{key}/release": {
+      "post": {
+        "summary": "Release",
+        "description": "Stop owning a community; its Telegram owner can connect it again.",
+        "operationId": "release_api_me_deletion_communities__key__release_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/deletions": {
+      "get": {
+        "summary": "Requests",
+        "operationId": "requests_api_admin_deletions_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jobs"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/students/{key}/deletion": {
+      "post": {
+        "summary": "Admin Create",
+        "operationId": "admin_create_api_admin_students__key__deletion_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deletion"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Admin Cancel",
+        "operationId": "admin_cancel_api_admin_students__key__deletion_delete",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Request_"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/deletions/{key}/retry": {
+      "post": {
+        "summary": "Retry",
+        "operationId": "retry_api_admin_deletions__key__retry_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Request_"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/export": {
+      "post": {
+        "summary": "Export",
+        "operationId": "export_api_me_export_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Export"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/internal/mini/widgets": {
       "post": {
         "summary": "Register",
@@ -16907,12 +17627,13 @@
     "/api/login": {
       "post": {
         "summary": "Login",
+        "description": "Sign in from inside the Telegram Mini App; a browser uses `telegram_signin`.",
         "operationId": "login_api_login_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Login"
+                "$ref": "#/components/schemas/MiniApp"
               }
             }
           },
@@ -17509,6 +18230,28 @@
           "reason"
         ],
         "title": "AdminCancel"
+      },
+      "AdminCreate": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 240,
+            "minLength": 4,
+            "title": "Reason"
+          },
+          "confirm": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "Confirm",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "AdminCreate"
       },
       "AdminOrder": {
         "properties": {
@@ -18830,20 +19573,6 @@
         "type": "object",
         "title": "Ask"
       },
-      "Attempt": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "pattern": "^[a-f0-9-]{36}$",
-            "title": "Id"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id"
-        ],
-        "title": "Attempt"
-      },
       "Audience-Input": {
         "properties": {
           "campuses": {
@@ -19011,6 +19740,54 @@
           "created_at"
         ],
         "title": "Block"
+      },
+      "Blocker": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Item-Output"
+            },
+            "type": "array",
+            "title": "Items",
+            "default": []
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "card_order_open",
+              "card_order_late_payment",
+              "community_owner",
+              "app_published",
+              "global_admin"
+            ],
+            "title": "Code"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Names"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Until"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "names"
+        ],
+        "title": "Blocker"
       },
       "Body_finish_api_face_finish_post": {
         "properties": {
@@ -19226,6 +20003,14 @@
       },
       "Button": {
         "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "url",
+              "web_app"
+            ],
+            "title": "Type"
+          },
           "labels": {
             "additionalProperties": {
               "type": "string"
@@ -19247,11 +20032,40 @@
             "type": "string",
             "maxLength": 1024,
             "title": "Url"
+          },
+          "style": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "primary",
+                  "success",
+                  "danger"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Style"
+          },
+          "icon_custom_emoji_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]{1,32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Custom Emoji Id"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "type",
           "labels",
           "url"
         ],
@@ -19774,6 +20588,30 @@
         ],
         "title": "Code"
       },
+      "CodeSent": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "demo_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Demo Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "CodeSent"
+      },
       "Communities": {
         "properties": {
           "items": {
@@ -19937,25 +20775,6 @@
           "scopes"
         ],
         "title": "Config"
-      },
-      "Confirm": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "pattern": "^[a-f0-9-]{36}$",
-            "title": "Id"
-          },
-          "accept": {
-            "type": "boolean",
-            "title": "Accept"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "accept"
-        ],
-        "title": "Confirm"
       },
       "Consent": {
         "properties": {
@@ -20260,6 +21079,61 @@
         ],
         "title": "Default"
       },
+      "Deletion": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "none",
+              "scheduled",
+              "running"
+            ],
+            "title": "State"
+          },
+          "requested_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested At"
+          },
+          "scheduled_for": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled For"
+          },
+          "nickname": {
+            "type": "string",
+            "title": "Nickname"
+          },
+          "blockers": {
+            "items": {
+              "$ref": "#/components/schemas/Blocker"
+            },
+            "type": "array",
+            "title": "Blockers",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "nickname"
+        ],
+        "title": "Deletion"
+      },
       "Descriptions": {
         "properties": {
           "en": {
@@ -20518,6 +21392,35 @@
         ],
         "title": "EncryptedBackup"
       },
+      "Export": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url",
+          "filename",
+          "size",
+          "expires_at"
+        ],
+        "title": "Export"
+      },
       "Facet": {
         "properties": {
           "value": {
@@ -20765,7 +21668,7 @@
         ],
         "title": "Issue"
       },
-      "Item": {
+      "Item-Input": {
         "properties": {
           "kind": {
             "type": "string",
@@ -20798,6 +21701,175 @@
           "size"
         ],
         "title": "Item"
+      },
+      "Item-Output": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "hosted": {
+            "type": "boolean",
+            "title": "Hosted",
+            "default": false
+          },
+          "managers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Managers",
+            "default": []
+          },
+          "offered_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offered To"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "Item"
+      },
+      "Job": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "nickname": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nickname"
+          },
+          "student_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Student Id"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "scheduled",
+              "running",
+              "done"
+            ],
+            "title": "State"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "student",
+              "admin",
+              "restore"
+            ],
+            "title": "Source"
+          },
+          "requested_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Requested At"
+          },
+          "scheduled_for": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled For"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts",
+            "default": 0
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "waiting_for_bot": {
+            "type": "boolean",
+            "title": "Waiting For Bot",
+            "default": false
+          },
+          "stuck": {
+            "type": "boolean",
+            "title": "Stuck",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "state",
+          "source",
+          "requested_at"
+        ],
+        "title": "Job"
+      },
+      "Jobs": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Job"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "Jobs"
       },
       "KeyView": {
         "properties": {
@@ -20950,7 +22022,7 @@
           },
           "items": {
             "items": {
-              "$ref": "#/components/schemas/Item"
+              "$ref": "#/components/schemas/Item-Input"
             },
             "type": "array",
             "maxItems": 100,
@@ -21053,40 +22125,6 @@
           "tg"
         ],
         "title": "Localized"
-      },
-      "Login": {
-        "properties": {
-          "init_data": {
-            "type": "string",
-            "maxLength": 16384,
-            "title": "Init Data",
-            "default": ""
-          },
-          "telegram": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "integer"
-                    }
-                  ]
-                },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Telegram"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "title": "Login"
       },
       "Manager": {
         "properties": {
@@ -21470,6 +22508,22 @@
           "revision"
         ],
         "title": "Mini"
+      },
+      "MiniApp": {
+        "properties": {
+          "init_data": {
+            "type": "string",
+            "maxLength": 16384,
+            "minLength": 1,
+            "title": "Init Data"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "init_data"
+        ],
+        "title": "MiniApp"
       },
       "MiniChange": {
         "properties": {
@@ -22087,6 +23141,60 @@
           "revision"
         ],
         "title": "NoticeTemplate"
+      },
+      "Offer": {
+        "properties": {
+          "manager": {
+            "type": "string",
+            "pattern": "^[a-zA-Z]{1,8}$",
+            "title": "Manager"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "manager"
+        ],
+        "title": "Offer"
+      },
+      "Offered": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "owner": {
+            "type": "string",
+            "title": "Owner"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "owner"
+        ],
+        "title": "Offered"
+      },
+      "Offers": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Offered"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "Offers"
       },
       "Onboarding": {
         "properties": {
@@ -24010,6 +25118,22 @@
         ],
         "title": "Report"
       },
+      "Request_": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 240,
+            "minLength": 4,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "Request_"
+      },
       "Resolve": {
         "properties": {
           "nickname": {
@@ -24857,10 +25981,13 @@
           "scopes": {
             "items": {
               "type": "string",
-              "const": "school:students:read"
+              "enum": [
+                "school:students:read",
+                "messages:moderated"
+              ]
             },
             "type": "array",
-            "maxItems": 1,
+            "maxItems": 2,
             "title": "Scopes"
           }
         },
@@ -24871,48 +25998,6 @@
           "scopes"
         ],
         "title": "Special"
-      },
-      "Start": {
-        "properties": {
-          "nickname": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[a-zA-Z]{1,8}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Nickname"
-          },
-          "enroll": {
-            "type": "boolean",
-            "title": "Enroll"
-          },
-          "consent": {
-            "type": "boolean",
-            "title": "Consent"
-          },
-          "room": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Room",
-            "description": "First setup only: the terminal switch as the student saw it. Left out by a page without the switch, recognition stays off."
-          }
-        },
-        "type": "object",
-        "required": [
-          "enroll",
-          "consent"
-        ],
-        "title": "Start"
       },
       "Stats": {
         "properties": {
@@ -25512,6 +26597,38 @@
         ],
         "title": "WidgetScope"
       },
+      "web21__account_deletion__Confirm": {
+        "properties": {
+          "confirm": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "Confirm"
+          },
+          "immediately": {
+            "type": "boolean",
+            "title": "Immediately",
+            "default": false
+          },
+          "code_id": {
+            "type": "string",
+            "maxLength": 36,
+            "title": "Code Id",
+            "default": ""
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 6,
+            "title": "Code",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "confirm"
+        ],
+        "title": "Confirm"
+      },
       "web21__admin_broadcasts__Change": {
         "properties": {
           "revision": {
@@ -25554,15 +26671,25 @@
             ],
             "title": "Texts"
           },
-          "button": {
+          "buttons": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Button"
+                "items": {
+                  "items": {
+                    "$ref": "#/components/schemas/Button"
+                  },
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 1
+                },
+                "type": "array",
+                "maxItems": 4
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Buttons"
           },
           "audience": {
             "anyOf": [
@@ -25606,15 +26733,18 @@
             "type": "object",
             "title": "Texts"
           },
-          "button": {
-            "anyOf": [
-              {
+          "buttons": {
+            "items": {
+              "items": {
                 "$ref": "#/components/schemas/Button"
               },
-              {
-                "type": "null"
-              }
-            ]
+              "type": "array",
+              "maxItems": 2,
+              "minItems": 1
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Buttons"
           },
           "audience": {
             "$ref": "#/components/schemas/Audience-Input"
@@ -26187,6 +27317,67 @@
         ],
         "title": "Student"
       },
+      "web21__face__Confirm": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9-]{36}$",
+            "title": "Id"
+          },
+          "accept": {
+            "type": "boolean",
+            "title": "Accept"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "accept"
+        ],
+        "title": "Confirm"
+      },
+      "web21__face__Start": {
+        "properties": {
+          "nickname": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z]{1,8}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nickname"
+          },
+          "enroll": {
+            "type": "boolean",
+            "title": "Enroll"
+          },
+          "consent": {
+            "type": "boolean",
+            "title": "Consent"
+          },
+          "room": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room",
+            "description": "First setup only: the terminal switch as the student saw it. Left out by a page without the switch, recognition stays off."
+          }
+        },
+        "type": "object",
+        "required": [
+          "enroll",
+          "consent"
+        ],
+        "title": "Start"
+      },
       "web21__hardware__Scan": {
         "properties": {
           "scan": {
@@ -26495,6 +27686,20 @@
         ],
         "title": "Decision"
       },
+      "web21__onboarding__Attempt": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9-]{36}$",
+            "title": "Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "Attempt"
+      },
       "web21__onboarding_steps__Step": {
         "properties": {
           "id": {
@@ -26625,6 +27830,39 @@
         "additionalProperties": false,
         "type": "object",
         "title": "Sharing"
+      },
+      "web21__telegram_signin__Attempt": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "Attempt"
+      },
+      "web21__telegram_signin__Start": {
+        "properties": {
+          "challenge": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 8192,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Challenge"
+          }
+        },
+        "type": "object",
+        "title": "Start"
       },
       "web21__widgets__Decision": {
         "properties": {
