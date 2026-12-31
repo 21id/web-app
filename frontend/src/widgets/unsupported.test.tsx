@@ -7,7 +7,7 @@ import { WidgetPreview } from './preview'
 
 setup()
 
-const text = 'This browser can’t show widgets yet. Try the latest Chrome, Edge or Safari.'
+const text = 'This browser can’t show widgets yet. Try the latest Chrome, Edge, Firefox or Safari.'
 const widget = { id: 'w1', key: 'pulse', app: { id: 'a1', name: 'Pulse', icon_url: '', slug: 'pulse' }, title: 'Campus pulse', description: '', sizes: ['small' as const], refresh_seconds: 120, has_data: true, frame_url: 'https://pulse.21app.uz/_21id/widget/1/pulse', consent: 'none' as const }
 const say = (source: Window) => fire(window, new MessageEvent('message', { data: { type: '21id:widget-unsupported' }, origin: 'null', source }))
 const frame = () => document.querySelector('iframe')

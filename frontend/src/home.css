@@ -50,7 +50,11 @@
 .notices article { display: flex; align-items: center; gap: 14px; padding: 8px 8px 8px 14px; border: 1px solid var(--accent-line); border-radius: var(--id21-radius-card); background: var(--accent-soft); }
 .notices p { flex: 1; min-width: 0; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.45; }
 .notices time { flex: none; color: var(--muted); font-size: .8rem; }
-.notices .button { flex: none; max-width: 40%; white-space: normal; }
+.notices .notice-actions { display: grid; flex: none; gap: 6px; max-width: 40%; }
+.notices .notice-actions > div { display: flex; gap: 6px; }
+.notices .button { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.notices .button[data-style=success] { background: var(--id21-ok-bg); border-color: var(--id21-ok-line); color: var(--id21-ok); }
+.notices .button[data-style=danger] { background: var(--id21-danger-bg); border-color: var(--id21-danger-line); color: var(--id21-danger); }
 .notices .tile-icon { width: 38px; height: 38px; background: var(--surface); }
 .notices .icon-button { background: transparent; border-color: transparent; }
 /* The text beside its close button, then the date and the action. */
@@ -60,5 +64,5 @@
   .notices p { flex: 1 1 calc(100% - 60px); }
   .notices .icon-button { order: 1; }
   .notices time { order: 2; flex: 1 1 auto; }
-  .notices .button { order: 3; max-width: 70%; margin-inline-end: 6px; }
+  .notices .notice-actions { order: 3; flex: 1 1 100%; max-width: none; margin-inline-end: 6px; }
 }

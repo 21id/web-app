@@ -6,6 +6,7 @@ import { loadTelegramLogin, openTelegramLogin } from './telegram-login'
 import type { TelegramLoginApi, TelegramUser } from './telegram-login'
 import { EmailCode, NicknameField } from './components/email-code'
 import { HardwareLogin } from './pages/hardware'
+import { TelegramSignIn } from './pages/telegram-signin'
 import { FaceCapture } from './components/face'
 import { Brand, Button, ErrorMessage, useTitle } from './components/ui'
 import { useT } from './i18n'
@@ -31,7 +32,7 @@ declare global {
   }
 }
 
-export function TelegramLogin({ signIn, primary = false, label, disabled = false }: { signIn: (user: TelegramUser) => Promise<void>; primary?: boolean; label?: string; disabled?: boolean }) {
+export function TelegramLogin({ signIn, label, disabled = false }: { signIn: (user: TelegramUser) => Promise<void>; label: string; disabled?: boolean }) {
   const t = useT()
   const [telegram, setTelegram] = useState<{ login: TelegramLoginApi; botId: number }>()
   const [error, setError] = useState('')
@@ -56,9 +57,8 @@ export function TelegramLogin({ signIn, primary = false, label, disabled = false
     })
     if (!opened) setError('Allow pop-ups for this site, then try again.')
   }
-  // Where it is the only way on the page, say why there is no button.
-  if (!configured) return primary ? <Unavailable /> : null
-  return <><Button icon={Send} variant={primary ? 'primary' : 'secondary'} disabled={disabled || !telegram} onClick={open}>{label ?? t('Sign in with Telegram')}</Button><ErrorMessage>{t(error)}</ErrorMessage></>
+  if (!configured) return null
+  return <><Button icon={Send} disabled={disabled || !telegram} onClick={open}>{label}</Button><ErrorMessage>{t(error)}</ErrorMessage></>
 }
 
 function Unavailable() {
@@ -152,31 +152,31 @@ function FaceSignIn({ nickname: initial, complete }: { nickname: string; complet
 }
 
 /** One method of the hosted method list that runs on the portal; the list itself is at /auth/login. */
-export function SignIn({ method, challenge, appName, signIn, complete, error, waiting, cards, hardware, faceAvailable }: {
+export function SignIn({ method, challenge, appName, complete, error, cards, hardware, faceAvailable }: {
   method: SignInMethod; challenge: string; appName: string;
-  signIn: (user: TelegramUser) => Promise<void>; complete: () => Promise<void>; error: string; waiting: boolean;
+  complete: () => Promise<void>; error: string;
   hardware?: boolean; cards?: boolean; faceAvailable?: boolean
 }) {
   const t = useT()
   const [nickname] = useState(() => carriedNickname(location.hash))
   const miniApp = Boolean(window.Telegram?.WebApp?.initData)
-  useTitle(t(methodTitles[method]))
+  const [signedIn, setSignedIn] = useState(false)
+  const title = t(signedIn ? 'You’re signed in' : methodTitles[method])
+  useTitle(title)
   const available = method === 'face' ? faceAvailable : method === 'passkey' ? hardware : method === 'id_card' ? hardware && cards
     // Inside Telegram opening the app was already the Telegram sign-in, and its data works once.
     : method !== 'telegram' || !miniApp
 
   return <SignInPage>
-    <div><h1>{t(methodTitles[method])}</h1>
+    <div><h1>{title}</h1>
       <p>{t('to continue to {app}', { app: appName })}</p></div>
     <ErrorMessage>{t(error)}</ErrorMessage>
-    {waiting ? <p role="status">{t('Signing in…')}</p>
-      : !available ? <Unavailable />
+    {!available ? <Unavailable />
       : method === 'email' ? <EmailSignIn nickname={nickname} complete={complete} />
       : method === 'face' ? <FaceSignIn nickname={nickname} complete={complete} />
-      : <div className="signin-methods">
-        {method === 'telegram' ? <TelegramLogin primary signIn={signIn} /> : <HardwareLogin card={method === 'id_card'} complete={complete} />}
-      </div>}
-    {!waiting && <a className="button secondary signin-back" href={hostedSignIn(challenge)}><ArrowLeft size={17} aria-hidden />{t('Other ways to sign in')}</a>}
+      : method === 'telegram' ? <TelegramSignIn challenge={challenge} complete={complete} signedIn={() => setSignedIn(true)} />
+      : <div className="signin-methods"><HardwareLogin card={method === 'id_card'} complete={complete} /></div>}
+    {!signedIn && <a className="button secondary signin-back" href={hostedSignIn(challenge)}><ArrowLeft size={17} aria-hidden />{t('Other ways to sign in')}</a>}
   </SignInPage>
 }
 

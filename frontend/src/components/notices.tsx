@@ -4,7 +4,7 @@ import { api } from '../api'
 import { formatDate } from '../dates'
 import { useLocale, useT } from '../i18n'
 
-type Notice = { id: string; text: string; button: null | { label: string; url: string }; at: string }
+type Notice = { id: string; text: string; buttons: { label: string; url: string; style: 'primary' | 'success' | 'danger' | null }[][]; at: string }
 
 /** Messages to the student's campus or wave. Without them the home page is simply shorter. */
 export function Notices({ account }: { account: string }) {
@@ -29,7 +29,7 @@ export function Notices({ account }: { account: string }) {
       <span className="tile-icon"><Megaphone size={18} aria-hidden /></span>
       <p>{notice.text}</p>
       <time dateTime={notice.at}>{formatDate(notice.at, locale)}</time>
-      {notice.button && <a className="button primary" href={notice.button.url} target="_blank" rel="noreferrer">{notice.button.label}<ArrowUpRight size={15} aria-hidden /></a>}
+      {notice.buttons?.length > 0 && <div className="notice-actions">{notice.buttons.map((row, index) => <div key={index}>{row.map((button, column) => <a key={column} className={`button ${button.style ?? 'secondary'}`} data-style={button.style ?? undefined} href={button.url} target="_blank" rel="noreferrer">{button.label}<ArrowUpRight size={15} aria-hidden /></a>)}</div>)}</div>}
       <button type="button" className="icon-button" aria-label={t('Dismiss')} onClick={() => dismiss(notice)}><X size={18} aria-hidden /></button>
     </article>)}
   </section>

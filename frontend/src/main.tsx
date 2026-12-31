@@ -24,6 +24,8 @@ import { I18nProvider, useAccountLocale, useT } from './i18n'
 import { ScanPage } from './pages/scan'
 import { AccountSettings, PreferencesSettings, SettingsLayout } from './pages/settings'
 import { SecuritySettings } from './pages/security'
+import { DeletionScreen } from './pages/deletion-screen'
+import type { Deletion } from './api-deletion'
 import { NotFound } from './pages/not-found'
 import { settingsHref, settingsRoute } from './settings-routes'
 import './brand/tokens.css'
@@ -35,7 +37,7 @@ import { Skeleton } from './components/skeleton'
 import { applyTheme, effectiveTheme, savedTheme, themeChanged } from './theme'
 
 const Applications = lazy(() => import('./pages/apps').then(module => ({ default: module.Applications })))
-const ConnectedApps = lazy(() => import('./pages/connected-apps').then(module => ({ default: module.ConnectedApps })))
+const PrivacySettings = lazy(() => import('./pages/privacy-settings').then(module => ({ default: module.PrivacySettings })))
 const Management = lazy(() => import('./pages/management').then(module => ({ default: module.Management })))
 const WidgetMarket = lazy(() => import('./widgets/market').then(module => ({ default: module.WidgetMarket })))
 const MiniApps = lazy(() => import('./mini/apps').then(module => ({ default: module.MiniApps })))
@@ -91,7 +93,7 @@ function AccountApp() {
     setSignedInHere(true)
     setChoosingMethod(false)
   }, [reload])
-  const login = useCallback(async (data: { init_data: string } | { telegram: Record<string, unknown> }) => {
+  const login = useCallback(async (data: { init_data: string }) => {
     if (operation.current) return
     operation.current = true
     setBusy(true)
@@ -106,7 +108,6 @@ function AccountApp() {
       setBusy(false)
     }
   }, [completeLogin])
-  const widgetLogin = useCallback((user: Record<string, unknown>) => login({ telegram: user }), [login])
   const miniAppLogin = useCallback(async () => {
     const data = window.Telegram?.WebApp?.initData
     if (data) await login({ init_data: data })
@@ -147,6 +148,21 @@ function AccountApp() {
 
   // A session that ends under an open page: offer to sign in again without losing the page.
   const account = student?.id
+  // A requested deletion is the first thing shown after signing in.
+  const [asked, setAsked] = useState<{ account: string; deletion?: Deletion }>()
+  const [kept, setKept] = useState('')
+  useEffect(() => {
+    if (!account) return
+    void api<Deletion>('/me/deletion', 'GET', undefined, account)
+      .then(deletion => setAsked({ account, deletion }), () => setAsked({ account }))
+  }, [account])
+  const deletion = asked?.account === account ? asked?.deletion : undefined
+  const deletionChanged = useCallback((value: Deletion) => {
+    if (!account) return
+    setKept('')
+    if (value.state === 'running') clearPage()
+    setAsked({ account, deletion: value })
+  }, [account])
   useEffect(() => {
     if (!account) return
     const ended = () => setExpired(true)
@@ -240,7 +256,7 @@ function AccountApp() {
       <main className="main-content"><Skeleton shape="panels" count={3} label={t('Loading your account…')} /></main></div>
   if (loginInfoError) return <main className="standalone"><div className="standalone-card"><Brand /><h1>{t('Sign-in request unavailable')}</h1><ErrorMessage>{t(loginInfoError)}</ErrorMessage><a className="button" href="/">{t('Open 21ID')}</a></div></main>
   if (choosingMethod && requestedMethod && app) return <SignIn method={requestedMethod} challenge={challenge} appName={app.name}
-    signIn={widgetLogin} complete={completeLogin} error={t(error)} waiting={busy}
+    complete={completeLogin} error={t(error)}
     hardware={config.hardware} cards={config.hardware_cards} faceAvailable={config.face_available} />
   // Reached without a session only when the Mini App sign-in failed or the hosted pages could not finish.
   if (!student && sharedSeries && !miniApp && !signInFailed) return <SeriesLanding search={location.search} />
@@ -249,6 +265,13 @@ function AccountApp() {
     <ErrorMessage>{error}</ErrorMessage>
     {miniApp ? <p>{t('Close 21ID and open it again in Telegram.')}</p> : <a className="button primary" href={startSignIn}>{t('Sign in with 21ID')}</a>}
   </SignInPage>
+  if (asked?.account !== student.id) return <main className="standalone"><div className="standalone-card"><Brand /><p role="status">{t('Loading your account…')}</p></div></main>
+  // A running deletion covers every page; a scheduled one leaves Apps and privacy open for its connected apps.
+  if (deletion && (deletion.state === 'running' || (deletion.state === 'scheduled' && kept !== student.id && route !== settingsHref('apps')))) return <>
+    <ConfirmIdentity key={student.id} student={student} />
+    <DeletionScreen account={student.id} deletion={deletion} cancelled={() => deletionChanged({ ...deletion, state: 'none', requested_at: null, scheduled_for: null })}
+      keepGoing={challenge ? undefined : () => setKept(student.id)} signOut={deletion.state === 'running' ? () => { leaveSignedOut() } : miniApp ? undefined : () => { void signOut() }} />
+  </>
   if (challenge) return <SignInHandoff student={student} challenge={challenge} appName={app?.name ?? ''} chosen={signedInHere}
     switchAccount={() => location.assign(hostedSignIn(challenge))} />
 
@@ -286,10 +309,10 @@ function AccountApp() {
             {settings.page === 'preferences' ? <PreferencesSettings student={student} save={save} busy={busy} error={error} />
               : settings.page === 'security' ? <SecuritySettings key={student.id} student={student} save={save} reload={reload} hardware={config?.hardware} facePractice={config?.face_practice} faceAvailable={config?.face_available} busy={busy} error={error} />
               : settings.page === 'accounts' ? <AccountSettings key={student.id} student={student} save={save} busy={busy} error={error} signInCode={accountSignIn} />
-              : <ConnectedApps key={student.id} account={student.id} />}
+              : <PrivacySettings key={student.id} account={student.id} deletion={deletion} changed={deletionChanged} />}
           </SettingsLayout>
           : route === '/card' || route === '/physical' ? <CardPage student={student} reload={reload} />
-          : route === '/scan' ? <ScanPage hardware={config?.hardware} key={student.id} account={student.id} nickname={student.nickname} />
+          : route === '/scan' ? <ScanPage hardware={config?.hardware} key={student.id} account={student.id} nickname={student.nickname} photo={student.photo_url} publicUrl={student.public_profile.url} />
           : miniRoute ? <MiniApps key={student.id} account={student.id} student={student} path={route} />
           : active === '/apps' ? <Applications apps={student.apps} account={student.id} path={route} save={save} busy={busy} error={t(error)} />
           : route === '/widgets' ? <WidgetMarket key={student.id} account={student.id} student={student} />

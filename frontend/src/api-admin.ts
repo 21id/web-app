@@ -127,13 +127,21 @@ export type MessageLang = typeof messageLangs[number]
 export type Texts = Partial<Record<MessageLang, string>>
 export type Parallel = 'core' | 'intensive'
 export type Audience = { campuses: string[]; waves: string[]; parallels: Parallel[] }
-export type MessageButton = { labels: Texts; url: string }
+export const buttonStyles = ['primary', 'success', 'danger'] as const
+export type ButtonType = 'url' | 'web_app'
+export type MessageButton = { type: ButtonType; labels: Texts; url: string; style?: typeof buttonStyles[number]; icon_custom_emoji_id?: string }
+/** The page of 21ID that opens a listed mini-app; the server accepts no other host for it. */
+export const miniAppUrl = (slug: string) => `https://app.21id.uz/mini/${slug}`
+export const isMiniAppHost = (host: string) => host === 'app.21id.uz' || host.endsWith('.21app.uz')
+export type InvitationMail = { id: string; subject: string; status: 'queued' | 'sent' | 'failed'; error_code?: string | null; created_at: string; sent_at?: string | null; has_letter: boolean }
+export type Invitation = { status: 'none' | 'active' | 'expired' | 'accepted'; expires_at?: string; inviter?: string; messages: InvitationMail[] }
+export type SignInCode = { purpose: 'migration' | 'registration' | 'mass_invite' | 'website_sign_in' | 'sso_sign_in'; code?: string; hashed?: boolean; expires_at: string }
 export type BroadcastStatus = 'draft' | 'sending' | 'sent' | 'canceled' | 'archived'
 export type Broadcast = {
   id: string
   title: string
   texts: Texts
-  button: MessageButton | null
+  buttons: MessageButton[][]
   audience: Audience
   is_default: boolean
   position: number | null
@@ -147,9 +155,9 @@ export type Broadcast = {
 }
 export type AudienceCount = { count: number; blocked: number }
 
-/** Same fallback as the server: uz_new for uz, ru for tg, then English, then any. */
+/** Same fallback as the server: the other Uzbek alphabet, ru for tg, then English, then any. */
 export function pickText(values: Texts, lang: MessageLang) {
-  const chain: (MessageLang | undefined)[] = [lang, lang === 'uz' ? 'uz_new' : lang === 'tg' ? 'ru' : undefined, 'en']
+  const chain: (MessageLang | undefined)[] = [lang, lang === 'uz' ? 'uz_new' : lang === 'uz_new' ? 'uz' : lang === 'tg' ? 'ru' : undefined, 'en']
   for (const key of chain) if (key && values[key]) return values[key]!
   return Object.values(values).find(Boolean) ?? ''
 }

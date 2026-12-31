@@ -1,6 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { LayoutDashboard, Megaphone, House, Monitor, Moon, Sun, ShieldCheck, AppWindow, LayoutGrid, Code2, ChevronRight, CreditCard, Ellipsis, KeyRound, LogOut, ScanLine, Search, Settings, UserRound, Users } from 'lucide-react'
+import { api } from '../api'
 import type { Student } from '../api'
+import type { AppOffer } from '../api-deletion'
 import { useT } from '../i18n'
 import { applyTheme, savedTheme, themes } from '../theme'
 import type { Theme } from '../theme'
@@ -64,6 +66,13 @@ export function ThemeSwitch() {
 export function AccountNavigation({ path, student, signOut }: { path: string; student: Student; signOut?: () => void }) {
   const t = useT()
   const [moreOpen, setMoreOpen] = useState(false)
+  // An app offered to this student waits under Settings; without an answer there is simply no badge.
+  const [offers, setOffers] = useState(0)
+  useEffect(() => {
+    void api<{ items: AppOffer[] }>('/me/app-handovers', 'GET', undefined, student.id).then(({ items }) => setOffers(items.length), () => setOffers(0))
+  }, [student.id])
+  const badge = (href: string) => offers > 0 && href === settingsHref('preferences') && <span className="nav-badge" aria-label={t('{count} pending', { count: offers })}>{offers}</span>
+  const target = (href: string) => offers > 0 && href === settingsHref('preferences') ? settingsHref('apps') : href
   const groups = student.global_admin ? [...moreGroups, { title: 'Administration', links: [adminLink] }] : moreGroups
   const accountLinks = groups.flatMap(group => group.links)
   const admin = Boolean(student.global_admin) && (path === '/admin' || path.startsWith('/admin/'))
@@ -73,7 +82,7 @@ export function AccountNavigation({ path, student, signOut }: { path: string; st
     : path === '/communities' || path.startsWith('/students/') ? '/search' : path
   const active = [...mainLinks, ...accountLinks].sort((a, b) => b.href.length - a.href.length).find(({ href }) => navPath === href || href !== '/' && navPath.startsWith(href + '/'))?.href ?? navPath
   const onMorePage = accountLinks.some(({ href }) => href === active)
-  const link = ({ href, text, icon: Icon }: NavLink) => <a key={href} href={href} aria-current={href === active ? 'page' : undefined}><Icon size={19} aria-hidden />{t(text)}</a>
+  const link = ({ href, text, icon: Icon }: NavLink) => <a key={href} href={target(href)} aria-current={href === active ? 'page' : undefined}><Icon size={19} aria-hidden />{t(text)}{badge(href)}</a>
 
   return <>
     <aside className="sidebar">
@@ -108,15 +117,15 @@ export function AccountNavigation({ path, student, signOut }: { path: string; st
         <span className="mobile-nav-icon"><Icon size={20} aria-hidden /></span><span style={labelStyle}>{t(short ?? text)}</span>
       </a>)}
       <button className="mobile-nav-item" type="button" data-active={onMorePage} style={{ minWidth: 0 }} aria-haspopup="dialog" aria-expanded={moreOpen} aria-controls={moreOpen ? 'mobile-more' : undefined} onClick={() => setMoreOpen(true)}>
-        <span className="mobile-nav-icon"><Ellipsis size={22} aria-hidden /></span><span style={labelStyle}>{t('More')}</span>
+        <span className="mobile-nav-icon"><Ellipsis size={22} aria-hidden />{offers > 0 && <span className="nav-badge dot" aria-hidden />}</span><span style={labelStyle}>{t('More')}</span>
       </button>
     </nav>
     {moreOpen && <Dialog id="mobile-more" title={t('More')} className="mobile-sheet glass" close={() => setMoreOpen(false)}>
       <nav className="mobile-more-links" aria-label={t('More account options')}>
         {groups.map(group => <div className="nav-group" role="group" aria-label={t(group.title)} key={group.title}>
           <p className="nav-group-title" aria-hidden>{t(group.title)}</p>
-          {group.links.map(({ href, text, icon: Icon }) => <a key={href} href={href} aria-current={href === active ? 'page' : undefined}>
-            <span className="tile-icon"><Icon size={19} aria-hidden /></span><span>{t(text)}</span><ChevronRight size={17} aria-hidden />
+          {group.links.map(({ href, text, icon: Icon }) => <a key={href} href={target(href)} aria-current={href === active ? 'page' : undefined}>
+            <span className="tile-icon"><Icon size={19} aria-hidden /></span><span>{t(text)}{badge(href)}</span><ChevronRight size={17} aria-hidden />
           </a>)}
         </div>)}
       </nav>

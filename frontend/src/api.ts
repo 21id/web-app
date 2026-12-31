@@ -74,6 +74,9 @@ export interface AuthStatus {
   status: 'pending' | 'ready' | 'second_factor' | 'confirm' | 'rejected'
   id?: string
   demo_code?: string
+  /** After a sign-in that began in Telegram: whether that Telegram is now connected. */
+  telegram?: 'offer' | 'linked' | 'other_linked' | 'not_linked'
+  telegram_username?: string | null
 }
 
 export interface QrPreview {
@@ -176,4 +179,5 @@ export async function waitForSignIn(id: string, result: AuthStatus, signal: Abor
     await new Promise(resolve => window.setTimeout(resolve, 1600))
     if (!signal.aborted) result = await api<AuthStatus>('/email/status', 'POST', { id })
   }
+  return result
 }

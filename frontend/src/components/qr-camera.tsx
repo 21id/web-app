@@ -27,36 +27,63 @@ export async function readQrImage(file: File) {
   }
 }
 
+const generic = 'Unable to open the camera. Upload a QR image or paste the sign-in link below.'
+const decoderFailed = 'The QR reader couldn’t start. Reload the page or paste the sign-in link below.'
+const cameraErrors: Record<string, string> = {
+  NotAllowedError: 'Camera access was denied. Allow it in your browser or app settings, or upload a QR image or paste the sign-in link below.',
+  SecurityError: 'Camera access was denied. Allow it in your browser or app settings, or upload a QR image or paste the sign-in link below.',
+  NotFoundError: 'No camera found. Upload a QR image or paste the sign-in link below.',
+  OverconstrainedError: 'No camera found. Upload a QR image or paste the sign-in link below.',
+}
+
+/** Why this page cannot ask for a camera at all. */
+function unavailable() {
+  if (window.isSecureContext === false) return 'The camera needs a secure (HTTPS) connection. Upload a QR image or paste the sign-in link below.'
+  if (!navigator.mediaDevices?.getUserMedia) return 'This app can’t use the camera. Upload a QR image or paste the sign-in link below.'
+  return ''
+}
+
+/** The in-app scanner. jsQR decodes, so it does not depend on BarcodeDetector. */
 export function QrCamera({ onScan }: { onScan: (value: string) => void }) {
   const t = useT()
   const video = useRef<HTMLVideoElement>(null)
   const [ready, setReady] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const [failure, setFailure] = useState(unavailable)
 
   useEffect(() => {
+    if (unavailable()) return
     let active = true
     let stream: MediaStream | undefined
     let next: ReturnType<typeof setTimeout> | undefined
+    const release = () => stream?.getTracks().forEach(track => track.stop())
+    const fail = (message: string) => {
+      release()
+      if (active) setFailure(message)
+    }
 
     async function start() {
-      const { default: decode } = await import('jsqr')
+      const loaded = await import('jsqr').catch(() => undefined)
+      if (!loaded) return fail(decoderFailed)
+      const decode = loaded.default
       if (!active) return
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
       const frame = video.current
-      if (!active || !frame) {
-        stream.getTracks().forEach(track => track.stop())
-        return
-      }
+      if (!active || !frame) return release()
       frame.srcObject = stream
       const canvas = document.createElement('canvas')
 
       function scan() {
         if (!active || !frame) return
         if (!document.hidden && frame.videoWidth && frame.videoHeight && frame.readyState >= 2) {
-          const pixels = scanFrame(canvas, frame, frame.videoWidth, frame.videoHeight)
-          const result = decode(pixels.data, pixels.width, pixels.height)
+          let result
+          try {
+            const pixels = scanFrame(canvas, frame, frame.videoWidth, frame.videoHeight)
+            result = decode(pixels.data, pixels.width, pixels.height)
+          } catch {
+            return fail(decoderFailed)
+          }
           if (result) {
-            stream?.getTracks().forEach(track => track.stop())
+            release()
             onScan(result.data)
             return
           }
@@ -68,20 +95,20 @@ export function QrCamera({ onScan }: { onScan: (value: string) => void }) {
       scan()
     }
 
-    void start().catch(() => {
-      stream?.getTracks().forEach(track => track.stop())
-      if (active) setFailed(true)
+    void start().catch((error: unknown) => {
+      const name = error instanceof Error || error instanceof DOMException ? error.name : ''
+      fail(Object.hasOwn(cameraErrors, name) ? cameraErrors[name] : generic)
     })
     return () => {
       active = false
       clearTimeout(next)
-      stream?.getTracks().forEach(track => track.stop())
+      release()
     }
   }, [onScan])
 
   return <>
-    <ErrorMessage>{failed ? t('Unable to open the camera. Upload a QR image or paste the sign-in link below.') : ''}</ErrorMessage>
-    {!failed && <div className="scan-preview">
+    <ErrorMessage>{failure && t(failure)}</ErrorMessage>
+    {!failure && <div className="scan-preview">
       <video ref={video} className="camera-preview" autoPlay muted playsInline aria-label={t('QR camera preview')} onCanPlay={() => setReady(true)} />
       {ready ? <span className="scan-target" aria-hidden /> : <p role="status">{t('Opening camera…')}</p>}
     </div>}

@@ -329,3 +329,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--field); 
 
 /* The admin sidebar already lists the sections; the row of tabs is for phones. */
 @media (min-width: 841px) { .management-page > .manage-tabs:first-of-type { display: none; } }
+
+.nav-badge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-inline-start: 8px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: .7rem; font-weight: 800; }
+.mobile-nav-icon:has(> .nav-badge) { position: relative; }
+.nav-badge.dot { position: absolute; top: 0; right: 4px; min-width: 8px; width: 8px; height: 8px; margin: 0; padding: 0; }

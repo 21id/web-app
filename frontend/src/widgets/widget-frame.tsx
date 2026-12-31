@@ -75,7 +75,7 @@ export function WidgetFrame({ widget, size, demo, connected, refresh, reload, un
   }, [reload])
 
   if (state === 'unsupported') return <div className="widget-cover" role="status">
-    <p>{t('This browser can’t show widgets yet. Try the latest Chrome, Edge or Safari.')}</p>
+    <p>{t('This browser can’t show widgets yet. Try the latest Chrome, Edge, Firefox or Safari.')}</p>
   </div>
   if (!allowed || state === 'failed') return <div className="widget-cover" role="alert">
     <p>{allowed ? t('The widget did not answer.') : t('This app has an address that 21ID will not open.')}</p>

@@ -43,9 +43,13 @@ function codeProblem(error: unknown): Problem {
 }
 
 /** Sends a code to the student's school address and checks it. What the code proves is up to `start` and `verify`. */
-export function EmailCode({ nickname: initial, editable = false, start, verify, complete }: {
+export function EmailCode({ nickname: initial, editable = false, auto = false, action, start, verify, complete }: {
   nickname: string
   editable?: boolean
+  /** Send the first code without a click. */
+  auto?: boolean
+  /** What entering the code does, when that is more than proving the address; shown as a destructive button. */
+  action?: string
   start: (nickname: string) => Promise<{ id: string; demo_code?: string }>
   verify: (id: string, code: string, signal: AbortSignal) => Promise<unknown>
   complete: () => void | Promise<void>
@@ -100,6 +104,9 @@ export function EmailCode({ nickname: initial, editable = false, start, verify, 
     }
   })
 
+  const first = useRef(auto ? send : undefined)
+  useEffect(() => { void first.current?.() }, [])
+
   const spent = Boolean(challenge && problem?.spent)
   const address = <strong>{nickname || '…'}@student.21-school.ru</strong>
   const waiting = wait.left > 0 && t('New code in {time}', { time: clock(wait.left) })
@@ -119,7 +126,7 @@ export function EmailCode({ nickname: initial, editable = false, start, verify, 
     {problem && <ErrorMessage>{t(problem.message, problem.count === undefined ? undefined : { count: problem.count })}</ErrorMessage>}
     {challenge && !spent
       ? <>
-        <Button variant="primary" type="submit" disabled={busy}>{busy ? t('Please wait…') : t('Verify code')}</Button>
+        <Button variant={action ? 'danger' : 'primary'} type="submit" disabled={busy}>{busy ? t('Please wait…') : action ?? t('Verify code')}</Button>
         <button className="text-button" type="button" disabled={busy || wait.left > 0} onClick={() => { void send() }}>{waiting || t('Request a new code')}</button>
       </>
       : <Button variant={waiting ? 'secondary' : 'primary'} type="submit" disabled={busy || wait.left > 0}>{busy ? t('Please wait…') : waiting || (challenge ? t('Request a new code') : t('Send code'))}</Button>}

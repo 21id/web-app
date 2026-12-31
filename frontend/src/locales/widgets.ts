@@ -37,7 +37,7 @@ const rows: LocaleRow[] = [
   ['Unavailable widget', 'Недоступный виджет', 'Mavjud boʻlmagan vidjet', 'Виҷети дастнорас'],
   ['This widget is not available now.', 'Этот виджет сейчас недоступен.', 'Bu vidjet hozir mavjud emas.', 'Ин виҷет ҳоло дастрас нест.'],
   ['The widget did not answer.', 'Виджет не отвечает.', 'Vidjet javob bermadi.', 'Виҷет ҷавоб надод.'],
-  ['This browser can’t show widgets yet. Try the latest Chrome, Edge or Safari.', 'Этот браузер пока не умеет показывать виджеты. Попробуйте последнюю версию Chrome, Edge или Safari.', 'Bu brauzer hozircha vidjetlarni koʻrsata olmaydi. Chrome, Edge yoki Safari’ning soʻnggi versiyasini sinab koʻring.', 'Ин браузер ҳоло виҷетҳоро нишон дода наметавонад. Версияи охирини Chrome, Edge ё Safari-ро санҷед.'],
+  ['This browser can’t show widgets yet. Try the latest Chrome, Edge, Firefox or Safari.', 'Этот браузер пока не умеет показывать виджеты. Попробуйте последнюю версию Chrome, Edge, Firefox или Safari.', 'Bu brauzer hozircha vidjetlarni koʻrsata olmaydi. Chrome, Edge, Firefox yoki Safari’ning soʻnggi versiyasini sinab koʻring.', 'Ин браузер ҳоло виҷетҳоро нишон дода наметавонад. Версияи охирини Chrome, Edge, Firefox ё Safari-ро санҷед.'],
   ['The app did not answer.', 'Приложение не отвечает.', 'Ilova javob bermadi.', 'Барнома ҷавоб надод.'],
   ['The app took too long to answer.', 'Приложение отвечает слишком долго.', 'Ilova juda sekin javob berdi.', 'Барнома хеле дер ҷавоб дод.'],
   ['The widget needs your permission to show your data.', 'Чтобы показать ваши данные, виджету нужно разрешение.', 'Maʼlumotlaringizni koʻrsatish uchun vidjetga ruxsat kerak.', 'Барои нишон додани маълумоти шумо ба виҷет иҷозат лозим аст.'],
