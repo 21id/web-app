@@ -298,6 +298,27 @@ def test_consent_needed_then_revoked(world):
     assert world.launch(key).status_code == 409
 
 
+def test_revoking_ends_the_remembered_sign_in_consent_or_changes_nothing(world):
+    key = world.app("contacts:read")
+    world.consent(key, "contacts:read")
+    seen = []
+    answers = iter([503, 204])
+
+    def hydra(request):
+        seen.append((request.method, dict(request.url.params)))
+        return httpx.Response(next(answers))
+
+    app.state.hydra = httpx.Client(
+        transport=httpx.MockTransport(hydra), base_url="https://hydra"
+    )
+    path = f"/api/mini-apps/{key}/consent"
+    assert world.client.delete(path).status_code == 502
+    assert world.launch(key).status_code == 200
+    assert world.client.delete(path).status_code == 204
+    assert seen[-1] == ("DELETE", {"subject": str(world.me), "client": key})
+    assert world.launch(key).status_code == 409
+
+
 def test_declined_optional_permission_is_not_shared(world):
     key = world.app(
         "profile", "contacts:read", mini={"optional_scopes": ["contacts:read"]}

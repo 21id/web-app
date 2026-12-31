@@ -27,7 +27,7 @@ from .apps import Application, https_url
 from .developers import Problem
 from .mini_state import end_mini
 from .onboarding import limited
-from .sessions import current, now
+from .sessions import current, now, revoke_consents
 from .widget_state import live_counts
 
 router = APIRouter(prefix="/api")
@@ -878,6 +878,11 @@ def disconnect(db, user_id, app_id):
 def revoke(key: UUID, request: Request):
     user = current(request)[2]
     db = request.app.state.db
+    # The sign-in service remembers the answer too; end it first, so a failure changes nothing.
+    try:
+        revoke_consents(request.app.state, user["_id"], str(key))
+    except httpx.HTTPError:
+        raise HTTPException(502, "Cannot revoke OAuth access") from None
     if disconnect(db, user["_id"], str(key)):
         developers.security_events.write(
             db,
