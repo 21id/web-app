@@ -217,6 +217,7 @@ def test_console_answers(world, monkeypatch):
                     "slug": "rooms",
                     "scopes": ["openid"],
                     "scope_reasons": {},
+                    "optional_scopes": [],
                     "status": "draft",
                 }
             }

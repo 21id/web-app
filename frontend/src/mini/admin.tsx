@@ -13,11 +13,11 @@ const students = 'school:students:read'
 const moderated = 'messages:moderated'
 type Grant = typeof students | typeof moderated
 const grants = [students, moderated] as const
-/** How a student gets a declared permission: only the first two cannot be left off. */
-const sharing = (scope: string) => scope === 'openid' || scope === 'profile' ? 'Required: every student shares it'
-  : scope === 's21:campus' ? 'Shared without asking' : 'Optional: off unless the student ticks it'
-const changes = (live: MiniDraft, next: MiniDraft) => (['source', 'url', 'slug', 'scopes', 'scope_reasons'] as const)
-  .filter(field => JSON.stringify(live[field]) !== JSON.stringify(next[field]))
+/** How a student gets a declared permission. */
+const sharing = (scope: string, optional: string[]) => scope === 'openid' || scope === 'profile' ? 'Required: every student shares it'
+  : scope === 's21:campus' ? 'Shared without asking' : optional.includes(scope) ? 'Optional: off unless the student ticks it' : 'Required: comes with the app'
+const changes = (live: MiniDraft, next: MiniDraft) => (['source', 'url', 'slug', 'scopes', 'scope_reasons', 'optional_scopes'] as const)
+  .filter(field => JSON.stringify(live[field] ?? []) !== JSON.stringify(next[field] ?? []))
   .map(field => ({ field, old: live[field] ?? null, new: next[field] ?? null }))
 type Ask = { item: AdminMiniApp } & ({ kind: 'reject' | 'hide' | 'resolve' } | { kind: 'grant' | 'revoke'; scope: Grant })
 
@@ -99,7 +99,7 @@ export function MiniAdmin({ account }: { account: string }) {
           const reason = item.mini.scope_reasons[scope] ?? ''
           // A reason of only punctuation, such as “-”, explains nothing.
           const told = scope === 'openid' || scope === 'profile' ? t('Basic sign-in') : /[\p{L}\p{N}]/u.test(reason) ? reason : t('No reason given')
-          return <div key={scope}><dt><code className="manage-code">{scope}</code></dt><dd>{told} · {t(sharing(scope))}</dd></div>
+          return <div key={scope}><dt><code className="manage-code">{scope}</code></dt><dd>{told} · {t(sharing(scope, item.mini.optional_scopes ?? []))}</dd></div>
         })}
           {grants.map(scope => <div key={scope}><dt><code className="manage-code">{scope}</code></dt><dd>{t(item.special_scopes.includes(scope) ? 'Administrator grant: on' : 'Administrator grant: off')}</dd></div>)}
         </dl>

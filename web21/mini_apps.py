@@ -41,7 +41,7 @@ NOT_REQUESTABLE = SPECIAL_SCOPES | {"apps:manage", "offline_access"}
 # What every launch carries (sub, nickname, campus, wave) needs no consent.
 NO_CONSENT = frozenset({"openid", "s21:campus"})
 NO_REASON = frozenset({"openid", "profile"})
-CONTENT = ("source", "url", "slug", "scopes", "scope_reasons")
+CONTENT = ("source", "url", "slug", "scopes", "scope_reasons", "optional_scopes")
 SLUG = r"[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])"
 # Short names one app may ever hold, since none is released.
 MAX_SLUGS = 5
@@ -175,8 +175,21 @@ def openable(request, app_id):
     return user, row, mode
 
 
-def required_scopes(mini):
+def consent_scopes(mini):
+    """Declared permissions the student is asked about."""
     return set(mini["scopes"]) - NO_CONSENT
+
+
+def required_scopes(mini):
+    """Those that come with the app; its manager marks single ones optional."""
+    return consent_scopes(mini) - set(mini.get("optional_scopes") or ())
+
+
+def answered(mini, row):
+    """Nothing to ask: every permission was on screen and the required ones allowed."""
+    allowed = NO_CONSENT | set(row["scopes"] if row else ())
+    asked = set(row.get("asked") or row["scopes"]) if row else set()
+    return required_scopes(mini) <= allowed and consent_scopes(mini) <= asked
 
 
 def consented(db, app_id, user_id):
@@ -209,12 +222,13 @@ def describe(rows, scope, lang, reason=None):
 def consent_problem(state, mini, lang):
     rows = developers.catalog(state, lang)
     reasons = mini.get("scope_reasons", {})
+    required = required_scopes(mini)
     scopes = [
         {
             **describe(rows, scope, lang, reasons.get(scope, "")),
-            "locked": bool((rows.get(scope) or {}).get("locked")),
+            "locked": scope in required,
         }
-        for scope in sorted(required_scopes(mini))
+        for scope in sorted(consent_scopes(mini))
     ]
     return Problem(
         409, "consent_required", "Allow access to open this app", scopes=scopes
@@ -280,10 +294,14 @@ class Config(BaseModel):
     slug: str = Field(max_length=40)
     scopes: list[str] = Field(max_length=32)
     scope_reasons: dict[str, str] = Field(default_factory=dict, max_length=32)
+    # Permissions the student may decline; every other one comes with the app.
+    optional_scopes: list[str] = Field(default_factory=list, max_length=32)
 
 
 def content_of(mini):
-    return {key: mini.get(key) for key in CONTENT}
+    content = {key: mini.get(key) for key in CONTENT}
+    content["optional_scopes"] = content["optional_scopes"] or []
+    return content
 
 
 def view(mini):
@@ -352,7 +370,18 @@ def check_config(state, payload: Config):
         len(v) > 300 for v in reasons.values()
     ):
         raise invalid("missing_reason", "Explain why you need each permission")
-    return {**payload.model_dump(), "scopes": sorted(scopes), "scope_reasons": reasons}
+    rows = developers.catalog(state)
+    optional = {
+        s
+        for s in scopes.intersection(payload.optional_scopes) - NO_CONSENT
+        if not rows[s].get("locked")
+    }
+    return {
+        **payload.model_dump(),
+        "scopes": sorted(scopes),
+        "scope_reasons": reasons,
+        "optional_scopes": sorted(optional),
+    }
 
 
 # One request for an app and its mini-app
@@ -601,21 +630,17 @@ def catalogue(request: Request):
             ],
         }
     )
-    grants = {
-        r["app_id"]: set(r.get("asked") or r["scopes"])
-        for r in db.mini_consents.find({"user_id": uid})
-    }
+    grants = {r["app_id"]: r for r in db.mini_consents.find({"user_id": uid})}
     items = []
     for row in ordered(rows):
         mode = availability(db, row, uid)
         if not mode:
             continue
-        needed = required_scopes(row["mini"])
         consent = (
             "none"
-            if not needed
+            if not consent_scopes(row["mini"])
             else "granted"
-            if needed <= grants.get(row["_id"], set())
+            if answered(row["mini"], grants.get(row["_id"]))
             else "required"
         )
         items.append(
@@ -757,7 +782,10 @@ def launch(key: UUID, request: Request, payload: Launch | None = None):
     mini = row["mini"]
     lang = (payload and payload.lang) or user.get("language") or "en"
     limited(state, f"mini-launch:{user['_id']}:{row['_id']}", 1)
-    if not required_scopes(mini) <= consented(state.db, row["_id"], user["_id"]):
+    grant = state.db.mini_consents.find_one(
+        {"app_id": row["_id"], "user_id": user["_id"]}
+    )
+    if not answered(mini, grant):
         raise consent_problem(state, mini, lang)
     allowed = allowed_scopes(state.db, row["_id"], user["_id"])
     declined = set(mini["scopes"]) - allowed
@@ -809,13 +837,11 @@ class Consent(BaseModel):
 def allow(key: UUID, payload: Consent, request: Request, lang: Lang = "en"):
     user, row, _ = openable(request, key)
     state = request.app.state
-    needed = required_scopes(row["mini"])
+    needed = consent_scopes(row["mini"])
     # The student agreed to what was on screen; a changed list is asked again.
     chosen = set(payload.scopes)
     asked = chosen if payload.asked is None else set(payload.asked)
-    rows = developers.catalog(state, lang)
-    locked = {s for s in needed if (rows.get(s) or {}).get("locked")}
-    if asked != needed or not locked <= chosen <= needed:
+    if asked != needed or not required_scopes(row["mini"]) <= chosen <= needed:
         raise consent_problem(state, row["mini"], lang)
     # Sessions opened under a wider answer must not outlive it.
     if not allowed_scopes(state.db, row["_id"], user["_id"]) <= chosen | NO_CONSENT:

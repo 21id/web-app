@@ -7,7 +7,7 @@ export interface MiniApp {
 }
 export interface MiniConsent { id: string; name: string; icon_url?: string | null; granted_at: string; scopes: MiniScope[] }
 export interface MiniDraft {
-  source: 'external' | 'hosted'; url?: string; slug: string; scopes: string[]; scope_reasons: Record<string, string>
+  source: 'external' | 'hosted'; url?: string; slug: string; scopes: string[]; scope_reasons: Record<string, string>; optional_scopes?: string[]
   revision?: string | number
 }
 export interface MiniConfig extends MiniDraft {

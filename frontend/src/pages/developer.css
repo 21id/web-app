@@ -16,6 +16,7 @@
 .form .scope-item .check-row { align-items: flex-start; }
 .scope-title { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; overflow-wrap: anywhere; }
 .scope-reason { padding-inline-start: 31px; }
+.scope-optional { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-inline-start: 31px; }
 .scope-item.unavailable { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; }
 .chip.sensitive { color: var(--warn); border-color: var(--warn-line); background: var(--warn-bg); }
 .chip.danger-chip { color: var(--danger); border-color: var(--danger-line); background: var(--danger-bg); }
@@ -54,6 +55,6 @@
   .wizard-steps li { flex: 1; }
   .wizard-steps li[aria-current] { flex: 3; }
   .wizard-steps li:not([aria-current]) .wizard-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .scope-reason { padding-inline-start: 0; }
+  .scope-reason, .scope-optional { padding-inline-start: 0; }
   .developer-layout .button { white-space: normal; }
 }
