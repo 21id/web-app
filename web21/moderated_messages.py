@@ -23,7 +23,7 @@ from pydantic import (
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
-from . import delegated_messages, directory
+from . import delegated_messages, directory, school
 from .app_notifications import REFUSED_LIMIT, REFUSED_WINDOW
 from .developers import Problem
 from .onboarding import check_budget, spend_budget
@@ -99,16 +99,10 @@ class Guess(Strict):
     nickname: str = Field(pattern=r"^[A-Za-z0-9_-]{1,80}$")
 
 
-def audience_query(db, audience, author_id):
-    """Who the bot would deliver to; it applies blocks and opt-outs itself."""
+def audience_query(audience, author_id):
+    """Who of a user or wave audience the bot would deliver to, before opt-outs."""
     kind, value = audience["type"], audience["value"]
-    condition = (
-        {"nickname": value}
-        if kind == "user"
-        else {"wave_name": value}
-        if kind == "wave"
-        else directory.tribe_condition(db, value)
-    )
+    condition = {"nickname" if kind == "user" else "wave_name": value}
     return {"$and": [{"is_verified": True, "_id": {"$ne": author_id}}, condition]}
 
 
@@ -136,6 +130,48 @@ def spend_daily(db, app_id, author_id):
     return key
 
 
+def coalition_names(state, campus):
+    """The tribes School 21 lists for a campus, kept for an hour."""
+    key = "moderated-tribes:" + campus
+    if (cached := state.redis.get(key)) is not None:
+        return json.loads(cached)
+    try:
+        data = school.fetch(
+            state, f"/v1/campuses/{campus}/coalitions", {"limit": 100, "offset": 0}
+        )
+    except HTTPException as error:
+        if error.status_code != 404:
+            raise
+        data = None
+    names = [str(c.get("name", "")).strip() for c in (data or {}).get("coalitions", [])]
+    state.redis.set(key, json.dumps(names), ex=3600)
+    return names
+
+
+def tribe_exists(state, name):
+    """Whether any source knows the tribe, by the name the bot matches exactly.
+
+    Stored data answers first. School 21 failing is a temporary error, not "unknown".
+    """
+    db = state.db
+    if db.web_school_tribe_memberships.find_one(
+        {"tribe_name": name}, {"_id": 1}
+    ) or db.web_tribes.find_one({"name": name}, {"_id": 1}):
+        return True
+    failure = None
+    for campus in db.user.distinct("campus.uuid", {"is_verified": True}):
+        if not campus:
+            continue
+        try:
+            if name in coalition_names(state, campus):
+                return True
+        except HTTPException as error:
+            failure = error
+    if failure:
+        raise failure
+    return False
+
+
 def require_audience(state, app_id, user, audience):
     """`audience_empty`, limited: it tells whether a nickname is a verified student."""
     # By nickname, so that registering again does not reset it.
@@ -155,8 +191,12 @@ def require_audience(state, app_id, user, audience):
         check_budget(state, key, REFUSED_LIMIT)
     except HTTPException:
         raise spent() from None
-    if state.db.user.find_one(
-        audience_query(state.db, audience, user["_id"]), {"_id": 1}
+    # A tribe only has to exist: the bot finds its members when it delivers, also
+    # in School 21's lists, so an empty membership cache here proves nothing.
+    if (
+        tribe_exists(state, audience["value"])
+        if audience["type"] == "tribe"
+        else state.db.user.find_one(audience_query(audience, user["_id"]), {"_id": 1})
     ):
         return
     if spend_budget(state, key, REFUSED_WINDOW) > REFUSED_LIMIT:

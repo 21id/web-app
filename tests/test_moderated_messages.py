@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 from bson import ObjectId
+from fastapi import HTTPException
 from pymongo import MongoClient
 
 from web21 import (
@@ -129,6 +130,7 @@ def test_submit_is_idempotent_limited_and_needs_an_audience(world):
     for audience in (
         {"type": "user", "value": "nobody"},
         {"type": "user", "value": "student"},  # the author alone
+        {"type": "wave", "value": "Nowhere"},
         {"type": "tribe", "value": "Nobody"},
     ):
         empty = ask(world, key, session, "submit", body(audience=audience))
@@ -483,3 +485,34 @@ def test_the_export_holds_own_words_and_no_other_author(world):
         "moderated_messages",
         "moderated_deliveries",
     ]
+
+
+def test_a_real_tribe_is_accepted_with_a_cold_cache(world, monkeypatch):
+    key, session = moderated_app(world)
+    world.db.user.update_one({"_id": world.me}, {"$set": {"campus.uuid": "c1"}})
+    down = [True]
+
+    def fetch(state, path, params=None, **_):
+        assert path == "/v1/campuses/c1/coalitions"
+        if down[0]:
+            raise HTTPException(502, "School 21 API unavailable")
+        return {"coalitions": [{"coalitionId": 7, "name": "Otters "}]}
+
+    monkeypatch.setattr(school, "fetch", fetch)
+    world.db.web_tribes.insert_one({"campus": "TAS", "name": "Drawn", "members": []})
+    world.db.web_school_tribe_memberships.insert_one(
+        {"_id": ObjectId(), "tribe_name": "Expired", "expires_at": now()}
+    )
+
+    def submit(name):
+        audience = {"type": "tribe", "value": name}
+        return ask(world, key, session, "submit", body(audience=audience))
+
+    # Stored sources need no School 21; an unknown name is not "empty" while it is down.
+    assert submit("Drawn").status_code == 200
+    assert submit("Expired").status_code == 200
+    assert submit("Otters").status_code == 502
+    down[0] = False
+    assert submit("Otters").status_code == 200
+    unknown = submit("otters")
+    assert unknown.status_code == 404 and unknown.json()["code"] == "audience_empty"
