@@ -1,8 +1,14 @@
+import base64
+import binascii
+from hashlib import sha256
 from io import BytesIO
+from threading import BoundedSemaphore
 from uuid import uuid4
 
 from fastapi import HTTPException
 from PIL import Image, ImageOps
+
+from .sessions import now
 
 MAX_BYTES = 5 * 1024 * 1024
 
@@ -30,7 +36,7 @@ MESSAGE_UPLOAD_BYTES = 10 * 1024 * 1024
 MESSAGE_SIDE = 2560
 
 
-def message_image(content: bytes):
+def message_image(content: bytes, max_pixels: int = 40_000_000):
     """A picture for a Telegram message: `(jpeg, width, height)` without metadata."""
     if len(content) > MESSAGE_UPLOAD_BYTES:
         raise HTTPException(
@@ -39,7 +45,7 @@ def message_image(content: bytes):
     try:
         with Image.open(BytesIO(content), formats=["JPEG", "PNG", "WEBP"]) as image:
             # Telegram refuses photos more than 20 times longer than wide.
-            if image.width * image.height > 40_000_000 or max(image.size) > 20 * min(
+            if image.width * image.height > max_pixels or max(image.size) > 20 * min(
                 image.size
             ):
                 raise ValueError
@@ -60,6 +66,67 @@ def message_image(content: bytes):
         if output.tell() <= MAX_BYTES:
             break
     return output.getvalue(), *photo.size
+
+
+# The longest base64 picture an app may send with a message.
+MESSAGE_BASE64 = 700_000
+# A small file can declare a huge picture, and apps call many at a time: the size
+# is read from the header, and few are decoded at once.
+APP_IMAGE_PIXELS = 12_000_000
+DECODES = BoundedSemaphore(2)
+DECODE_WAIT = 2
+# Telegram's limit for a photo caption, in UTF-16 units.
+MAX_CAPTION = 1024
+
+
+def caption_units(text):
+    return len(text.encode("utf-16-le")) // 2
+
+
+def fits_message_caption(header, text):
+    """A platform header and the text under one picture."""
+    if caption_units(f"{header}\n\n{text}") > MAX_CAPTION:
+        raise HTTPException(
+            422,
+            {
+                "code": "caption_too_long",
+                "message": "With an image, the text and its header are too long",
+            },
+        )
+
+
+def encoded_image(text: str):
+    """A base64 picture from an app, re-encoded: `(jpeg, stored metadata)`."""
+    try:
+        content = base64.b64decode(text, validate=True)
+    except binascii.Error, ValueError:
+        raise HTTPException(
+            422,
+            {"code": "invalid_image", "message": "Choose a JPEG, PNG or WebP image"},
+        ) from None
+    if not DECODES.acquire(timeout=DECODE_WAIT):
+        raise HTTPException(
+            429, {"code": "rate_limited", "message": "Too many images. Try again."}
+        )
+    try:
+        data, width, height = message_image(content, APP_IMAGE_PIXELS)
+    finally:
+        DECODES.release()
+    return data, {"sha256": sha256(data).hexdigest(), "width": width, "height": height}
+
+
+def store_message_image(db, message_id, app_id, data, image, session=None):
+    """The one picture of an app's message, which the bot sends; kept 30 days."""
+    db.message_images.insert_one(
+        {
+            "_id": message_id,
+            "app_id": app_id,
+            "data": data,
+            **image,
+            "created_at": now(),
+        },
+        session=session,
+    )
 
 
 # The portrait on the card is 3:4 and about 29 mm wide: 600 pixels print sharply.

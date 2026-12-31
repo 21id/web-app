@@ -25,6 +25,8 @@ export type DeveloperApp = Application & {
   client_type?: 'public' | 'confidential'
   device_flow?: boolean
   review_reason?: string
+  submitted_at?: string | null
+  reviewed_at?: string | null
   login_url?: string | null
   /** Every address sign-in may return to, including those 21ID adds for a hosted mini-app. */
   redirect_uris?: string[]
@@ -44,6 +46,8 @@ export interface AppAction {
   sensitive: boolean
   status: ActionStatus
   review_reason: string | null
+  submitted_at?: string | null
+  reviewed_at?: string | null
   /** Set when an administrator withdraws an approved action; it is final. */
   withdrawn_at?: string | null
 }
@@ -143,6 +147,13 @@ export const rotateClientSecret = (appId: string, environment: Environment, acco
 export const messageLimits = (appId: string, account: string) => api<MessageLimits>(`${appPath(appId)}/message-limits`, 'GET', undefined, account)
 
 export const disconnectApp = (clientId: string, account: string) => api(`/grants/${encodeURIComponent(clientId)}`, 'DELETE', undefined, account)
+/** Beside the permissions themselves: why each is asked for and what the app may send. */
+export interface ConnectedInfo {
+  id: string; test_client_id?: string | null; name: string; icon_url: string; reasons: Record<string, string>
+  notices: boolean; moderated: boolean; reported: boolean
+}
+export const connectedInfo = (account: string) => api<{ items: ConnectedInfo[] }>('/connected-apps', 'GET', undefined, account).then(result => result.items)
+export const reportApp = (appId: string, reason: string, account: string) => api(`/apps/${encodeURIComponent(appId)}/report`, 'POST', { reason }, account)
 export const listBlocks = (account: string) => api<{ items: AppBlock[] }>('/me/blocks', 'GET', undefined, account)
 export const blockApp = (appId: string, account: string) => api<AppBlock>('/me/blocks', 'POST', { app_id: appId }, account)
 export const unblockApp = (blockId: string, account: string) => api(`/me/blocks/${encodeURIComponent(blockId)}`, 'DELETE', undefined, account)

@@ -1,6 +1,8 @@
 import { CircleAlert, CircleCheck, ChevronRight } from 'lucide-react'
 import { lastDays } from '../../api-admin'
-import type { Counts, Overview } from '../../api-admin'
+import type { Overview } from '../../api-admin'
+import { waitingForReview } from '../../api-admin-apps'
+import type { AppCounts } from '../../api-admin-apps'
 import { CampusEmblem } from '../../components/campus-emblem'
 import { CountUp } from '../../components/count'
 import { Panel } from '../../components/ui'
@@ -32,7 +34,7 @@ function Chart({ label, rows }: { label: string; rows: { day: string; total: num
   </div>
 }
 
-function OverviewContent({ data, counts, today }: { data: Overview; counts: Counts; today?: Date }) {
+function OverviewContent({ data, counts, today }: { data: Overview; counts: AppCounts; today?: Date }) {
   const t = useT()
   const days = lastDays(30, today)
   const signIns = new Map(data.sign_ins.map(row => [row.day, row]))
@@ -47,9 +49,8 @@ function OverviewContent({ data, counts, today }: { data: Overview; counts: Coun
   if (now.failed >= 5 && now.failed * 4 >= now.ok) attention.push([t('Failed sign-ins today: {count}', { count: now.failed }), dayLink(days[29], 'failed')])
   const reviews: [number | undefined, string, string][] = [
     [counts.card_applications, 'Card applications to review: {count}', '/admin/cards'],
-    [(counts.apps ?? 0) + (counts.app_changes ?? 0) + (counts.app_actions ?? 0), 'App requests to review: {count}', '/admin/apps'],
+    [waitingForReview(counts), 'App requests to review: {count}', '/admin/apps/review'],
     [counts.community_suggestions, 'Community suggestions: {count}', '/admin/communities'],
-    [counts.notification_templates, 'Notification texts to review: {count}', '/admin/settings'],
     [counts.reports, 'Open reports: {count}', '/admin/settings/reports'],
   ]
   for (const [count, text, href] of reviews) if (count) attention.push([t(text, { count }), href])
@@ -72,7 +73,7 @@ function OverviewContent({ data, counts, today }: { data: Overview; counts: Coun
           <div><dt>School 21</dt><dd data-bad={!school21.configured || school21.login_failing || undefined}>{t(!school21.configured ? 'Not configured' : school21.login_failing ? 'Sign-in failing' : school21.signed_in ? 'Signed in' : 'Idle')}</dd></div>
           <div><dt>{t('Privileged reads')}</dt><dd>{t(school21.privileged_reads ? 'Enabled' : 'Disabled')}</dd></div>
           <div><dt>{t('App hosting')}</dt><dd data-bad={!hosting.configured || undefined}>{t(hosting.configured ? 'Configured' : 'Not configured')}</dd></div>
-          <div><dt>{t('Hosted apps')}</dt><dd><a href="/admin/apps/mini">{hosting.hosted_apps}</a></dd></div>
+          <div><dt>{t('Hosted apps')}</dt><dd><a href="/admin/apps?type=mini">{hosting.hosted_apps}</a></dd></div>
         </dl>
         <h3>{t('Queues')}</h3>
         <dl className="state-list">
@@ -111,7 +112,7 @@ function OverviewContent({ data, counts, today }: { data: Overview; counts: Coun
   </>
 }
 
-export function AdminOverview({ account, counts }: { account: string; counts: Counts }) {
+export function AdminOverview({ account, counts }: { account: string; counts: AppCounts }) {
   const resource = useResource<Overview>('/admin/overview', account)
   return <Loaded resource={resource}>{data => <OverviewContent data={data} counts={counts} />}</Loaded>
 }

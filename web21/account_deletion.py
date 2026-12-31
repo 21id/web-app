@@ -51,7 +51,8 @@ KEEP_REFUSALS = timedelta(days=180)
 # The emailed code that "delete now" needs.
 CODE_METHOD = "delete_account"
 # Kept in the open record: copied from School 21, not given to 21ID.
-OPEN_FIELDS = ("nickname", "campus", "wave_name", "parallel")
+# `account_type` keeps a staff record from being taken for a student's.
+OPEN_FIELDS = ("nickname", "campus", "wave_name", "parallel", "account_type")
 # What a locked account may still change: signing in and out, and the request itself.
 ALLOWED_WHILE_LOCKED = (
     "/api/me/deletion",
@@ -250,6 +251,9 @@ INVENTORY = {
         "delete", "Who got such a message, and their guesses", ids=("user_id",)
     ),
     "moderated_quotas": entry("delete", "Message counters", parts=True),
+    # No account id: erased with the message that carries it.
+    "message_images": entry("delete", "Pictures of app messages; 30 days", "student"),
+    "app_message_stats": entry("delete", "Daily message counts of owned apps"),
     "invitation_requests": entry(
         "delete",
         "Invitations an administrator asked to resend",
@@ -1283,6 +1287,8 @@ APP_DATA = (
     "web_test_invites",
     "web_app_notice_templates",
     "moderated_messages",
+    "message_images",
+    "app_message_stats",
 )
 
 
@@ -1290,6 +1296,7 @@ def forget_messages(db, query):
     """Moderated messages with the deliveries that only point at them."""
     keys = [row["_id"] for row in db.moderated_messages.find(query, {"_id": 1})]
     db.moderated_deliveries.delete_many({"message_id": {"$in": keys}})
+    db.message_images.delete_many({"_id": {"$in": keys}})
     db.moderated_messages.delete_many({"_id": {"$in": keys}})
 
 
@@ -1475,6 +1482,26 @@ def erase_records(state, job, target):
     db.auth_challenge.delete_many({"_id": {"$in": challenges}})
     erase_apps(state, target)
     erase_notes(db, job, target)
+    # A card to everyone stays for its readers, without who wrote it.
+    db.moderated_messages.update_many(
+        {
+            "audience.type": "all",
+            "audience.value": {"$ne": "test"},
+            "author_id": {"$in": target.ids},
+        },
+        {"$unset": {"author_id": "", "author_nickname": ""}},
+    )
+    sent = db.delegated_messages.find(
+        {
+            "$or": [
+                {"from_user_id": {"$in": target.ids}},
+                {"to_user_id": {"$in": target.ids}},
+            ],
+            "image": {"$exists": True},
+        },
+        {"_id": 1},
+    )
+    db.message_images.delete_many({"_id": {"$in": [row["_id"] for row in sent]}})
     # Written by the student, or to them alone.
     forget_messages(
         db,
@@ -1488,6 +1515,8 @@ def erase_records(state, job, target):
 
     # Records that stay lose what identifies the student before their names go.
     mine = {"$in": target.ids}
+    # Staff accounts name the administrator who made them.
+    db.user.update_many({"created_by": mine}, {"$set": {"created_by": anonymous}})
     db.security_events.update_many(
         {"$or": [{"actor_id": mine}, {"subject_id": mine}]},
         {"$unset": {"ip": "", "user_agent": "", "device_id": "", "request_id": ""}},

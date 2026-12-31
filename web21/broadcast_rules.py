@@ -44,8 +44,11 @@ def campus_names(db, wanted):
 
 
 def recipients(audience):
-    """Mongo filter of the students a broadcast is delivered to."""
-    query: dict = {"is_verified": True, "telegram_id": {"$type": "number"}}
+    """Mongo filter of the verified accounts a broadcast is addressed to.
+
+    Staff have no campus, wave or parallel, so only "everyone" includes them.
+    """
+    query: dict = {"is_verified": True}
     if audience["campuses"]:
         query["campus.short_name"] = {"$in": audience["campuses"]}
     if audience["waves"]:
@@ -58,6 +61,31 @@ def recipients(audience):
     elif parallels:
         query["parallel"] = {"$nin": [None, ""]}
     return query
+
+
+def reach(db, audience, essential):
+    """How many of the audience are reached by Telegram, by email, or only here.
+
+    Only an essential message is emailed, and only to students: staff have no
+    school address.
+    """
+    query = recipients(audience)
+    linked = {"telegram_id": {"$type": "number"}, "bot_blocked_at": None}
+    total = db.user.count_documents(query)
+    telegram = db.user.count_documents({**query, **linked})
+    email = (
+        db.user.count_documents(
+            {**query, "account_type": None, "$nor": [linked]},
+        )
+        if essential
+        else 0
+    )
+    return {
+        "total": total,
+        "telegram": telegram,
+        "email": email,
+        "portal_only": total - telegram - email,
+    }
 
 
 def matches(audience, user):

@@ -27,6 +27,8 @@ interface Grant {
 
 export interface Student {
   global_admin?: boolean
+  /** Set for accounts without a School 21 login, whose School 21 fields are empty. It grants no rights. */
+  account_type?: 'adm' | 'sup' | null
   id: string
   nickname: string
   name: string

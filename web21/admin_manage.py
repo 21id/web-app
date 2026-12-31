@@ -23,6 +23,7 @@ from .administration import (
 )
 from .app_logins import forget_everywhere
 from .apps import CONSENTS
+from .cards import is_staff, not_a_student
 from .developers import Problem
 from .onboarding import busy, limited
 from .sessions import now
@@ -275,6 +276,8 @@ def adm_number(key: str, payload: Reason, request: Request):
     """The card numbering flag of `web21.manage adm`."""
     state, actor, user = target(request, key)
     db = state.db
+    if is_staff(user):
+        raise not_a_student()
     if not user.get("is_verified") or db.web_cards.find_one({"_id": user["_id"]}):
         raise problem(409, "card_issued", "Only a student without a card")
     db.web_adm.update_one({"_id": user["_id"]}, {"$set": {"adm": True}}, upsert=True)
@@ -421,6 +424,9 @@ def resend_invitation(key: str, request: Request):
     state, actor, user = private(request, key)
     db = state.db
     uid = user["_id"]
+    # Staff get a link from staff.py; the letter would go to a school address.
+    if is_staff(user):
+        raise not_a_student()
     if user.get("is_verified"):
         raise problem(409, "already_registered", "This student is already registered.")
     if db.invitation_requests.find_one(

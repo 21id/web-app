@@ -5,11 +5,13 @@ delivers and owns every later state. A recipient never learns who wrote a secret
 message except by guessing: no answer, error or log here may carry the author.
 """
 
+import asyncio
 import base64
 import binascii
 import hashlib
 import json
 import re
+import unicodedata
 from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID, uuid4
@@ -25,17 +27,60 @@ from pydantic import (
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
-from . import delegated_messages, directory, school
+from . import app_stats, delegated_messages, directory, school
 from .administration import audit
 from .app_notifications import REFUSED_LIMIT, REFUSED_WINDOW
+from .broadcast_rules import pick
 from .developers import Problem
 from .onboarding import check_budget, spend_budget
-from .photos import photo_url
+from .photos import (
+    MESSAGE_BASE64,
+    encoded_image,
+    fits_message_caption,
+    photo_url,
+    store_message_image,
+)
 from .sessions import now
 
 DAILY = 5
 GUESSES = 3
 TREE_TEXT = 200
+IMAGE_TTL = 30 * 24 * 3600
+OFFICIAL_TEXT = 850
+# One card to everyone at a time, from the moment it waits for the moderator.
+OFFICIAL_BUSY = ("pending", "approved", "sending")
+REPEAT_AFTER = timedelta(hours=24)
+# The bot's headers above the text, in the longest of its languages.
+HEADERS = {
+    True: max(
+        (
+            "💌 {sender} wrote to you in {app}:",
+            "💌 {sender} пишет вам в {app}:",
+            "💌 {sender} ба шумо дар {app} навишт:",
+            "💌 {sender} sizga {app} ilovasida yozdi:",
+        ),
+        key=len,
+    ),
+    False: max(
+        (
+            "💌 Someone wrote to you in {app}:",
+            "💌 Кто-то пишет вам в {app}:",
+            "💌 Касе ба шумо дар {app} навишт:",
+            "💌 Kimdir sizga {app} ilovasida yozdi:",
+        ),
+        key=len,
+    ),
+}
+OFFICIAL_HEADER = max(
+    (
+        "{sender} · sent by the 21ID administration",
+        "{sender} · отправлено администрацией 21ID",
+        "{sender} · 21ID маъмурияти юборди",
+        "{sender} · 21ID maʼmuriyati yubordi",
+        "{sender} · аз ҷониби маъмурияти 21ID фиристода шуд",
+    ),
+    key=len,
+)
 
 
 async def indexes(db):
@@ -58,6 +103,17 @@ async def indexes(db):
         [("user_id", 1), ("finished_at", -1), ("message_id", -1)]
     )
     db.moderated_quotas.create_index("expires_at", expireAfterSeconds=0)
+    db.message_images.create_index("created_at", expireAfterSeconds=IMAGE_TTL)
+    # One card to everyone is sent at a time.
+    db.moderated_messages.create_index(
+        [("app_id", 1)],
+        name="one_official_send",
+        unique=True,
+        partialFilterExpression={
+            "audience.type": "all",
+            "status": {"$in": list(OFFICIAL_BUSY)},
+        },
+    )
 
 
 class Strict(BaseModel):
@@ -80,6 +136,7 @@ class Submit(Strict):
     audience: Audience
     text: str = Field(min_length=1, max_length=600)
     signed: bool
+    image: str | None = Field(None, max_length=MESSAGE_BASE64)
 
     @field_validator("text")
     @classmethod
@@ -212,6 +269,8 @@ def require_audience(state, app_id, user, audience):
 def fingerprint(row):
     """What was submitted; kept on a row once a moderator changes it."""
     content = {name: row[name] for name in ("audience", "text", "signed")}
+    if "image_sha" in row:
+        content["image_sha"] = row["image_sha"]
     return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
 
 
@@ -220,36 +279,73 @@ def edited(row):
     return {"edited": True} if row.get("edited") else {}
 
 
+def record(db, app_id, outcome):
+    asyncio.run(app_stats.count(db, app_id, "moderated", outcome))
+
+
+def fits_header(db, app_id, nickname, signed, text):
+    app = db.web_apps.find_one({"_id": app_id}, {"name": 1}) or {}
+    header = HEADERS[signed].format(
+        sender=nickname, app=" ".join(str(app.get("name") or "21ID").split())
+    )
+    fits_message_caption(header, text)
+
+
 def submit(state, app_id, user, params: Submit):
     db = state.db
     author = user["_id"]
     content = params.model_dump(mode="json", exclude_none=True)
     key = content.pop("idempotency_key")
+    encoded = content.pop("image", None)
     if content["audience"]["type"] == "user":
         content["audience"]["value"] = content["audience"]["value"].lower()
     query = {"app_id": app_id, "author_id": author, "idempotency_key": key}
+    hashed = dict(content)
+    if encoded:
+        hashed["image_sha"] = hashlib.sha256(encoded.encode()).hexdigest()
 
     def replay(row):
-        if (row.get("fingerprint") or fingerprint(row)) != fingerprint(content):
+        if (row.get("fingerprint") or fingerprint(row)) != fingerprint(hashed):
             raise Problem(409, "idempotency_conflict", "Idempotency key already used")
         # The first answer, whatever the administrator has decided since.
         return {"id": row["_id"], "status": "pending"}
 
     if existing := db.moderated_messages.find_one(query):
         return replay(existing)
-    if delegated_messages.paused(db, author):
-        raise Problem(403, "sender_paused", "Your messages are paused for review")
-    # The tree has no recipients to find.
-    if content["audience"]["type"] != "tree":
-        require_audience(state, app_id, user, content["audience"])
-    quota = spend_daily(db, app_id, author)
     message_id = str(uuid4())
+    quota = None
+    try:
+        if delegated_messages.paused(db, author):
+            raise Problem(403, "sender_paused", "Your messages are paused for review")
+        if encoded:
+            fits_header(
+                db, app_id, user["nickname"], content["signed"], content["text"]
+            )
+        # The tree has no recipients to find.
+        if content["audience"]["type"] != "tree":
+            require_audience(state, app_id, user, content["audience"])
+        # Before decoding, so that a spent quota costs no work.
+        quota = spend_daily(db, app_id, author)
+        picture = encoded_image(encoded) if encoded else None
+    except HTTPException as error:
+        if quota:
+            db.moderated_quotas.update_one({"_id": quota}, {"$inc": {"count": -1}})
+        # A source that is down refused nothing.
+        if error.status_code < 500:
+            record(db, app_id, "refused")
+        raise
+    extra = {}
+    if picture:
+        # Before the row, which the bot may pick up at once.
+        store_message_image(db, message_id, app_id, *picture)
+        extra = {"image": picture[1], "fingerprint": fingerprint(hashed)}
     try:
         db.moderated_messages.insert_one(
             {
                 "_id": message_id,
                 **query,
                 **content,
+                **extra,
                 "author_nickname": user["nickname"],
                 "status": "pending",
                 "created_at": now(),
@@ -257,7 +353,9 @@ def submit(state, app_id, user, params: Submit):
         )
     except DuplicateKeyError:
         db.moderated_quotas.update_one({"_id": quota}, {"$inc": {"count": -1}})
+        db.message_images.delete_one({"_id": message_id})
         return replay(db.moderated_messages.find_one(query))
+    record(db, app_id, "accepted")
     return {"id": message_id, "status": "pending"}
 
 
@@ -389,7 +487,7 @@ def received(state, app_id, user, params: Listing):
                 {
                     "$match": {
                         "message.app_id": app_id,
-                        "message.audience.type": {"$ne": "tree"},
+                        "message.audience.type": {"$nin": ["tree", "all"]},
                         "message.status": {"$ne": "removed"},
                     }
                 },
@@ -418,12 +516,45 @@ def received(state, app_id, user, params: Listing):
         elif hint := hint_for(users.get(message["author_id"]), guesses):
             item["hint"] = hint
         items.append(item)
-    return {
+    result = {
         "items": items,
         "next": encode_cursor(page[-1]["finished_at"], page[-1]["message_id"])
         if len(rows) > PAGE
         else None,
     }
+    if not params.after:
+        result["official"] = official(db, app_id, user.get("language") or "en")
+    return result
+
+
+def official(db, app_id, lang):
+    """Cards to everyone, read from the messages: late joiners see them too."""
+    rows = (
+        db.moderated_messages.find(
+            {
+                "app_id": app_id,
+                "audience.type": "all",
+                "audience.value": {"$ne": "test"},
+                "status": {"$in": ["sending", "sent"]},
+            }
+        )
+        .sort([("decided_at", -1), ("_id", -1)])
+        .limit(PAGE)
+    )
+    # Never the author: the card speaks for the administration.
+    return [
+        {
+            "id": row["_id"],
+            "audience_type": "all",
+            "from_name": row["from_name"],
+            "official": True,
+            "text": pick(row["texts"], lang),
+            "received_at": row["decided_at"],
+            "signed": True,
+            "guesses_left": 0,
+        }
+        for row in rows
+    ]
 
 
 def wall(state, app_id, user, params: Listing):
@@ -473,7 +604,7 @@ def guess(state, app_id, user, params: Guess):
         {
             "_id": key,
             "app_id": app_id,
-            "audience.type": {"$ne": "tree"},
+            "audience.type": {"$nin": ["tree", "all"]},
             "status": {"$ne": "removed"},
         }
     )
@@ -559,12 +690,18 @@ class AdminUpdate(AdminDelete):
 def admin_item(row):
     item = {
         "id": row["_id"],
-        "author": {"nickname": row["author_nickname"]},
         **{name: row[name] for name in ("audience", "text", "signed", "status")},
         "edited": bool(row.get("edited")),
         "revision": row.get("revision", 0),
         "created_at": row["created_at"],
     }
+    # A card to everyone keeps no author once that account is deleted.
+    if row.get("author_nickname"):
+        item["author"] = {"nickname": row["author_nickname"]}
+    if row["audience"]["type"] == "all":
+        item |= {"from_name": row["from_name"], "official": True}
+    if row.get("image"):
+        item["has_image"] = True
     if row.get("sent_at"):
         item["sent_at"] = row["sent_at"]
     return item
@@ -639,6 +776,12 @@ def moderate(state, app_id, params, allowed, change, *, deciding=False):
 
 def admin_decide(state, app_id, user, params: AdminDecide):
     """Approve or reject a pending message; the bot delivers and tells the author."""
+    # App code acts with the administrator's session: only Telegram may release
+    # a card to everyone.
+    if state.db.moderated_messages.find_one(
+        {"_id": str(params.id), "app_id": app_id, "audience.type": "all"}, {"_id": 1}
+    ):
+        raise Problem(409, "telegram_only", "Confirm this card in Telegram")
     change = {
         "status": params.decision,
         "decided_at": now(),
@@ -647,6 +790,12 @@ def admin_decide(state, app_id, user, params: AdminDecide):
     if params.decision == "rejected" and (reason := params.reason.strip()):
         change["reason"] = reason
     updated = moderate(state, app_id, params, ("pending",), change, deciding=True)
+    if params.decision == "rejected":
+        state.db.message_images.delete_one({"_id": updated["_id"]})
+        state.db.moderated_messages.update_one(
+            {"_id": updated["_id"]}, {"$unset": {"image": ""}}
+        )
+        updated.pop("image", None)
     action = (
         "moderated.approve" if params.decision == "approved" else "moderated.reject"
     )
@@ -656,10 +805,16 @@ def admin_decide(state, app_id, user, params: AdminDecide):
 
 def admin_update(state, app_id, user, params: AdminUpdate):
     row = state.db.moderated_messages.find_one(
-        {"_id": str(params.id), "app_id": app_id}, {"audience": 1}
+        {"_id": str(params.id), "app_id": app_id}
     )
+    if row and row["audience"]["type"] == "all":
+        raise Problem(409, "not_editable", "This message cannot be changed")
     if row and row["audience"]["type"] == "tree" and len(params.text) > TREE_TEXT:
         raise Problem(422, "invalid_params", "Check text")
+    if row and row.get("image"):
+        fits_header(
+            state.db, app_id, row["author_nickname"], row["signed"], params.text
+        )
     updated = moderate(
         state, app_id, params, EDITABLE, {"text": params.text, "edited": True}
     )
@@ -668,10 +823,205 @@ def admin_update(state, app_id, user, params: AdminUpdate):
 
 
 def admin_delete(state, app_id, user, params: AdminDelete):
-    """Keeps the row, without its text: the author sees that it was removed."""
-    removable = ("pending", "rejected", "sent", "failed")
-    updated = moderate(
-        state, app_id, params, removable, {"status": "removed", "text": ""}
+    """Keeps the row, without its text: the author sees that it was removed.
+
+    A card to everyone may be removed while the bot sends it: that stops the rest.
+    """
+    change = {"status": "removed", "text": ""}
+    key = str(params.id)
+    row = state.db.moderated_messages.find_one_and_update(
+        {
+            "_id": key,
+            "app_id": app_id,
+            "audience.type": "all",
+            "revision": params.revision,
+            "status": {"$ne": "removed"},
+        },
+        {
+            "$set": {**change, "revision": params.revision + 1},
+            "$unset": {"texts": "", "image": "", "telegram_file_id": ""},
+        },
+        return_document=ReturnDocument.AFTER,
     )
-    audit(state, user["_id"], "moderated.delete", updated["_id"], app_id=app_id)
+    if not row:
+        removable = ("pending", "rejected", "sent", "failed")
+        row = moderate(state, app_id, params, removable, change)
+        state.db.moderated_messages.update_one(
+            {"_id": key}, {"$unset": {"image": "", "telegram_file_id": ""}}
+        )
+    state.db.message_images.delete_one({"_id": key})
+    audit(state, user["_id"], "moderated.delete", row["_id"], app_id=app_id)
     return {"ok": True}
+
+
+class AdminImage(Strict):
+    id: UUID
+
+
+def admin_image(state, app_id, user, params: AdminImage):
+    """The picture a moderator decides on."""
+    key = str(params.id)
+    picture = state.db.message_images.find_one({"_id": key, "app_id": app_id})
+    if not picture:
+        raise Problem(404, "image_not_found", "This message has no image")
+    audit(state, user["_id"], "moderated.image", key, app_id=app_id)
+    return {"image": base64.b64encode(picture["data"]).decode()}
+
+
+class Texts(Strict):
+    en: str = Field(min_length=1, max_length=OFFICIAL_TEXT)
+    ru: str | None = Field(None, min_length=1, max_length=OFFICIAL_TEXT)
+    uz: str | None = Field(None, min_length=1, max_length=OFFICIAL_TEXT)
+    uz_new: str | None = Field(None, min_length=1, max_length=OFFICIAL_TEXT)
+    tg: str | None = Field(None, min_length=1, max_length=OFFICIAL_TEXT)
+
+    @field_validator("*")
+    @classmethod
+    def not_blank(cls, value):
+        if value is not None and not value.strip():
+            raise ValueError("Write something")
+        return value
+
+
+class AdminBroadcast(Strict):
+    idempotency_key: UUID
+    from_name: str = Field(min_length=1, max_length=40)
+    texts: Texts
+    image: str = Field(min_length=1, max_length=MESSAGE_BASE64)
+    test: bool = False
+    # Send again a card that already went out in the last day.
+    repeat: bool = False
+
+    @field_validator("from_name")
+    @classmethod
+    def single_line(cls, value):
+        # No line breaks or direction marks that could hide the platform's header.
+        if not value.strip() or any(
+            unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") for c in value
+        ):
+            raise ValueError("Write one line")
+        return value.strip()
+
+
+def reach(db):
+    """About how many get it in Telegram; a test shows the same number beforehand."""
+    return db.user.count_documents(
+        {
+            "is_verified": True,
+            "telegram_id": {"$type": "number"},
+            "bot_blocked_at": None,
+            "$or": [
+                {"app_messages": True},
+                {"app_messages": None, "app_invites_opt_in": {"$ne": False}},
+            ],
+        }
+    )
+
+
+def admin_broadcast(state, app_id, user, params: AdminBroadcast):
+    """One card to everyone, which the moderator confirms in Telegram.
+
+    A test goes to the administrator alone, at once.
+    """
+    db = state.db
+    author = user["_id"]
+    key = str(params.idempotency_key)
+    texts = params.texts.model_dump(exclude_none=True)
+    hashed = hashlib.sha256(
+        json.dumps(
+            [params.from_name, texts, params.image, params.test], sort_keys=True
+        ).encode()
+    ).hexdigest()
+    content = hashlib.sha256(
+        json.dumps([params.from_name, texts, params.image], sort_keys=True).encode()
+    ).hexdigest()
+    query = {"app_id": app_id, "author_id": author, "idempotency_key": key}
+    status = "approved" if params.test else "pending"
+
+    def answer(message_id):
+        return {
+            "id": message_id,
+            "status": status,
+            "recipients_estimate": reach(db),
+        }
+
+    def replay(row):
+        if row.get("fingerprint") != hashed:
+            raise Problem(409, "idempotency_conflict", "Idempotency key already used")
+        return answer(row["_id"])
+
+    def busy():
+        return Problem(409, "already_sending", "Wait until the current card is sent")
+
+    if existing := db.moderated_messages.find_one(query):
+        return replay(existing)
+    moderator = getattr(state.settings, "moderation_admin_id", "").strip().lstrip("-")
+    if not moderator.isdigit() or not int(moderator):
+        raise Problem(
+            409, "moderation_unavailable", "No moderator is set: nothing will be sent"
+        )
+    for text in texts.values():
+        fits_message_caption(OFFICIAL_HEADER.format(sender=params.from_name), text)
+    if db.moderated_messages.find_one(
+        {
+            "app_id": app_id,
+            "audience.type": "all",
+            "status": {"$in": list(OFFICIAL_BUSY)},
+        },
+        {"_id": 1},
+    ):
+        raise busy()
+    if not (params.test or params.repeat) and db.moderated_messages.find_one(
+        {
+            "app_id": app_id,
+            "audience.type": "all",
+            "audience.value": {"$ne": "test"},
+            "content_sha256": content,
+            "status": {"$in": ["sending", "sent", "removed"]},
+            "decided_at": {"$gt": now() - REPEAT_AFTER},
+        },
+        {"_id": 1},
+    ):
+        raise Problem(409, "already_sent", "This card was sent in the last 24 hours")
+    data, image = encoded_image(params.image)
+    message_id = str(uuid4())
+    store_message_image(db, message_id, app_id, data, image)
+    stamp = now()
+    try:
+        db.moderated_messages.insert_one(
+            {
+                "_id": message_id,
+                **query,
+                "author_nickname": user["nickname"],
+                "audience": {"type": "all"}
+                | ({"value": "test"} if params.test else {}),
+                "from_name": params.from_name,
+                "texts": texts,
+                "text": texts["en"],
+                "signed": True,
+                "image": image,
+                "fingerprint": hashed,
+                "content_sha256": content,
+                "status": status,
+                **({"decided_at": stamp, "decided_by": author} if params.test else {}),
+                # Nobody is told that their own card was approved.
+                "author_notified_at": stamp,
+                "created_at": stamp,
+                "revision": 0,
+            }
+        )
+    except DuplicateKeyError:
+        db.message_images.delete_one({"_id": message_id})
+        if existing := db.moderated_messages.find_one(query):
+            return replay(existing)
+        raise busy() from None
+    audit(
+        state,
+        author,
+        "moderated.broadcast",
+        message_id,
+        app_id=app_id,
+        sha256=image["sha256"],
+        test=params.test,
+    )
+    return answer(message_id)

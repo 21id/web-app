@@ -53,10 +53,11 @@ function SignInMethods(props: Props) {
   const face = useFaceSetup(props)
   return <Panel title={t('Sign-in methods')}>
     <ul className="item-list">
-      {face.row}
+      {/* Face ID and school email both need a School 21 login. */}
+      {!student.account_type && face.row}
       {student.face_enrolled && <RoomFaceSetting account={student.id} />}
       <TelegramRow student={student} />
-      <Row icon={Mail} title={t('School email')} detail={`${student.nickname}@student.21-school.ru`}><span className="chip verified">{t('Always on')}</span></Row>
+      {!student.account_type && <Row icon={Mail} title={t('School email')} detail={`${student.nickname}@student.21-school.ru`}><span className="chip verified">{t('Always on')}</span></Row>}
     </ul>
     {face.dialogs}
   </Panel>

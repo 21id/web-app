@@ -2,17 +2,18 @@ import { useState } from 'react'
 import { AppWindow } from 'lucide-react'
 import { api } from '../../api'
 import type { Application, Student } from '../../api'
-import { apiPath, appFilterKeys, decision, needsReason, readQuery, writeQuery } from '../../api-admin'
+import { apiPath, decision, needsReason, readQuery, writeQuery } from '../../api-admin'
 import type { CursorPage, EventRow } from '../../api-admin'
+import { appHref, appListKeys, appStatuses, fieldNames } from '../../api-admin-apps'
+import type { AdminAppPage, AppFilters, AppType, QueueKind } from '../../api-admin-apps'
 import { Button, Empty, Panel } from '../../components/ui'
 import { localeNames, locales, useLocale, useT } from '../../i18n'
 import { useConfirm } from '../../components/use-confirm'
-import { Form, Loaded, Log, Pager, ReasonDialog, Tabs, useAction, useRefreshCounts, useResource, useSearchState, words } from './shared'
-import { Managers } from './managers'
+import { Form, Loaded, Pager, ReasonDialog, useAction, useResource, useSearchState, words } from './shared'
 import { AppOffers } from '../../components/app-offers'
 
-type Value = string | boolean | string[] | Record<string, string> | null
-type ManagedApp = Application & {
+type Value = unknown
+export type ManagedApp = Application & {
   owner: boolean
   managers: string[]
   activity: EventRow[]
@@ -28,16 +29,25 @@ type ManagedApp = Application & {
   device_flow?: boolean
   login_url?: string | null
   revision?: string
+  submitted_at?: string | null
+  reviewed_at?: string | null
+  created_at?: string | null
+  change_submitted_at?: string | null
+  directory_hidden?: boolean
+  // Only for global administrators.
+  owner_name?: string
+  special_scopes?: string[]
+  reports_open?: number
+  waiting_kinds?: QueueKind[]
 }
 type CustomAction = { id: string; app_name: string; name: string; titles: Record<string, string>; descriptions: Record<string, string>; sensitive: boolean; status: string; actions: string[]; revision?: string }
-type Counts = { apps?: number; app_changes?: number; app_actions?: number }
 
 const noReason = ['openid', 'profile', 'offline_access']
-const readable = (value: Value, t: (source: string) => string): string => {
-  if (value === null || value === '') return '—'
+export const readable = (value: unknown, t: (source: string) => string): string => {
+  if (value === null || value === undefined || value === '') return '—'
   if (typeof value === 'boolean') return t(value ? 'Yes' : 'No')
-  if (Array.isArray(value)) return value.join(', ') || '—'
-  if (typeof value === 'object') return Object.entries(value).map(([key, text]) => `${key}: ${text}`).join('; ') || '—'
+  if (Array.isArray(value)) return value.map(item => readable(item, t)).join(', ') || '—'
+  if (typeof value === 'object') return Object.entries(value).map(([key, item]) => `${key}: ${readable(item, t)}`).join('; ') || '—'
   return String(value)
 }
 
@@ -46,7 +56,7 @@ export function AppChanges({ changes }: { changes: NonNullable<ManagedApp['chang
   return <section className="manage-block">
     <h3>{t('Requested changes')}</h3>
     {changes.map(change => <dl className="manage-diff" key={change.field}>
-      <dt className="cap">{t(words(change.field))}</dt>
+      <dt className="cap">{t(fieldNames[change.field] ?? words(change.field))}</dt>
       <dd><span className="muted">{t('Now')}</span> <s>{readable(change.old, t)}</s></dd>
       <dd><span className="muted">{t('New value')}</span> <strong>{readable(change.new, t)}</strong></dd>
     </dl>)}
@@ -99,20 +109,21 @@ export function ReviewActions({ name, actions, busy, decide, withdrawing }: { na
   </>
 }
 
-function ActionReview({ account, done }: { account: string; done: () => void }) {
+/** With `app` it shows every action of that app; decided ones stay visible. */
+export function ActionReview({ account, done, app }: { account: string; done: () => void; app?: string }) {
   const t = useT()
   const { locale } = useLocale()
   const [status, setStatus] = useState<'pending' | 'approved'>('pending')
   const [after, setAfter] = useState<string[]>([])
-  const resource = useResource<CursorPage<CustomAction>>(apiPath('/admin/app-actions', { status }, after), account)
+  const resource = useResource<CursorPage<CustomAction>>(apiPath('/admin/app-actions', app ? { app } : { status }, after), account)
   const state = useAction(resource.reload)
   return <>
-    <div className="manage-actions">
+    {!app && <div className="manage-actions">
       {(['pending', 'approved'] as const).map(value => <button key={value} type="button" aria-pressed={status === value} onClick={() => { setStatus(value); setAfter([]) }}><span className="cap">{t(value)}</span></button>)}
-    </div>
+    </div>}
     {state.notice}
     <Loaded resource={resource}>{page => <>
-      {page.items.map(item => <Panel key={item.id} title={item.titles[locale] || item.titles.en || item.name}>
+      {page.items.map(item => <Panel key={item.id} title={item.titles[locale] || item.titles.en || item.name} action={app && <span className="chip cap">{t(words(item.status))}</span>}>
         <p>{item.app_name} · <code className="manage-code">{item.id}</code></p>
         <dl className="management-pairs stacked">
           {locales.map(language => <div key={language}>
@@ -127,59 +138,99 @@ function ActionReview({ account, done }: { account: string; done: () => void }) 
           done()
         })} />
       </Panel>)}
-      {!page.items.length && <Panel><Empty icon={AppWindow} title={t('Nothing to review.')} /></Panel>}
+      {!page.items.length && <Panel><Empty icon={AppWindow} title={app ? t('No custom actions') : t('Nothing to review.')} /></Panel>}
       <Pager previous={after.length ? () => setAfter(after.slice(0, -1)) : undefined} next={page.next ? () => setAfter([...after, page.next!]) : undefined} />
     </>}</Loaded>
   </>
 }
 
-function AppList({ account, admin, counts }: { account: string; admin: boolean; counts?: Counts }) {
+const statusNames: Record<string, string> = { approved: 'Approved', pending: 'Pending review', approving: 'Pending review', rejected: 'Rejected', suspended: 'Suspended' }
+const typeNames: Record<AppType, string> = { login: 'Sign-in only', mini: 'Mini-app', widgets: 'Widgets' }
+/** Every app can sign students in, so that is worth saying only when it does nothing else. */
+const kinds = (types: AppType[]) => types.some(type => type !== 'login') ? types.filter(type => type !== 'login') : types
+
+function AppFilterForm({ filters, apply }: { filters: AppFilters; apply: (filters: Record<string, string>) => void }) {
   const t = useT()
-  const refresh = useRefreshCounts()
-  const [search, setSearch] = useSearchState()
-  const { filters, after: initial } = readQuery(search, appFilterKeys)
-  const status = filters.status || (admin ? 'pending' : '')
-  const [after, setAfter] = useState(initial)
-  const home = admin ? '/admin/apps' : '/apps/manage'
-  const resource = useResource<CursorPage<ManagedApp> & { total: number }>(
-    status === 'actions' ? '' : apiPath('/admin/apps', { ...filters, scope: admin ? 'global' : 'assigned', status, sort: status === 'pending' || status === 'changes' ? 'oldest' : 'name' }, after), account)
-  const go = (next: string[]) => {
-    setAfter(next)
-    history.replaceState(history.state, '', `${home}?${writeQuery(filters, next)}`)
-  }
-  const tabs = [['pending', 'Pending review', counts?.apps], ['changes', 'Changes', counts?.app_changes], ['actions', 'Custom actions', counts?.app_actions], ['approved', 'Approved'], ['rejected', 'Rejected'], ['suspended', 'Suspended']] as const
-  return <>
-    {!admin && <div><a className="button primary" href="/apps/new">{t('Create an app')}</a></div>}
-    {admin && <Tabs label={t('Application status')} items={tabs.map(([value, title, count]) => ({ href: `${home}?status=${value}`, title: t(title), current: status === value, count }))} />}
-    {admin && status !== 'actions' && <Panel>
-      <Form key={search} className="form manage-filters" submit={form => {
-        setAfter([])
-        setSearch(writeQuery(Object.fromEntries(appFilterKeys.map(key => [key, key === 'status' ? filters.status : String(form.get(key) || '').trim()]))))
-      }}>
-        <label>{t('Application name')}<input name="q" type="search" defaultValue={filters.q} maxLength={64} /></label>
+  const select = (name: keyof AppFilters, label: string, options: (readonly [string, string])[]) => <label>{label}
+    <select name={name} defaultValue={filters[name]}>
+      <option value="">{t('All')}</option>
+      {options.map(([value, text]) => <option key={value} value={value}>{t(text)}</option>)}
+    </select>
+  </label>
+  return <Form className="form manage-filters" submit={form => apply(Object.fromEntries(appListKeys.map(key => [key, String(form.get(key) || '').trim()])))}>
+    <label className="manage-wide">{t('Application name')}<input name="q" type="search" defaultValue={filters.q} maxLength={64} /></label>
+    {select('status', t('Status'), appStatuses.map(value => [value, statusNames[value]]))}
+    {select('type', t('What it is'), [['login', 'Signs students in'], ['mini', 'Mini-app'], ['widgets', 'Widgets']])}
+    {select('waiting', t('Review'), [['yes', 'Waiting for review']])}
+    <details className="manage-more" open={appListKeys.slice(4).some(key => filters[key])}>
+      <summary>{t('More filters')}</summary>
+      <div className="manage-filters">
+        {select('reports', t('Reports'), [['yes', 'With open reports']])}
+        {select('permission', t('Access'), [['sensitive', 'Sensitive data'], ['special', 'Special permission from an administrator']])}
         <label>{t('Owner nickname')}<input name="owner" defaultValue={filters.owner} maxLength={33} autoCapitalize="none" /></label>
-        <label>{t('Security review')}<select name="reviewed" defaultValue={filters.reviewed}><option value="">{t('All')}</option><option value="yes">{t('Yes')}</option><option value="no">{t('No')}</option></select></label>
+        {select('reviewed', t('Security review'), [['yes', 'Yes'], ['no', 'No']])}
         <label>{t('Created from')}<input name="created_from" type="date" defaultValue={filters.created_from} /></label>
         <label>{t('Created to')}<input name="created_to" type="date" defaultValue={filters.created_to} /></label>
-        <Button type="submit" variant="primary">{t('Search')}</Button>
-      </Form>
-    </Panel>}
-    {status === 'actions' ? <ActionReview account={account} done={refresh} /> : <Loaded resource={resource}>{page => <>
-      {page.items.length > 0 && <div className="table-wrap"><table className="data-table">
-        <thead><tr><th>{t('App name')}</th><th>{t('Domain')}</th><th>{t('Status')}</th></tr></thead>
+      </div>
+    </details>
+    <Button type="submit" variant="primary">{t('Search')}</Button>
+  </Form>
+}
+
+/** Every app in one list, whatever it is made of. */
+function AllApps({ account }: { account: string }) {
+  const t = useT()
+  const [search, setSearch] = useSearchState()
+  const { filters, after } = readQuery(search, appListKeys)
+  const resource = useResource<AdminAppPage>(apiPath('/admin/apps', { ...filters, scope: 'global', sort: 'name' }, after), account)
+  const filtered = appListKeys.some(key => filters[key])
+  return <>
+    <Panel>
+      <AppFilterForm key={search} filters={filters} apply={next => setSearch(writeQuery(next))} />
+      {filtered && <p><button type="button" className="text-button" onClick={() => setSearch('')}>{t('Reset filters')}</button></p>}
+    </Panel>
+    <Loaded resource={resource}>{page => <>
+      <p className="muted" role="status">{t('Apps: {count}', { count: page.total })}</p>
+      {page.items.length > 0 && <div className="table-wrap"><table className="data-table cards">
+        <thead><tr><th>{t('App name')}</th><th>{t('Owner')}</th><th>{t('What it is')}</th><th>{t('Status')}</th><th>{t('Waiting for review')}</th><th>{t('Reports')}</th></tr></thead>
         <tbody>{page.items.map(item => <tr key={item.id}>
-          <td><a className="row-link" href={`${home}/${encodeURIComponent(item.id)}`}><span className="tile-icon"><AppWindow size={18} aria-hidden /></span>{item.name}</a></td>
-          <td className="mono">{item.domain}</td>
-          <td><span className="chip cap">{t(words(item.status))}</span></td>
+          <td data-label={t('App name')}><a className="row-link" href={appHref(item.id)}><span className="tile-icon"><AppWindow size={18} aria-hidden /></span><span><span>{item.name}</span><small>{item.domain}</small></span></a></td>
+          <td data-label={t('Owner')}>{item.owner_name || '—'}</td>
+          <td data-label={t('What it is')}>{kinds(item.types ?? []).map(type => t(typeNames[type])).join(', ') || '—'}</td>
+          <td data-label={t('Status')}><span className={`chip ${item.status === 'approved' ? 'verified' : item.status === 'suspended' || item.status === 'rejected' ? 'danger-chip' : 'sensitive'}`}>{t(statusNames[item.status] ?? words(item.status))}</span></td>
+          <td data-label={t('Waiting for review')}>{item.waiting ? <span className="chip sensitive">{item.waiting}</span> : '—'}</td>
+          <td data-label={t('Reports')}>{item.reports_open ? <a className="cell-link" href={appHref(item.id, 'reports')} aria-label={t('Open reports: {count}', { count: item.reports_open })}>{item.reports_open}</a> : '—'}</td>
         </tr>)}</tbody>
       </table></div>}
-      {!page.items.length && <Panel><Empty icon={AppWindow} title={!admin ? t('No applications to manage') : status === 'pending' || status === 'changes' ? t('Nothing to review.') : t('No applications yet')} /></Panel>}
-      <Pager previous={after.length ? () => go(after.slice(0, -1)) : undefined} next={page.next ? () => go([...after, page.next!]) : undefined} />
-    </>}</Loaded>}
+      {!page.items.length && <Panel><Empty icon={AppWindow} title={filtered ? t('No apps match these filters.') : t('No applications yet')} /></Panel>}
+      <Pager previous={after.length ? () => setSearch(writeQuery(filters, after.slice(0, -1))) : undefined} next={page.next ? () => setSearch(writeQuery(filters, [...after, page.next!])) : undefined} />
+    </>}</Loaded>
   </>
 }
 
-function EditRequest({ app, busy, submit }: { app: ManagedApp; busy: boolean; submit: (body: unknown) => void }) {
+function AssignedApps({ account }: { account: string }) {
+  const t = useT()
+  const [search, setSearch] = useSearchState()
+  const { after } = readQuery(search, [])
+  const resource = useResource<AdminAppPage>(apiPath('/admin/apps', { scope: 'assigned', sort: 'name' }, after), account)
+  return <>
+    <div><a className="button primary" href="/apps/new">{t('Create an app')}</a></div>
+    <Loaded resource={resource}>{page => <>
+      {page.items.length > 0 && <div className="table-wrap"><table className="data-table">
+        <thead><tr><th>{t('App name')}</th><th>{t('Domain')}</th><th>{t('Status')}</th></tr></thead>
+        <tbody>{page.items.map(item => <tr key={item.id}>
+          <td><a className="row-link" href={`/apps/manage/${encodeURIComponent(item.id)}`}><span className="tile-icon"><AppWindow size={18} aria-hidden /></span>{item.name}</a></td>
+          <td className="mono">{item.domain}</td>
+          <td><span className="chip cap">{t(statusNames[item.status] ?? words(item.status))}</span></td>
+        </tr>)}</tbody>
+      </table></div>}
+      {!page.items.length && <Panel><Empty icon={AppWindow} title={t('No applications to manage')} /></Panel>}
+      <Pager previous={after.length ? () => setSearch(writeQuery({}, after.slice(0, -1))) : undefined} next={page.next ? () => setSearch(writeQuery({}, [...after, page.next!])) : undefined} />
+    </>}</Loaded>
+  </>
+}
+
+export function EditRequest({ app, busy, submit }: { app: ManagedApp; busy: boolean; submit: (body: unknown) => void }) {
   const t = useT()
   const [scopes, setScopes] = useState(app.scopes.join(' '))
   const requested = [...new Set(scopes.trim().split(/\s+/).filter(Boolean))]
@@ -207,59 +258,6 @@ function EditRequest({ app, busy, submit }: { app: ManagedApp; busy: boolean; su
   </details>
 }
 
-function AppDetail({ student, admin, id }: { student: Student; admin: boolean; id: string }) {
-  const t = useT()
-  const refresh = useRefreshCounts()
-  const account = student.id
-  const path = '/admin/apps/' + encodeURIComponent(id)
-  const resource = useResource<ManagedApp>(path + '?scope=' + (admin ? 'global' : 'assigned'), account)
-  const state = useAction(resource.reload)
-  const run = (url: string, body: unknown) => state.run(async () => {
-    await api(url, 'POST', body, account)
-    resource.reload()
-    refresh()
-  })
-  return <>
-    <a className="text-button" href={admin ? '/admin/apps' : '/apps/manage'}>← {t('Applications')}</a>
-    {state.notice}
-    <Loaded resource={resource}>{a => <Panel title={a.name} action={<span className="chip cap">{t(words(a.status))}</span>}>
-      <div className="manage-block">
-        <p>{a.description}</p>
-        <dl className="management-pairs">
-          {([
-            ['Website', a.url],
-            ['Callback', a.redirect_uri],
-            ...(a.login_url ? [['Sign-in page', a.login_url] as const] : []),
-            ...(a.hosting ? [['Hosting requested.', a.subdomain ? a.subdomain + '.21id.uz' : t('Yes')] as const] : []),
-            ['client type', a.client_type || 'public'],
-            ['device flow', t(a.device_flow ? 'Yes' : 'No')],
-            ['Privacy policy URL', a.privacy_url],
-            ['Terms of use URL', a.tos_url],
-            ['Public client ID', a.client_id || t('Pending')],
-          ] as const).map(([label, value]) => <div key={label}><dt className="cap">{t(label)}</dt>
-            <dd>{value && /^https:\/\//i.test(value) ? <a href={value} target="_blank" rel="noopener noreferrer">{value}</a> : value || '—'}</dd></div>)}
-        </dl>
-        {a.review_reason && <p>{t('Review reason')} · {a.review_reason}</p>}
-        {a.security_reviewed && <p><span className="chip verified">{t('reviewed')}</span></p>}
-        {(a.owner || student.apps.some(item => item.id === a.id)) && <a href={'/apps/' + a.id} className="button secondary">{t('Developer tools')}</a>}
-      </div>
-      <Permissions scopes={a.scopes ?? []} reasons={a.scope_reasons} />
-      {!!a.changes?.length && <AppChanges changes={a.changes} />}
-      {admin && <ReviewActions name={a.name} actions={a.actions ?? []} busy={state.busy} decide={(action, body) => void run(`${path}/${action}`, { ...body, revision: a.revision })} />}
-      {(admin || a.owner) && <Managers names={a.managers} busy={state.busy} run={run} path={path + '/manager'} />}
-      {a.status === 'approved' && <EditRequest key={a.scopes.join(' ')} app={a} busy={state.busy} submit={body => void run(path + '/change', body)} />}
-      <div className="manage-block">
-        <h3>{t('Recent authentications')}</h3>
-        <Log rows={a.activity} />
-      </div>
-    </Panel>}</Loaded>
-  </>
-}
-
-export function AppManagement({ student, admin, id, counts }: { student: Student; admin: boolean; id?: string; counts?: Counts }) {
-  if (id) return <AppDetail student={student} admin={admin} id={id} />
-  return <>
-    {!admin && <AppOffers account={student.id} />}
-    <AppList account={student.id} admin={admin} counts={counts} />
-  </>
+export function AppManagement({ student, admin }: { student: Student; admin: boolean }) {
+  return admin ? <AllApps account={student.id} /> : <><AppOffers account={student.id} /><AssignedApps account={student.id} /></>
 }

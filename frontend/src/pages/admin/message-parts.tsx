@@ -1,6 +1,6 @@
 import { AppWindow, ArrowUpRight, Sticker } from 'lucide-react'
 import { pickText, chooseCampus, toggle } from '../../api-admin'
-import type { Audience, MessageButton, MessageLang, Parallel, StudentFacets, Texts } from '../../api-admin'
+import type { Audience, AudienceCount, DeliveryClass, MessageButton, MessageLang, Parallel, StudentFacets, Texts } from '../../api-admin'
 import { CampusEmblem } from '../../components/campus-emblem'
 import { Checkbox } from '../../components/ui'
 import { useT } from '../../i18n'
@@ -45,6 +45,33 @@ export function AudiencePicker({ audience, facets, disabled, change }: { audienc
       </Checkbox>)}</div>
     </fieldset>
   </div>
+}
+
+const classes: { value: DeliveryClass; name: string; about: string }[] = [
+  { value: 'optional', name: 'Optional', about: 'News and invitations: sent in Telegram to those who linked it, and shown in the portal.' },
+  { value: 'essential', name: 'Essential', about: 'Something everyone must know: whoever Telegram does not reach gets an email, even if they turned app messages off.' },
+]
+export const className = (value: DeliveryClass) => classes.find(item => item.value === value)!.name
+
+export function ClassPicker({ value, disabled, welcome, change }: { value: DeliveryClass; disabled?: boolean; welcome?: boolean; change: (value: DeliveryClass) => void }) {
+  const t = useT()
+  return <fieldset className="audience" disabled={disabled}>
+    <legend>{t('Kind of message')}</legend>
+    {classes.map(item => <div key={item.value}>
+      <label className="check-row"><input type="radio" name="delivery-class" value={item.value} checked={value === item.value} disabled={welcome && item.value === 'essential'} onChange={() => change(item.value)} /> <strong>{t(item.name)}</strong></label>
+      <p className="muted">{t(item.about)}</p>
+    </div>)}
+    {welcome && <p className="muted">{t('A message for new students cannot be essential.')}</p>}
+  </fieldset>
+}
+
+export function Reach({ count }: { count: AudienceCount }) {
+  const t = useT()
+  return <dl className="delivery">
+    <div><dt>{t('By Telegram')}</dt><dd>{count.telegram}</dd></div>
+    <div><dt>{t('By email')}</dt><dd>{count.email}</dd></div>
+    <div><dt>{t('Only in the portal')}</dt><dd>{count.portal_only}</dd></div>
+  </dl>
 }
 
 /** How the bot's message will look in the chat. */

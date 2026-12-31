@@ -20,7 +20,7 @@ from .administration import (
     revision_changed,
 )
 from .apps import https_url
-from .broadcast_rules import LANGS, buttons_of, campus_names, recipients
+from .broadcast_rules import LANGS, buttons_of, campus_names, reach
 from .developers import Problem
 from .onboarding import limited
 from .photos import MESSAGE_UPLOAD_BYTES, message_image
@@ -30,9 +30,12 @@ router = APIRouter(prefix="/api/admin/broadcasts")
 Lang = Literal["en", "ru", "uz", "uz_new", "tg"]
 MAX_TEXT = 3500
 MAX_DEFAULTS = 20
+# Why a message must reach everyone, asked when an essential one is sent.
+ESSENTIAL_REASON = 10
+DeliveryClass = Literal["optional", "essential"]
 # Telegram's limit for a photo caption, in UTF-16 units.
 MAX_CAPTION = 1024
-CONTENT = ("texts", "buttons", "audience")
+CONTENT = ("texts", "buttons", "audience", "delivery_class")
 # A mini-app button signs the student in, so only 21ID pages may receive one.
 WEB_APP_HOST = "app.21id.uz"
 WEB_APP_DOMAIN = ".21app.uz"
@@ -110,6 +113,7 @@ class Draft(Input):
     texts: dict[Lang, str]
     buttons: Buttons = Field(default_factory=list)
     audience: Audience = Field(default_factory=Audience)
+    delivery_class: DeliveryClass = "optional"
 
 
 class Change(Input):
@@ -118,6 +122,19 @@ class Change(Input):
     texts: dict[Lang, str] | None = None
     buttons: Buttons | None = None
     audience: Audience | None = None
+    delivery_class: DeliveryClass | None = None
+
+
+def essential_welcome():
+    return problem(
+        422,
+        "essential_default",
+        "A message for new students cannot be essential",
+    )
+
+
+def class_of(row):
+    return row.get("delivery_class") or "optional"
 
 
 def clean_texts(texts):
@@ -193,6 +210,7 @@ def view(row, names):
         },
         "buttons": buttons_of(row),
         "image": row.get("image"),
+        "delivery_class": class_of(row),
         "created_by": names.get(row["created_by"], ""),
     }
 
@@ -253,6 +271,7 @@ def create(payload: Draft, request: Request):
             "buttons": stored(payload.buttons),
             "image": None,
             "audience": clean_audience(db, payload.audience),
+            "delivery_class": payload.delivery_class,
             "is_default": False,
             "default_since": None,
             "position": None,
@@ -290,6 +309,10 @@ def change(key: UUID, payload: Change, request: Request):
         values["buttons"] = stored(payload.buttons)
     if payload.audience is not None:
         values["audience"] = clean_audience(db, payload.audience)
+    if payload.delivery_class is not None:
+        if payload.delivery_class == "essential" and row["is_default"]:
+            raise essential_welcome()
+        values["delivery_class"] = payload.delivery_class
     if set(values) & set(CONTENT):
         editable(row, request)
     if "texts" in values and row.get("image"):
@@ -368,6 +391,7 @@ def delete_image(key: UUID, revision: int, request: Request):
 
 class CountRequest(Input):
     audience: Audience | None = None
+    delivery_class: DeliveryClass | None = None
 
 
 @router.post("/{key}/audience-count")
@@ -381,12 +405,8 @@ def audience_count(key: UUID, request: Request, payload: CountRequest | None = N
         if payload and payload.audience
         else row["audience"]
     )
-    query = recipients(audience)
-    return {
-        "count": db.user.count_documents(query),
-        "blocked": db.user.count_documents({**query, "bot_blocked_at": {"$ne": None}}),
-        "audience": audience,
-    }
+    chosen = (payload and payload.delivery_class) or class_of(row)
+    return {**reach(db, audience, chosen == "essential"), "audience": audience}
 
 
 @router.post("/{key}/test", status_code=202)
@@ -411,6 +431,7 @@ def test(key: UUID, request: Request):
 
 class Send(Input):
     revision: int
+    reason: str | None = Field(None, max_length=240)
 
 
 @router.post("/{key}/send")
@@ -418,7 +439,15 @@ def send(key: UUID, payload: Send, request: Request):
     state, actor = operator(request)
     sessions.require_recent(request)
     db = state.db
-    broadcast(db, key)
+    row = broadcast(db, key)
+    essential = class_of(row) == "essential"
+    reason = payload.reason or ""
+    if essential and len(reason) < ESSENTIAL_REASON:
+        raise problem(
+            422,
+            "essential_reason_required",
+            "Write why everyone must get this, at least 10 characters.",
+        )
     try:
         sent = db.broadcasts.update_one(
             {"_id": str(key), "status": "draft", "revision": payload.revision},
@@ -432,7 +461,14 @@ def send(key: UUID, payload: Send, request: Request):
         if broadcast(db, key)["status"] != "draft":
             raise problem(409, "already_sent", "This message was already sent")
         raise revision_changed()
-    audit(state, actor, "broadcast.send", key)
+    audit(
+        state,
+        actor,
+        "broadcast.send",
+        key,
+        delivery_class=class_of(row),
+        **({"reason": reason} if essential else {}),
+    )
     return one(db, key)
 
 
@@ -472,6 +508,8 @@ def set_default(key: UUID, payload: Default, request: Request):
         raise problem(409, "archived", "This message is archived")
     values: dict = {"is_default": payload.is_default}
     if payload.is_default:
+        if class_of(row) == "essential":
+            raise essential_welcome()
         if not row["is_default"]:
             sessions.require_recent(request)
             if db.broadcasts.count_documents({"is_default": True}) >= MAX_DEFAULTS:

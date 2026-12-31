@@ -18,6 +18,7 @@ from redis import Redis
 from . import (
     account_deletion,
     admin_activity,
+    admin_apps,
     admin_audit,
     admin_broadcasts,
     admin_manage,
@@ -64,6 +65,7 @@ from . import (
     school,
     security_events,
     signin,
+    staff,
     students,
     sync_clients,
     telegram_signin,
@@ -72,7 +74,7 @@ from . import (
     widgets,
 )
 from .apps import CONSENTS, grants
-from .cards import display_card, indexes, issue_card
+from .cards import display_card, indexes, is_staff, issue_card, not_a_student
 from .cards import public_profile as public_profile_state
 from .config import Settings
 from .multicard import Multicard
@@ -131,9 +133,11 @@ async def lifespan(app: FastAPI):
             account_deletion,
             telegram_signin,
             disown,
+            staff,
         ):
             if hasattr(module, "indexes"):
                 await module.indexes(state.db)
+        await admin_apps.create_indexes(state.db)
         if not config.face_enabled:
             end_face_sessions(state.db)
         state.hydra = hydra
@@ -202,7 +206,10 @@ for module in (
     face,
     onboarding,
     verification,
+    # Before `administration`: its /apps/{key} would take fixed paths such as /apps/review.
+    admin_apps,
     administration,
+    staff,
     communities,
     community_groups,
     join_links,
@@ -352,8 +359,11 @@ def me(request: Request):
     uid = user["_id"]
     key = str(uid)
     profile = db.web_profiles.find_one({"_id": uid}) or {}
-    campus = user["campus"]["short_name"]
-    tribe = db.web_tribes.find_one({"campus": campus, "members": uid})
+    staff_member = is_staff(user)
+    # What a student lacks is an empty string; staff have no School 21 data at all.
+    empty = None if staff_member else ""
+    campus = (user.get("campus") or {}).get("short_name")
+    tribe = campus and db.web_tribes.find_one({"campus": campus, "members": uid})
     devices = [
         {
             "id": d["_id"],
@@ -399,12 +409,14 @@ def me(request: Request):
         "id": key,
         "global_admin": administration.global_role(state, uid),
         "nickname": user["nickname"],
+        # A label for staff, null for students. Rights come from `global_admin` only.
+        "account_type": user.get("account_type"),
         # Null until chosen: the portal then follows the browser.
         "language": user.get("language"),
         "campus": campus,
-        "wave": user.get("wave_name") or "",
-        "tribe_name": tribe.get("name", "") if tribe else "",
-        "tribe_logo": tribe["logo"] if tribe else "",
+        "wave": user.get("wave_name") or empty,
+        "tribe_name": tribe.get("name", "") if tribe else empty,
+        "tribe_logo": tribe["logo"] if tribe else empty,
         "communities": [
             chat["title"]
             for chat in db.chat.find(
@@ -415,11 +427,13 @@ def me(request: Request):
         "photo_url": photo_url(state, profile.get("photo")) or "",
         **{k: profile.get(k, user.get(k)) or "" for k in Profile.model_fields},
         # The card prints both scripts when the profile and School 21 differ.
-        "school_name": user.get("name") or "",
-        "school_surname": user.get("surname") or "",
+        "school_name": None if staff_member else user.get("name") or "",
+        "school_surname": None if staff_member else user.get("surname") or "",
         "card": display_card(db.web_cards.find_one({"_id": uid}, {"_id": 0})),
         "public_profile": public_profile_state(state, user),
-        "onboarding": bool(db.web_welcomes.find_one({"_id": uid, "open": True})),
+        # The first run ends with the student card, which staff do not have.
+        "onboarding": not staff_member
+        and bool(db.web_welcomes.find_one({"_id": uid, "open": True})),
         # Without hardware passkeys cannot be used, so none count.
         "passkeys": db.auth_passkeys.count_documents(
             {"subject": key, "revoked_at": None}
@@ -465,6 +479,8 @@ def photo(file: UploadFile, request: Request):
 @app.post("/api/card")
 def card(request: Request):
     user = current(request)[2]
+    if is_staff(user):
+        raise not_a_student()
     issue_card(app.state.db, user)
 
 

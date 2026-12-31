@@ -1,0 +1,9 @@
+.staff-list .list-row { flex-wrap: wrap; }
+.staff-list .row-copy { flex-basis: 220px; }
+.staff-list .row-copy strong { font-family: var(--id21-font-mono); }
+.staff-handle { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.staff-handle > span { font-family: var(--id21-font-mono); color: var(--muted); }
+.staff-handle > input { flex: 1; min-width: 0; font-family: var(--id21-font-mono); }
+.staff-link { margin-block: 12px; padding: 12px; border: 1px solid var(--accent-line); border-radius: var(--id21-radius-control); font-family: var(--id21-font-mono); overflow-wrap: anywhere; user-select: all; }
+.staff-steps { display: grid; gap: 6px; margin: 16px 0; padding-inline-start: 20px; line-height: 1.5; overflow-wrap: anywhere; }
+.staff-head .panel-heading { flex-wrap: wrap; }

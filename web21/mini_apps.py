@@ -27,6 +27,7 @@ from .apps import Application, https_url
 from .developers import Problem
 from .mini_state import end_mini
 from .onboarding import limited
+from .review_items import difference, note
 from .sessions import current, now, revoke_consents
 from .widget_state import live_counts
 
@@ -35,7 +36,7 @@ PUBLIC_APPS = "/api/public/apps"
 # The directory's own host; it reads the list beside 21id.uz.
 DIRECTORY_ORIGIN = "https://21app.uz"
 Lang = Literal["en", "ru", "uz", "uz_new", "tg"]
-SPECIAL_SCOPES = frozenset({"school:students:read", "messages:moderated"})
+SPECIAL_SCOPES = developers.SPECIAL_SCOPES
 # Never requestable by an app: first-party, admin-granted, or meaningless here.
 NOT_REQUESTABLE = SPECIAL_SCOPES | {"apps:manage", "offline_access"}
 # What every launch carries (sub, nickname, campus, wave) needs no consent.
@@ -243,6 +244,9 @@ def claims_of(db, user, scopes):
         "campus": (user.get("campus") or {}).get("short_name"),
         "wave": user.get("wave_name"),
     }
+    # Only for staff, who have no campus or wave. A label: it grants nothing.
+    if user.get("account_type"):
+        claims["account_type"] = user["account_type"]
     profile = db.web_profiles.find_one({"_id": user["_id"]}) or {}
 
     def value(field):
@@ -315,6 +319,8 @@ def view(mini):
         if change
         else None,
         "status": mini["status"],
+        "submitted_at": (change or mini).get("submitted_at"),
+        "reviewed_at": mini.get("reviewed_at"),
         "review_reason": mini.get("review_reason", ""),
         "hidden": bool(mini.get("hidden")),
         "hidden_reason": mini.get("hidden_reason", ""),
@@ -434,6 +440,7 @@ def create(payload: NewApplication, request: Request):
         content = check_config(state, Config(**mini.model_dump(exclude={"submit"})))
     definition = application(state.settings, payload)
     developers.check_scopes(state, definition.scopes, sandbox=True)
+    stamp = now()
     row = {
         "_id": str(uuid4()),
         "owner": uid,
@@ -441,7 +448,8 @@ def create(payload: NewApplication, request: Request):
         "status": "pending",
         "test_client_id": str(uuid4()),
         "test_enabled": True,
-        "created_at": now(),
+        "created_at": stamp,
+        "submitted_at": stamp,
         **definition.model_dump(),
     }
     if not content:
@@ -450,7 +458,11 @@ def create(payload: NewApplication, request: Request):
     else:
         row["mini"] = {
             **content,
-            "status": "pending" if mini and mini.submit else "draft",
+            **(
+                {"status": "pending", "submitted_at": stamp}
+                if mini and mini.submit
+                else {"status": "draft"}
+            ),
         }
         taken = Problem(409, "slug_taken", "This short name is taken")
         if not reserve_slug(state.db, content["slug"], row["_id"]):
@@ -469,7 +481,31 @@ def create(payload: NewApplication, request: Request):
                 )
         notify_host(state)
     developers.audit(request, "app.create", row["_id"])
+    note(
+        state.db,
+        uid,
+        "app.submit",
+        row["_id"],
+        app_id=row["_id"],
+        before={},
+        after=definition.model_dump(),
+    )
+    mini = row.get("mini")
+    if content and isinstance(mini, dict) and mini["status"] == "pending":
+        noted(state.db, uid, row["_id"], {}, content)
     return developers.present(state, row)
+
+
+def noted(db, uid, app_id, before, content):
+    """What went to review, in the history of the app."""
+    note(
+        db,
+        uid,
+        "mini_app.submit",
+        app_id,
+        app_id=app_id,
+        **difference(before, content),
+    )
 
 
 class Directory(BaseModel):
@@ -485,11 +521,23 @@ def set_directory(key: UUID, payload: Directory, request: Request):
     query: dict = {"_id": str(key)}
     if not global_role(state, uid):
         query["$or"] = [{"owner": uid}, {"manager_ids": uid}]
-    if not state.db.web_apps.update_one(
+    old = state.db.web_apps.find_one_and_update(
         query, {"$set": {"directory_hidden": payload.hidden}}
-    ).matched_count:
+    )
+    if not old:
         raise HTTPException(404, "Application not found")
     developers.audit(request, "app.directory", str(key), hidden=payload.hidden)
+    note(
+        state.db,
+        uid,
+        "app.directory",
+        key,
+        app_id=str(key),
+        **difference(
+            {"directory_hidden": bool(old.get("directory_hidden"))},
+            {"directory_hidden": payload.hidden},
+        ),
+    )
 
 
 @router.get("/apps/{key}/mini")
@@ -528,8 +576,10 @@ def save_settings(key: UUID, payload: Config, request: Request, lang: Lang = "en
     elif content_of(old) == content:
         update = {"$unset": {"mini.change": "", "mini.review_reason": ""}}
     else:
+        # Correcting an edit that already waits keeps its place in the queue.
+        since = (old.get("change") or {}).get("submitted_at") or now()
         update = {
-            "$set": {"mini.change": content},
+            "$set": {"mini.change": {**content, "submitted_at": since}},
             "$unset": {"mini.review_reason": ""},
         }
     try:
@@ -543,6 +593,8 @@ def save_settings(key: UUID, payload: Config, request: Request, lang: Lang = "en
     if not live:
         # The test client follows the draft with the next sync round.
         sync_clients.mark(state.db, row["_id"])
+    else:
+        noted(state.db, developers.actor(request), row["_id"], content_of(old), content)
     developers.audit(request, "app.mini.update", row["_id"])
     notify_host(state)
     return settings_view(state, state.db.web_apps.find_one({"_id": row["_id"]}), lang)
@@ -555,12 +607,20 @@ def submit(key: UUID, request: Request, lang: Lang = "en"):
     # An edit of an approved app is in the queue as soon as it is saved.
     if (row.get("mini") or {}).get("change"):
         return settings_view(state, row, lang)
-    if not state.db.web_apps.update_one(
+    old = state.db.web_apps.find_one_and_update(
         {"_id": row["_id"], "mini.status": {"$in": ["draft", "rejected"]}},
-        {"$set": {"mini.status": "pending"}},
-    ).matched_count:
+        {"$set": {"mini.status": "pending", "mini.submitted_at": now()}},
+    )
+    if not old:
         raise Problem(409, "nothing_to_submit", "There is nothing new to review")
     developers.audit(request, "app.mini.submit", row["_id"])
+    noted(
+        state.db,
+        developers.actor(request),
+        row["_id"],
+        {},
+        content_of(old["mini"]),
+    )
     notify_host(state)
     return settings_view(state, state.db.web_apps.find_one({"_id": row["_id"]}), lang)
 
@@ -930,6 +990,97 @@ class Report(BaseModel):
 @router.post("/mini-apps/{key}/report", status_code=204)
 def report(key: UUID, payload: Report, request: Request):
     user, row, _ = openable(request, key)
+    save_report(request, user, row, payload)
+
+
+@router.post("/apps/{key}/report", status_code=204)
+def report_app(key: UUID, payload: Report, request: Request):
+    """An app without a mini-app: only a student who signed in with it may report it."""
+    user = current(request)[2]
+    row = request.app.state.db.web_apps.find_one({"_id": str(key)})
+    if not row or not used(request.app.state.db, row, user["_id"]):
+        raise Problem(404, "app_not_found", "Application not found")
+    save_report(request, user, row, payload)
+
+
+def used(db, row, user_id):
+    """The student signed in with the app or allowed its mini-app, also if long ago."""
+    clients = [row["_id"], row.get("test_client_id") or row["_id"]]
+    return bool(
+        db.audit.find_one(
+            {
+                "event": "consent.granted",
+                "user_id": str(user_id),
+                "client_id": {"$in": clients},
+            },
+            {"_id": 1},
+        )
+        or db.mini_consents.find_one({"app_id": row["_id"], "user_id": user_id})
+    )
+
+
+@router.get("/connected-apps")
+def connected_apps(request: Request):
+    """Why each connected app asks for what it sees, and what it may send.
+
+    Beside the live permissions of GET /api/me, which come from the sign-in service.
+    """
+    user = current(request)[2]
+    state = request.app.state
+    db = state.db
+    uid = user["_id"]
+    clients = db.audit.distinct(
+        "client_id", {"event": "consent.granted", "user_id": str(uid)}
+    )
+    allowed = db.mini_consents.distinct("app_id", {"user_id": uid})
+    rows = list(
+        db.web_apps.find(
+            {
+                "$or": [
+                    {"_id": {"$in": [*clients, *allowed]}},
+                    {"test_client_id": {"$in": clients}},
+                ]
+            }
+        )
+    )
+    ids = [row["_id"] for row in rows]
+    texts = set(
+        db.web_app_notice_templates.distinct(
+            "app_id", {"app_id": {"$in": ids}, "status": "approved"}
+        )
+    )
+    reported = set(
+        db.mini_reports.distinct(
+            "app_id", {"app_id": {"$in": ids}, "user_id": uid, "open": True}
+        )
+    )
+    return {
+        "items": [
+            {
+                "id": row["_id"],
+                "test_client_id": row.get("test_client_id"),
+                "name": row["name"],
+                "icon_url": icon(row),
+                "reasons": {
+                    **told((row.get("mini") or {}).get("scope_reasons")),
+                    **told(row.get("scope_reasons")),
+                },
+                # Texts an administrator read first, one by one or as a template.
+                "notices": row["_id"] in texts,
+                "moderated": "messages:moderated" in row.get("special_scopes", []),
+                "reported": row["_id"] in reported,
+            }
+            for row in rows
+        ]
+    }
+
+
+def told(reasons):
+    """The reasons that say something; a dash explains nothing."""
+    return {k: v for k, v in (reasons or {}).items() if re.search(r"\w", v)}
+
+
+def save_report(request, user, row, payload):
     state = request.app.state
     limited(state, f"mini-report:{user['_id']}", 10)
     try:

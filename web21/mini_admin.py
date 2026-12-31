@@ -13,6 +13,7 @@ from .administration import (
     Reason,
     action_unavailable,
     audit,
+    difference,
     next_offset,
     offset,
     operator,
@@ -46,12 +47,15 @@ def actions(row):
 def review_list(
     request: Request,
     status: Literal["draft", "pending", "approved", "rejected"] | None = None,
+    app: UUID | None = None,
     after: str = "",
     limit: int = Query(40, ge=1, le=100),
 ):
     state, actor = operator(request)
     db = state.db
     query: dict = {"mini": {"$exists": True}}
+    if app:
+        query["_id"] = str(app)
     if status == "pending":
         query["$or"] = [
             {"mini.status": "pending"},
@@ -159,13 +163,25 @@ def decide(key: UUID, payload: Decision, request: Request):
         sync_clients.sync_client(state, row["_id"])
     if moved:
         end_mini(db, app_id=row["_id"])
+    if change:
+        live, asked = mini_apps.content_of(mini), mini_apps.content_of(change)
+        # A refused edit leaves the live settings as they were.
+        diff = difference(live, asked) if approve else difference(asked, live)
+        if moved and row.get("special_scopes"):
+            diff["before"]["special_scopes"] = row["special_scopes"]
+            diff["after"]["special_scopes"] = []
+    else:
+        diff = difference({"status": mini["status"]}, {"status": values["mini.status"]})
     audit(
         state,
         actor,
         "mini_app." + payload.decision,
         key,
         subject=row["owner"],
+        app_id=row["_id"],
         change=bool(change),
+        reason=payload.reason,
+        **diff,
     )
     mini_apps.notify_host(state)
 
@@ -191,35 +207,45 @@ def change(key: UUID, payload: Change, request: Request):
     if not values:
         raise problem(422, "nothing_to_change", "Nothing to change")
     state.db.web_apps.update_one({"_id": row["_id"]}, {"$set": values})
+    fields = {name.removeprefix("mini."): value for name, value in values.items()}
     audit(
         state,
         actor,
         "mini_app.change",
         key,
         subject=row["owner"],
-        hidden=payload.hidden,
-        position=payload.position,
+        app_id=row["_id"],
         reason=payload.reason,
+        **difference({"hidden": False, "hidden_reason": "", **row["mini"]}, fields),
     )
     mini_apps.notify_host(state)
 
 
 class Special(Reason):
-    scopes: list[Literal["school:students:read", "messages:moderated"]] = Field(
-        max_length=2
-    )
+    scopes: list[
+        Literal["school:students:read", "messages:moderated", "messages:images"]
+    ] = Field(max_length=3)
 
 
 @router.put("/{key}/special-scopes", status_code=204)
 def special_scopes(key: UUID, payload: Special, request: Request):
     state, actor = operator(request)
     sessions.require_recent(request)
-    row = app_or_404(state.db, key)
+    row = state.db.web_apps.find_one({"_id": str(key)})
+    if not row:
+        raise Problem(404, "app_not_found", "Application not found")
+    scopes = list(dict.fromkeys(payload.scopes))
+    before = row.get("special_scopes", [])
+    # Every app may send messages; the other two work only inside a mini-app.
+    if not row.get("mini") and set(scopes) - set(before) - {"messages:images"}:
+        raise problem(
+            409, "mini_app_required", "Only a mini-app can use this permission."
+        )
     state.db.web_apps.update_one(
-        {"_id": row["_id"]}, {"$set": {"special_scopes": payload.scopes}}
+        {"_id": row["_id"]}, {"$set": {"special_scopes": scopes}}
     )
     # Sessions carry their scopes; a removed grant must not survive in one.
-    if set(row.get("special_scopes", [])) - set(payload.scopes):
+    if set(before) - set(scopes):
         end_mini(state.db, app_id=row["_id"])
     audit(
         state,
@@ -227,8 +253,11 @@ def special_scopes(key: UUID, payload: Special, request: Request):
         "mini_app.special_scopes",
         key,
         subject=row["owner"],
-        scopes=payload.scopes,
+        app_id=row["_id"],
+        scopes=scopes,
         reason=payload.reason,
+        before={"special_scopes": before},
+        after={"special_scopes": scopes},
     )
 
 
@@ -246,6 +275,7 @@ def resolve_reports(key: UUID, payload: Reason, request: Request):
         actor,
         "mini_app.reports.resolve",
         key,
+        app_id=str(key),
         reason=payload.reason,
         reports=closed,
     )

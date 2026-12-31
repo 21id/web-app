@@ -12,7 +12,7 @@ const ru: Record<string, string> = {
   'Connected apps': 'Подключённые приложения',
   'My communities': 'Мои сообщества',
   'My applications': 'Мои приложения',
-  'Administration': 'Администрирование',
+  'Administration': 'Администрация',
   'Student account': 'Аккаунт студента',
   'More account options': 'Другие разделы аккаунта',
   'Scan sign-in QR': 'Сканировать QR для входа',

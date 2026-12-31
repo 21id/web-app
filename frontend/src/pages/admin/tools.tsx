@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AppWindow, Bot, Braces, CreditCard, Download, GraduationCap, History, Megaphone, MessageSquare, Search, Send, ShieldCheck, Users } from 'lucide-react'
+import { AppWindow, Bot, Braces, CreditCard, Download, GraduationCap, History, LayoutGrid, ListChecks, Megaphone, MessageSquare, Search, Send, ShieldCheck, UserCog, Users } from 'lucide-react'
 import type { StudentFacets } from '../../api-admin'
 import { Button, ErrorMessage, Panel } from '../../components/ui'
 import { useT } from '../../i18n'
@@ -42,10 +42,11 @@ export const directory = [
   ['Students', [
     ['/admin/students', 'Find a student', 'Profile changes, platform update, sessions, passkeys, access, pauses, notes', GraduationCap],
     ['/admin/sign-ins', 'Sign-in log', 'Every sign-in, successful or not', History],
+    ['/admin/settings/staff', 'Staff accounts', 'Administration and support without a School 21 login', UserCog],
   ]],
   ['Messages', [
     ['/admin/messages', 'Messages to campuses and waves', 'Replaces forwarding to everyone from the bot', Megaphone],
-    ['/admin/settings', 'Notification texts', 'Review app notification templates', MessageSquare],
+    ['/admin/apps/review?kind=template', 'Notification texts', 'Review app notification templates', MessageSquare],
     ['/admin/settings/reports', 'Reports', 'Reported senders and apps', ShieldCheck],
   ]],
   ['Cards', [
@@ -56,8 +57,9 @@ export const directory = [
     ['/settings/security', 'Card hardware', 'ID cards and readers on your own account', ShieldCheck],
   ]],
   ['Apps', [
-    ['/admin/apps', 'App review', 'New apps, changes, app actions and security review', AppWindow],
-    ['/admin/apps/mini', 'Mini-apps', 'Catalog, order and suspension', AppWindow],
+    ['/admin/apps', 'All apps', 'Find an app, its permissions, messages, reports and history', AppWindow],
+    ['/admin/apps/review', 'Waiting for review', 'New apps, changes, mini-apps, widgets, actions and notification texts', ListChecks],
+    ['/admin/apps/catalogue', 'Catalogue', 'The order of mini-apps students see', LayoutGrid],
   ]],
   ['Communities', [
     ['/admin/communities', 'Communities', 'Settings, moderation, announcements, join links and suggestions', Users],

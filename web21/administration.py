@@ -7,7 +7,7 @@ from collections import Counter
 from contextvars import ContextVar
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import islice
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from bson import ObjectId
@@ -15,8 +15,9 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from pymongo.errors import DuplicateKeyError
 
-from . import apps, cards, developers, security_events, sessions
+from . import apps, cards, developers, review_items, security_events, sessions
 from .mini_state import end_mini
+from .review_items import difference
 from .sessions import current, now
 
 router = APIRouter(prefix="/api/admin")
@@ -88,17 +89,16 @@ def revision_changed():
 def audit(state, actor, action, target, *, subject=None, **details):
     """Per-record history plus the shared security trail.
 
-    Details must never hold personal or secret values.
+    Details must never hold personal or secret values. Dictionaries, such as `before`
+    and `after`, stay in the record's own history: the trail keeps only plain values.
     """
-    state.db.admin_audit.insert_one(
-        dict(
-            actor=actor,
-            action=action,
-            target=str(target),
-            at=now(),
-            **({} if subject is None else {"subject": subject}),
-            **details,
-        )
+    review_items.note(
+        state.db,
+        actor,
+        action,
+        target,
+        **({} if subject is None else {"subject": subject}),
+        **details,
     )
     name = action
     if global_role(state, actor) and not action.startswith("admin."):
@@ -406,16 +406,23 @@ def applications(
     reviewed: Literal["yes", "no"] | None = None,
     created_from: date | None = None,
     created_to: date | None = None,
+    kind: Annotated[
+        Literal["login", "mini", "widgets"] | None, Query(alias="type")
+    ] = None,
+    waiting: Literal["yes"] | None = None,
+    reports: Literal["yes"] | None = None,
+    permission: Literal["sensitive", "special"] | None = None,
     after: str = "",
     limit: int = Query(40, ge=1, le=100),
 ):
     state, actor = operator(request, required=scope == "global")
     db = state.db
     reviewer = global_role(state, actor)
+    everything = reviewer and scope != "assigned"
+    if (waiting or reports or permission) and not everything:
+        raise HTTPException(403, "Global administrator access required")
     query: dict = (
-        {}
-        if scope != "assigned" and reviewer
-        else {"$or": [{"owner": actor}, {"manager_ids": actor}]}
+        {} if everything else {"$or": [{"owner": actor}, {"manager_ids": actor}]}
     )
     if status == "changes":
         query.update(status="approved", change={"$exists": True})
@@ -435,15 +442,54 @@ def applications(
         narrow.append({"security_reviewed": True if secure else {"$ne": True}})
     if span := day_range(created_from, created_to):
         narrow.append({"created_at": span})
+    if kind:
+        with_widgets = db.web_widgets.distinct("app_id")
+        narrow.append(
+            {
+                "login": {"mini": None, "_id": {"$nin": with_widgets}},
+                "mini": {"mini": {"$ne": None}},
+                "widgets": {"_id": {"$in": with_widgets}},
+            }[kind]
+        )
+    queued = (
+        Counter(item["app_id"] for item in review_items.pending(db))
+        if everything
+        else Counter()
+    )
+    if waiting:
+        narrow.append({"_id": {"$in": list(queued)}})
+    if reports:
+        narrow.append({"_id": {"$in": reported_apps(db)}})
+    if permission == "special":
+        special = list(developers.SPECIAL_SCOPES)
+        narrow.append({"special_scopes": {"$in": special}})
+    elif permission:
+        sensitive = [
+            key
+            for key, entry in developers.catalog(state).items()
+            if entry.get("sensitive")
+        ]
+        narrow.append(
+            {
+                "$or": [
+                    {field: {"$in": sensitive}}
+                    for field in ("scopes", "mini.scopes", "special_scopes")
+                ]
+            }
+        )
     if narrow:
         query = {"$and": [query, *narrow]}
     start = offset(after)
     rows = list(db.web_apps.find(query).sort(SORTS[sort]).skip(start).limit(limit + 1))
-    if reviewer and scope != "assigned":
+    if everything:
         audit(state, actor, "apps.list", "apps")
     return dict(
         items=[
-            present_application(state, actor, row, reviewer) for row in rows[:limit]
+            {
+                **present_application(state, actor, row, reviewer),
+                **(global_view(db, row, queued[row["_id"]]) if everything else {}),
+            }
+            for row in rows[:limit]
         ],
         next=next_offset(start, limit, rows),
         total=db.web_apps.count_documents(query),
@@ -482,6 +528,32 @@ def review_actions(row):
     return result
 
 
+def reported_apps(db):
+    """Apps with an open report, about the app itself or about a message through it."""
+    found = set(db.mini_reports.distinct("app_id", {"open": True}))
+    found |= set(db.peer_reports.distinct("app_id", {"resolved_at": None}))
+    return [key for key in found if key]
+
+
+def global_view(db, row, waiting):
+    """What only a global administrator sees beside an application."""
+    owner = db.user.find_one({"_id": row.get("owner")}, {"nickname": 1}) or {}
+    key = row["_id"]
+    types = ["login"]
+    if row.get("mini"):
+        types.append("mini")
+    if db.web_widgets.find_one({"app_id": key}, {"_id": 1}):
+        types.append("widgets")
+    return dict(
+        owner_name=owner.get("nickname", ""),
+        types=types,
+        waiting=waiting,
+        reports_open=db.mini_reports.count_documents({"app_id": key, "open": True})
+        + db.peer_reports.count_documents({"app_id": key, "resolved_at": None}),
+        special_scopes=row.get("special_scopes", []),
+    )
+
+
 def present_application(state, actor, row, reviewer):
     db = state.db
     item = developers.present(state, row)
@@ -498,6 +570,8 @@ def present_application(state, actor, row, reviewer):
         ],
         actions=review_actions(row) if reviewer else [],
         revision=revision(row, REVIEWED),
+        created_at=row.get("created_at"),
+        change_submitted_at=row.get("change_submitted_at"),
         review_reason=row.get("review_reason", ""),
         security_reviewed=row.get("security_reviewed", False),
         activity=events(
@@ -521,7 +595,14 @@ def application(
     row = app_row(state, actor, key, assigned=scope == "assigned")
     reviewer = global_role(state, actor)
     audit(state, actor, "app.view", key)
-    return present_application(state, actor, row, reviewer)
+    item = present_application(state, actor, row, reviewer)
+    if reviewer and scope != "assigned":
+        waiting = [entry["kind"] for entry in review_items.pending(state.db, str(key))]
+        item.update(
+            global_view(state.db, row, len(waiting)),
+            waiting_kinds=waiting,
+        )
+    return item
 
 
 def app_row(state, actor, key, owner=False, *, assigned=False):
@@ -550,18 +631,22 @@ def request_change(key: UUID, payload: apps.Application, request: Request):
     developers.check_scopes(state, payload.scopes)
     if row["status"] != "approved":
         raise HTTPException(409, "Edit pending applications on the student apps page")
+    asked = developers.keep_login_url(payload, {**row, **(row.get("change") or {})})
+    # Correcting an edit that already waits keeps its place in the queue.
+    since = row.get("change_submitted_at") if row.get("change") else None
     if not state.db.web_apps.update_one(
         {"_id": str(key), "status": "approved", **unheld()},
-        {
-            "$set": {
-                "change": developers.keep_login_url(
-                    payload, {**row, **(row.get("change") or {})}
-                )
-            }
-        },
+        {"$set": {"change": asked, "change_submitted_at": since or now()}},
     ).matched_count:
         raise revision_changed()
-    audit(state, actor, "app.change_request", key)
+    audit(
+        state,
+        actor,
+        "app.change_request",
+        key,
+        app_id=str(key),
+        **difference(row, asked),
+    )
 
 
 # Decisions that change Hydra hold the row first, so it cannot move under them.
@@ -645,7 +730,8 @@ def review(
                 settings=state.settings,
             )
             state.db.web_apps.update_one(
-                {"_id": str(key)}, {"$unset": {"review_reason": ""}}
+                {"_id": str(key)},
+                {"$unset": {"review_reason": ""}, "$set": {"reviewed_at": now()}},
             )
         elif action in ("reviewed", "unreviewed"):
             apps.set_security_review(state.hydra, str(key), action == "reviewed")
@@ -686,7 +772,10 @@ def review(
                 "$unset": {"review_reason": ""},
             }
         elif action == "reject-change":
-            update = {"$unset": {"change": ""}, "$set": {"review_reason": reason}}
+            update = {
+                "$unset": {"change": "", "change_submitted_at": ""},
+                "$set": {"review_reason": reason},
+            }
         else:
             updated = {**row, **row["change"]}
             developers.check_scopes(state, updated["scopes"])
@@ -701,7 +790,11 @@ def review(
                     "security_reviewed": False,
                     **apps.recorded("live", client),
                 },
-                "$unset": {"change": "", "review_reason": ""},
+                "$unset": {
+                    "change": "",
+                    "change_submitted_at": "",
+                    "review_reason": "",
+                },
             }
     except apps.Stale:
         raise revision_changed() from None
@@ -719,6 +812,8 @@ def review(
             )
     if hold:
         update.setdefault("$unset", {})["review_hold"] = ""
+    if update and action not in ("reviewed", "unreviewed"):
+        update.setdefault("$set", {})["reviewed_at"] = now()
     if update and not state.db.web_apps.update_one(query, update).matched_count:
         raise revision_changed()
     if action in ("reject", "suspend", "accept-change"):
@@ -731,14 +826,20 @@ def review(
         # The host stops serving the app and its widgets now, not at its next poll.
         notify_host(state)
     after = state.db.web_apps.find_one({"_id": str(key)}) or {}
-    fields = ("status", "security_reviewed", *apps.Application.model_fields)
-    diff = changes(row, {f: after[f] for f in fields if f in after})
+    if action == "reject-change":
+        # The live settings did not change; what was asked for is what went away.
+        diff = difference(row["change"], {f: row.get(f) for f in row["change"]})
+    else:
+        fields = ("status", "security_reviewed", *apps.Application.model_fields)
+        diff = difference(row, {f: after[f] for f in fields if f in after})
     audit(
         state,
         actor,
         "app." + action,
         key,
         subject=row.get("owner"),
-        fields=sorted(k.removeprefix("after_") for k in diff if k.startswith("after_")),
+        app_id=str(key),
+        reason=reason,
+        fields=sorted(diff["after"]),
         **diff,
     )

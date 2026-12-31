@@ -28,6 +28,12 @@ const titles: Record<StepId, [title: string, text: string]> = {
   done: ['You’re all set', 'Change any of this later in your profile.'],
 }
 
+/** Staff have no student card and are not in the student directory. */
+const staffTexts: Partial<Record<StepId, string>> = {
+  photo: 'It helps people recognise you.',
+  name: 'It is shown in your profile and to apps you allow.',
+}
+
 /** Only where a reload left off; whether the steps are over is the server's to say. */
 const place = (account: string) => `21id:welcome:${account}`
 function storedStep(account: string) {
@@ -78,7 +84,7 @@ function NameStep({ student, save, busy, error, next, back, typed }: Pick<Props,
     const form = new FormData(event.currentTarget)
     const body = Object.fromEntries((['name', 'surname', 'isic'] as const).map(key => [key, String(form.get(key) ?? '').trim()]))
     // Unchanged values stay as School 21 has them.
-    if (body.name === student.name && body.surname === student.surname && body.isic === student.isic) next()
+    if (body.name === student.name && body.surname === student.surname && body.isic === (student.isic ?? '')) next()
     else if (await save('/me', 'PATCH', body)) next()
   }
   return <form className="form welcome-fill" onSubmit={submit} onInput={event => {
@@ -89,7 +95,7 @@ function NameStep({ student, save, busy, error, next, back, typed }: Pick<Props,
       <label>{t('Given name')}<input name="name" autoComplete="given-name" maxLength={80} defaultValue={student.name} /></label>
       <label>{t('Surname')}<input name="surname" autoComplete="family-name" maxLength={80} defaultValue={student.surname} /></label>
     </div>
-    <label>{t('ISIC number')}<input name="isic" pattern="[A-Za-z0-9 \-]{1,32}" title={t('Letters, digits, spaces or hyphens')} maxLength={32} defaultValue={student.isic} placeholder={t('Leave empty if you have none')} /></label>
+    {!student.account_type && <label>{t('ISIC number')}<input name="isic" pattern="[A-Za-z0-9 \-]{1,32}" title={t('Letters, digits, spaces or hyphens')} maxLength={32} defaultValue={student.isic} placeholder={t('Leave empty if you have none')} /></label>}
     <ErrorMessage>{error}</ErrorMessage>
     <Actions back={back} skip={next}><Button type="submit" variant="primary" disabled={busy}>{busy ? t('Saving…') : t('Continue')}</Button></Actions>
   </form>
@@ -99,7 +105,8 @@ function NameStep({ student, save, busy, error, next, back, typed }: Pick<Props,
 function SignInStep(props: Props) {
   const t = useT()
   const face = useFaceSetup(props)
-  const { student, hardware, faceAvailable } = props
+  const { student, hardware } = props
+  const faceAvailable = props.faceAvailable && !student.account_type
   return <div className="welcome-choices">
     {faceAvailable && <ul className="item-list">
       <Row icon={ScanFace} title={t('21ID Face ID')} detail={student.face_enrolled ? t('Set up. You can sign in with your face.') : t('Look at the camera instead of waiting for a code.')}>
@@ -136,14 +143,16 @@ function useKeyboardInset(element: { current: HTMLElement | null }) {
 export function Onboarding(props: Props) {
   const { student, save, reload, busy, error, done } = props
   const t = useT()
+  const staff = Boolean(student.account_type)
   // Fixed for the visit: linking Telegram on a step must not remove that step.
   const [steps] = useState<StepId[]>(() => {
-    const signin = props.faceAvailable || props.hardware || student.telegram_linked === false
-    return ['photo', 'name', 'contacts', ...(signin ? ['signin' as const] : []), 'done']
+    const signin = (props.faceAvailable && !staff) || props.hardware || student.telegram_linked === false
+    return ['photo', 'name', ...(staff ? [] : ['contacts' as const]), ...(signin ? ['signin' as const] : []), 'done']
   })
   const [index, setIndex] = useState(() => Math.max(0, steps.indexOf(storedStep(student.id) as StepId)))
   const step = steps[index]
-  const [title, text] = titles[step]
+  const [title, studentText] = titles[step]
+  const text = (staff && staffTexts[step]) || studentText
   const heading = useRef<HTMLHeadingElement>(null)
   const moved = useRef(false)
   const screen = useRef<HTMLElement>(null)
@@ -163,7 +172,7 @@ export function Onboarding(props: Props) {
   const next = () => go(index + 1)
   const back = index > 0 ? () => go(index - 1) : undefined
   function skipAll() {
-    if (!student.card) void issueCard(student.id, reload)
+    if (!student.card && !staff) void issueCard(student.id, reload)
     done()
   }
 
@@ -173,8 +182,8 @@ export function Onboarding(props: Props) {
       {step !== 'done' && <button type="button" className="welcome-quiet" onClick={skipAll}>{t('Skip setup')}</button>}
     </header>
     <div className="welcome-body">
-      <OwnCard student={{ ...student, ...typed }} />
-      <div className="welcome-side">
+      {!staff && <OwnCard student={{ ...student, ...typed }} />}
+      <div className="welcome-side" style={staff ? { gridColumn: '1 / -1', width: 'min(100%, 560px)', marginInline: 'auto' } : undefined}>
         <div className="welcome-progress">
           <div role="progressbar" aria-label={t('Setup progress')} aria-valuemin={1} aria-valuemax={steps.length} aria-valuenow={index + 1}>
             {steps.map((id, at) => <span key={id} data-done={at <= index || undefined} />)}
@@ -199,7 +208,7 @@ export function Onboarding(props: Props) {
             <Actions back={back}><Button variant="primary" onClick={next}>{t('Continue')}</Button></Actions>
           </>}
           {step === 'done' && <>
-            <DoneStep student={student} reload={reload} />
+            {!staff && <DoneStep student={student} reload={reload} />}
             <Actions back={back}><Button variant="primary" onClick={done}>{t('Start using 21ID')}</Button></Actions>
           </>}
         </div>

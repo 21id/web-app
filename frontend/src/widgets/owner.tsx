@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api, RequestError } from '../api'
 import { errorText } from '../api-platform'
+import { ReviewState } from '../components/review-state'
 import { Button, ErrorMessage, Panel } from '../components/ui'
 import { useLocale, useT } from '../i18n'
 import { CopyButton, LoadState } from '../pages/developer-ui'
@@ -64,6 +65,7 @@ export function WidgetOwner({ id, account }: { id: string; account: string }) {
           <p className="muted">{widget.description}</p>
           <small>{t('Private preview with demo data. Version {version}.', { version: widget.deployment })}</small>
           {widget.status === 'rejected' && <p className="notice">{t('Rejected: {reason}', { reason: widget.review_reason || t('No reason given.') })}</p>}
+          <ReviewState status={widget.status} submitted={widget.submitted_at} reviewed={widget.reviewed_at} />
           {widget.hidden && <p className="notice">{t('Hidden by an administrator: {reason}', { reason: widget.hidden_reason || t('No reason given.') })}</p>}
           {widget.live && widget.status !== 'approved' && <p>{t('Students still see the approved version.')}</p>}
           {refused?.id === widget.id && <ErrorMessage>{t('The mini-app does not have all permissions of this widget. Add them in its settings first: {scopes}', { scopes: widget.scopes.join(', ') })}</ErrorMessage>}

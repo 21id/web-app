@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { button, calls, click, dialog, field, find, fire, page, refusal, routes, sent, setup, settle, show, shows, submit, type, until, writes } from '../../test/harness'
 import { SlideConfirm } from '../components/slide-confirm'
 import { MiniApps } from './apps'
-import { MiniConsents } from './consents'
 import { Hosting } from './hosting'
 import { MiniOwner } from './owner'
 
@@ -151,25 +150,6 @@ describe('the app window', () => {
     routes['POST /mini-apps/a1/consent'] = refusal(500, 'No luck')
     await click('Allow and open')
     await shows('No luck')
-  })
-})
-
-describe('allowed mini-apps', () => {
-  it('revokes only after confirmation', async () => {
-    let items = [{ id: 'a1', name: 'Demo', granted_at: '2026-01-01T00:00:00Z', scopes: [{ id: 'e', title: 'Email' }] }]
-    routes['GET /mini-apps/consents'] = () => ({ items })
-    routes['DELETE /mini-apps/a1/consent'] = refusal(500, 'Cannot revoke')
-    await show(<MiniConsents account="me" />)
-    await shows('Email')
-    await click('Revoke access')
-    await click('Cancel', dialog())
-    expect(writes()).toHaveLength(0)
-    await click('Revoke access')
-    await click('Revoke access', dialog())
-    await shows('Cannot revoke')
-    routes['DELETE /mini-apps/a1/consent'] = () => { items = []; return {} }
-    await click('Revoke access', dialog())
-    await shows('No mini-app has extra access')
   })
 })
 

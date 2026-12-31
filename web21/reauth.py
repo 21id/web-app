@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pymongo.errors import DuplicateKeyError
 
 from . import hardware, onboarding
+from .cards import is_staff
 from .developers import Problem
 from .onboarding import Code
 from .security import Login, verify
@@ -28,7 +29,7 @@ def options(request: Request):
     """Ways this account can confirm, and until when the last proof counts."""
     device, _, user = current(request)
     db = request.app.state.db
-    methods = ["email"]
+    methods = [] if is_staff(user) else ["email"]
     if db.auth_passkeys.find_one(
         {"subject": str(user["_id"]), "revoked_at": None}, {"_id": 1}
     ):

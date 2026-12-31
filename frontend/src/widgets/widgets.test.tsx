@@ -264,7 +264,7 @@ describe('owner and review', () => {
     const content = { entry: 'pulse.html', data: '/api/pulse', open: '/' }
     server['GET /api/admin/widgets'] = () => [200, { items: [managed({ status: 'pending', content, actions: ['approve', 'reject'], live_frame_url: null })], next: null, total: 1 }]
     server['POST /api/admin/widgets/w1/decision'] = () => [204, null]
-    await show(<WidgetReview account="me" />)
+    await show(<WidgetReview account="me" app="a1" done={() => undefined} />)
     expect(host.textContent).toContain('/api/pulse')
     await press('Approve')
     expect(sent('POST', '/api/admin/widgets/w1/decision')[0].body).toEqual({ decision: 'approve', revision: 'r2', reason: '' })

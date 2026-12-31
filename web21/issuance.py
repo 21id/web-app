@@ -71,6 +71,19 @@ def transaction(db, operation):
         return session.with_transaction(operation)
 
 
+def staff_account(db, actor):
+    user = db.user.find_one({"_id": actor}, {"account_type": 1})
+    return cards.is_staff(user or {})
+
+
+def buyer(request):
+    """The signed-in student; staff have no student card to order."""
+    state, actor = operator(request, required=False)
+    if staff_account(state.db, actor):
+        raise cards.not_a_student()
+    return state, actor
+
+
 class SeriesCreate(Input):
     name: str = Field(min_length=1, max_length=120)
     limit: int = Field(gt=0, strict=True)
@@ -559,7 +572,9 @@ def provider(state):
 
 @router.get("/api/issuance/series", response_model=list[SeriesView])
 def list_series(request: Request):
-    state, _ = operator(request, required=False)
+    state, actor = operator(request, required=False)
+    if staff_account(state.db, actor):
+        return []
     return [
         series_view(row)
         for row in state.db.web_issuance_series.find(
@@ -636,7 +651,7 @@ def create_series(payload: SeriesCreate, request: Request):
 
 def recipients_of(db, row, session=None):
     """Who an announcement of this series messages."""
-    audience: dict = {"is_verified": True, "telegram_id": {"$gt": 0}}
+    audience: dict = {"is_verified": True, "telegram_id": {"$gt": 0}, **cards.STUDENTS}
     if row.get("audience") == "submitted":
         applicants = db.physical_cards.distinct(
             "subject", {"status": "submitted"}, session=session
@@ -712,7 +727,9 @@ def hold(db, session, *, actor, application, choice):
     campus = db.web_campuses.find_one({"_id": choice.pickup_campus}, session=session)
     if not campus or not re.fullmatch(r"[A-Z]{3}", campus.get("code", "")):
         raise HTTPException(409, "Pickup campus code is not configured")
-    if not db.user.find_one({"_id": actor, "is_verified": True}, session=session):
+    if not db.user.find_one(
+        {"_id": actor, "is_verified": True, **cards.STUDENTS}, session=session
+    ):
         raise HTTPException(403, "A verified linked account is required")
     # Orders counted before an account was deleted and registered again.
     holder = db.user.find_one({"_id": actor}, {"carried_orders": 1}, session=session)
@@ -901,7 +918,7 @@ def card_details(state, uid):
 
 @router.get("/api/issuance/card", response_model=CardDraft)
 def card_draft(request: Request):
-    state, actor = operator(request, required=False)
+    state, actor = buyer(request)
     details = card_details(state, actor)
     digital = state.db.web_cards.find_one({"_id": actor}, {"student_id": 1}) or {}
     return CardDraft(
@@ -916,7 +933,7 @@ def card_draft(request: Request):
 
 @router.put("/api/issuance/photo", response_model=CardDraft)
 def put_card_photo(file: UploadFile, request: Request):
-    state, actor = operator(request, required=False)
+    state, actor = buyer(request)
     limited(state, "card-photo:" + str(actor), 2)
     photos.save_card_photo(state, actor, file.file.read(photos.MAX_BYTES + 1))
     return card_draft(request)
@@ -925,7 +942,7 @@ def put_card_photo(file: UploadFile, request: Request):
 @router.post("/api/issuance/orders", response_model=OrderStatus)
 def place(payload: Place, request: Request):
     """Apply, reserve and open the payment in one step."""
-    state, actor = operator(request, required=False)
+    state, actor = buyer(request)
     client, ofd = payment_ready(state, payload.method)
     details = card_details(state, actor)
     if not details["photo"]:

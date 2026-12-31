@@ -1,4 +1,4 @@
-type AdminPage = 'overview' | 'messages' | 'message' | 'sign-ins' | 'tools' | 'mini-apps' | 'widgets' | 'students' | 'student' | 'cards' | 'card-registry' | 'card-series' | 'card-setup' | 'apps' | 'communities' | 'settings' | 'reports' | 'audit' | 'tribes' | 'deletions' | 'missing'
+type AdminPage = 'overview' | 'messages' | 'message' | 'sign-ins' | 'tools' | 'app-review' | 'catalogue' | 'students' | 'student' | 'cards' | 'card-registry' | 'card-series' | 'card-setup' | 'apps' | 'communities' | 'staff' | 'reports' | 'audit' | 'tribes' | 'deletions' | 'missing'
 
 /** `redirect` is set when an old address was used and should be replaced by the current one. */
 export type ManagementRoute =
@@ -10,14 +10,15 @@ const pages: Record<string, AdminPage> = {
   '/admin/messages': 'messages',
   '/admin/sign-ins': 'sign-ins',
   '/admin/settings/tools': 'tools',
-  '/admin/apps/mini': 'mini-apps',
-  '/admin/apps/widgets': 'widgets',
+  '/admin/apps': 'apps',
+  '/admin/apps/review': 'app-review',
+  '/admin/apps/catalogue': 'catalogue',
   '/admin/students': 'students',
   '/admin/cards': 'cards',
   '/admin/cards/registry': 'card-registry',
   '/admin/cards/series': 'card-series',
   '/admin/cards/setup': 'card-setup',
-  '/admin/settings': 'settings',
+  '/admin/settings/staff': 'staff',
   '/admin/settings/reports': 'reports',
   '/admin/settings/audit': 'audit',
   '/admin/settings/tribes': 'tribes',
@@ -36,6 +37,14 @@ const sections: Record<string, string> = {
   apps: '/admin/apps',
   communities: '/admin/communities',
   audit: '/admin/settings/audit',
+}
+
+/** Mini-apps, widgets, actions and notification texts had pages of their own before the one list and the one queue. */
+function movedApps(path: string, status: string | null): string | undefined {
+  if (path === '/admin/settings') return '/admin/apps/review?kind=template'
+  if (path === '/admin/apps') return status === 'changes' ? '/admin/apps/review?kind=app_change' : status === 'actions' ? '/admin/apps/review?kind=action' : undefined
+  if (path === '/admin/apps/mini') return !status || status === 'pending' ? '/admin/apps/review' : status === 'approved' ? '/admin/apps/catalogue' : '/admin/apps?type=mini'
+  if (path === '/admin/apps/widgets') return !status || status === 'pending' ? '/admin/apps/review?kind=widget' : '/admin/apps?type=widgets'
 }
 
 export function managementRoute(path: string, params: URLSearchParams, globalAdmin = false): ManagementRoute | undefined {
@@ -61,7 +70,9 @@ export function managementRoute(path: string, params: URLSearchParams, globalAdm
     const query = params.toString()
     return { area: 'admin', page: pages[moved[path]], redirect: moved[path] + (query ? '?' + query : '') }
   }
-  if (path === '/admin/apps/mini' || path === '/admin/apps/widgets') return { area: 'admin', page: pages[path] }
+  const current = movedApps(path, params.get('status'))
+  if (current) return { area: 'admin', page: pages[current.split('?')[0]], redirect: current }
+  if (path === '/admin/apps/review' || path === '/admin/apps/catalogue') return { area: 'admin', page: pages[path] }
   const message = /^\/admin\/messages\/([^/]+)$/.exec(path)
   if (message) return { area: 'admin', page: 'message', id: message[1] }
   const resource = /^\/admin\/(communities|apps|students)(?:\/([^/]+))?$/.exec(path)

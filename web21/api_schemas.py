@@ -220,6 +220,8 @@ class MiniChange(MiniContent):
 class Mini(MiniContent):
     change: MiniChange | None = Field(description="Edit that awaits review")
     status: str = Field(description="Review state")
+    submitted_at: datetime | None = Field(None, description="Sent for review at")
+    reviewed_at: datetime | None = Field(None, description="Decided at")
     review_reason: str = Field(description="Reviewer's note")
     hidden: bool = Field(description="Removed from the catalogue")
     hidden_reason: str = Field(description="Why it was removed")
@@ -244,6 +246,8 @@ class App(Shape):
     device_flow: bool | None = Field(None, description="Device sign-in enabled")
     slug: str | None = Field(None, description="Prefix of the app's actions")
     review_reason: str | None = Field(None, description="Reviewer's note")
+    submitted_at: datetime | None = Field(None, description="Sent for review at")
+    reviewed_at: datetime | None = Field(None, description="Decided at")
     hosting: bool | None = Field(None, description="Hosting requested")
     subdomain: str | None = Field(None, description="Requested subdomain")
     status: str = Field(description="Review state")
@@ -310,6 +314,7 @@ class ActionView(Shape):
     withdrawn_at: datetime | None = Field(description="Set when withdrawn")
     review_reason: str | None = Field(description="Reviewer's note")
     created_at: datetime = Field(description="Declared at")
+    submitted_at: datetime | None = Field(None, description="Sent for review at")
     reviewed_at: datetime | None = Field(description="Decided at")
 
 
@@ -354,6 +359,13 @@ class NoticeTemplate(Shape):
         description="Review state"
     )
     revision: str = Field(description="Names the reviewed content")
+    created_at: datetime | None = Field(None, description="Sent for review at")
+    reviewed_at: datetime | None = Field(None, description="Decided at")
+    review_reason: str | None = Field(None, description="Reviewer's note")
+    replaces: str | None = Field(None, description="The template this one corrects")
+    created_by_admin: bool = Field(
+        False, description="Written by an administrator for this app"
+    )
 
 
 class Limits(Shape):

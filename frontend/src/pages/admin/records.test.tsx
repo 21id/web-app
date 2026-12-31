@@ -7,7 +7,9 @@ import type { Broadcast } from '../../api-admin'
 import { managementRoute } from '../../management-routes'
 import { answer, button, click, dialog, field, find, held, page, refusal, routes, sent, setup, settle, show, shows, submit, type, until, writes } from '../../../test/harness'
 import { Management } from '../management'
+import { MiniReview } from '../../mini/admin'
 import { MessageEditor } from './message-editor'
+import { WidgetReview } from './widgets'
 
 setup()
 
@@ -61,7 +63,7 @@ describe('the overview', () => {
     routes['GET /admin/overview'] = overview
     await at('/admin')
     await shows('School 21 rejects the service account.')
-    for (const text of ['Failed sign-ins today: 6', 'Card applications to review: 2', 'App requests to review: 1', 'Community suggestions: 1', 'Open reports: 4', 'Sign-in failing', 'No campus', 'No wave']) await shows(text)
+    for (const text of ['Failed sign-ins today: 6', 'Card applications to review: 2', 'App requests to review: 4', 'Community suggestions: 1', 'Open reports: 4', 'Sign-in failing', 'No campus', 'No wave']) await shows(text)
   })
 
   it('says when all is well', async () => {
@@ -187,7 +189,7 @@ describe('message list', () => {
 })
 
 describe('writing a message', () => {
-  const counted = { count: 4, blocked: 1 }
+  const counted = { total: 4, telegram: 3, email: 0, portal_only: 1 }
 
   it('creates a draft, tests it on the admin and deletes it after confirmation', async () => {
     const draft = { ...message, id: 'm9', is_default: false }
@@ -339,7 +341,7 @@ describe('writing a message', () => {
     const draft = { ...message, is_default: false }
     routes['GET /admin/students/facets'] = facets
     routes['GET /admin/broadcasts/m1'] = draft
-    routes['POST /admin/broadcasts/m1/audience-count'] = { count: 0, blocked: 0 }
+    routes['POST /admin/broadcasts/m1/audience-count'] = { total: 0, telegram: 0, email: 0, portal_only: 0 }
     routes['PATCH /admin/broadcasts/m1/default'] = refusal(428, 'Confirm it is you', 'confirmation_required')
     await show(<MessageEditor account="boss" id="m1" />)
     await until(() => find('Review and send'))
@@ -376,10 +378,10 @@ describe('widget review', () => {
   }
 
   it('approves at once and rejects only with a reason', async () => {
-    routes['GET /admin/widgets'] = call => call.query.get('after') ? { items: [], next: null, total: 0 } : { items: [widget, { ...widget, id: 'w2', title: 'Hidden one', actions: ['show'], hidden: true, content: { entry: 'e' }, refresh_seconds: 0, scopes: [] }], next: 'n', total: 2 }
+    routes['GET /admin/widgets'] = { items: [widget, { ...widget, id: 'w2', title: 'Hidden one', actions: ['show'], hidden: true, content: { entry: 'e' }, refresh_seconds: 0, scopes: [] }], next: null, total: 2 }
     routes['POST /admin/widgets/w%201/decision'] = {}
     routes['POST /admin/widgets/w2/decision'] = refusal(409, 'x', 'revision_changed')
-    await at('/admin/apps/widgets')
+    await show(<WidgetReview account="boss" app="a1" done={() => undefined} />)
     await until(() => find('Approve'))
     await click('Approve')
     await click('Reject')
@@ -389,20 +391,17 @@ describe('widget review', () => {
     expect(sent('POST').map(call => call.body)).toEqual([{ decision: 'approve', reason: '', revision: 'r1' }, { decision: 'reject', reason: 'unreadable', revision: 'r1' }])
     await click('Show')
     await shows('This changed since you opened it.')
-    await click('Next')
-    await shows('Nothing to review.')
-    await click('Previous')
-    await shows('Menu')
+    expect(sent('GET', '/admin/widgets')[0].query.get('app')).toBe('a1')
   })
 })
 
 describe('mini-app review', () => {
-  const mini = { id: 'm 1', name: 'Game', owner: 'neo', actions: ['approve', 'reject'], special_scopes: [], reports_open: 2, mini: { source: 'external', url: 'https://g.example', slug: 'game', scopes: ['profile'], scope_reasons: {}, revision: 'v2', position: 0, hidden: false } }
+  const mini = { id: 'm 1', name: 'Game', owner: 'neo', app_status: 'approved', actions: ['approve', 'reject'], special_scopes: [], reports_open: 2, mini: { source: 'external', url: 'https://g.example', slug: 'game', scopes: ['profile'], scope_reasons: {}, status: 'pending', revision: 'v2', position: 0, hidden: false } }
 
-  it('approves, hides, grants and resolves, asking why for anything restrictive', async () => {
+  it('approves after a question and asks why before refusing or hiding', async () => {
     routes['GET /admin/mini-apps'] = { items: [mini], next: null }
-    for (const key of ['POST /admin/mini-apps/m%201/decision', 'PATCH /admin/mini-apps/m%201', 'PUT /admin/mini-apps/m%201/special-scopes', 'POST /admin/mini-apps/m%201/reports/resolve']) routes[key] = {}
-    await at('/admin/apps/mini')
+    for (const key of ['POST /admin/mini-apps/m%201/decision', 'PATCH /admin/mini-apps/m%201']) routes[key] = {}
+    await show(<MiniReview account="boss" app="m 1" done={() => undefined} />)
     await until(() => find('Approve'))
     await click('Approve')
     expect(writes()).toEqual([])
@@ -411,32 +410,21 @@ describe('mini-app review', () => {
     await because('broken page')
     await click('Hide')
     await because('reported')
-    await click('Allow all-students access')
-    await because('needed here')
-    await click('Resolve reports')
-    await because('handled it')
     expect(writes().map(call => call.body)).toEqual([
-      { decision: 'approve', reason: '', revision: 'v2' }, { decision: 'reject', reason: 'broken page', revision: 'v2' },
-      { hidden: true, reason: 'reported' }, { scopes: ['school:students:read'], reason: 'needed here' }, { reason: 'handled it' },
+      { decision: 'approve', reason: '', revision: 'v2' }, { decision: 'reject', reason: 'broken page', revision: 'v2' }, { hidden: true, reason: 'reported' },
     ])
   })
 
-  it('shows hidden and changed apps and reorders the catalog', async () => {
-    const hidden = { ...mini, id: 'b', name: 'Beta', actions: [], reports_open: 0, icon_url: '/i.png', special_scopes: ['school:students:read'], mini: { ...mini.mini, source: 'hosted', url: null, position: 1, hidden: true, hidden_reason: 'spam', change: { ...mini.mini, slug: 'game2' } } }
-    routes['GET /admin/mini-apps'] = { items: [hidden, mini], next: 'n' }
+  it('reorders the catalogue and links each app to its page', async () => {
+    const hidden = { ...mini, id: 'b', name: 'Beta', actions: [], icon_url: '/i.png', mini: { ...mini.mini, status: 'approved', position: 1, hidden: true, hidden_reason: 'spam' } }
+    routes['GET /admin/mini-apps'] = { items: [hidden, mini], next: null }
     routes['PATCH /admin/mini-apps/b'] = {}
     routes['PATCH /admin/mini-apps/m%201'] = {}
-    routes['PUT /admin/mini-apps/b/special-scopes'] = {}
     await at('/admin/apps/mini?status=approved')
-    await shows('Changes waiting for review')
+    expect(location.pathname).toBe('/admin/apps/catalogue')
+    await shows('Hidden')
+    expect(find('Game')?.getAttribute('href')).toBe('/admin/apps/m%201?tab=mini')
     await click('Move Game down')
     expect(sent('PATCH').map(call => call.body)).toEqual([{ position: 0, reason: '' }, { position: 1, reason: '' }])
-    await click('Show')
-    expect(sent('PATCH').at(-1)!.body).toEqual({ hidden: false, reason: '' })
-    await click('Remove all-students access')
-    await because('not needed')
-    expect(sent('PUT')[0].body).toEqual({ scopes: [], reason: 'not needed' })
-    await click('Next')
-    await click('Previous')
   })
 })

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Apps and mini-apps have one place in administration: one list with filters, one review queue (oldest first) and one page per app with its permissions, mini-app, widgets, messages, reports, numbers and history. Old addresses redirect. New: `GET /api/admin/review-queue` and `GET /api/admin/apps/{id}/history|permissions|templates|usage|reports`; the API role needs rights on the new collection `app_message_stats`.
+- Rejecting or revoking a notification template needs a reason (`422 reason_required`). Developers see it with the dates and can send a corrected text (`replaces`). An administrator can write a text for an app (`POST /api/admin/apps/{id}/templates`).
+- Administrators can allow an app to attach pictures to messages (`messages:images`).
+- Connected apps shows one card per app: what it sees and why, what it can send, and Turn off, Block messages and Report. Apps without a mini-app can be reported too (`POST /api/apps/{id}/report`).
+- Administrators can create accounts for people without a School 21 login (`/api/admin/staff`, `account_type` `adm` or `sup`). They join by a one-time Telegram link, get no school email, card or School 21 data (`403 not_a_student`), and have no administrator rights. Student lists and statistics leave them out. Deploy the bot and auth-api first.
 - An administrator can attach one image to a message (`PUT|GET|DELETE /api/admin/broadcasts/{id}/image`, new collection `broadcast_images`); each text is then at most 1024 characters. The web API role needs find, insert, update and remove on it.
 - Signing out, switching or removing an account also ends the sign-in to apps in this browser, which 21ID now remembers for 30 days. "End all sessions", signing out another device and removing a passkey, ID card or Face ID end it in every browser; one still signed in to the portal gets a new one without asking.
 - Every permission a mini-app declares is now required: it comes with the app on the consent screen. The owner marks single ones optional (`mini.optional_scopes`, reviewed like other settings). A stored answer that lacks a required permission is asked again at the next launch.

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, RequestError } from '../api'
 import { Button, Checkbox, Dialog, Panel, Switch } from '../components/ui'
+import { ReviewState } from '../components/review-state'
 import { MiniSource } from '../pages/developer-form'
 import { CopyButton, LoadState, useResource } from '../pages/developer-ui'
 import { useAction, useResource as useLoaded, when } from '../pages/admin/shared'
@@ -58,6 +59,7 @@ function SettingsForm({ id, account, settings, saved }: { id: string; account: s
       {mini?.status === 'approved' && !mini.change && mini.review_reason && <p className="notice">{t('Your changes were rejected: {reason}', { reason: mini.review_reason })}</p>}
       {mini?.status === 'rejected' && <p className="notice">{t('Rejected: {reason}', { reason: mini.review_reason || t('No reason given.') })}</p>}
       {mini?.hidden && <p className="notice">{t('Hidden by an administrator: {reason}', { reason: mini.hidden_reason || t('No reason given.') })}</p>}
+      {mini && <ReviewState status={mini.change ? 'pending' : mini.status === 'approved' && mini.review_reason ? 'rejected' : mini.status} submitted={mini.submitted_at} reviewed={mini.reviewed_at} />}
       <form className="form" onSubmit={save}>
         <MiniSource value={source} change={setSource} />
         <label>{t('Short name (slug)')}<input ref={slugField} required value={slug} minLength={3} maxLength={40} pattern="[a-z0-9][a-z0-9\-]*[a-z0-9]" title={t('Use 3–40 lowercase letters, digits or hyphens.')} aria-invalid={slugError ? true : undefined} aria-describedby={slugError ? 'mini-slug-error' : undefined} autoCapitalize="none" spellCheck={false} onChange={event => setSlug(event.target.value)} />

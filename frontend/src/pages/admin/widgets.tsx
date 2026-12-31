@@ -6,21 +6,17 @@ import { useLocale, useT } from '../../i18n'
 import type { ManagedWidget } from '../../widgets/api'
 import { WidgetStatus } from '../../widgets/owner'
 import { WidgetPreview } from '../../widgets/preview'
-import { Loaded, Pager, ReasonDialog, Tabs, useAction, useRefreshCounts, useResource, useSearchState } from './shared'
+import { Loaded, ReasonDialog, useAction, useResource } from './shared'
 
 type Decision = 'approve' | 'reject' | 'hide' | 'show'
 type Reviewed = ManagedWidget & { content: { entry: string; data?: string | null; open?: string | null }; actions: Decision[]; live_frame_url: string | null }
 type Page = { items: Reviewed[]; next: string | null; total: number }
 
-export function WidgetReview({ account }: { account: string }) {
+/** The widgets of one app with the decision for each. */
+export function WidgetReview({ account, app, done }: { account: string; app: string; done: () => void }) {
   const t = useT()
   const { locale } = useLocale()
-  const [search, setSearch] = useSearchState()
-  const params = new URLSearchParams(search)
-  const status = params.get('status') || 'pending'
-  const after = params.get('after') || ''
-  const resource = useResource<Page>(`/admin/widgets?${new URLSearchParams({ status, limit: '20', lang: locale, ...(after && { after }) })}`, account)
-  const refresh = useRefreshCounts()
+  const resource = useResource<Page>(`/admin/widgets?${new URLSearchParams({ app, limit: '20', lang: locale })}`, account)
   const state = useAction(resource.reload)
   const [ask, setAsk] = useState<{ decision: 'reject' | 'hide'; item: Reviewed }>()
 
@@ -28,12 +24,11 @@ export function WidgetReview({ account }: { account: string }) {
     setAsk(undefined)
     if (await state.run(() => api(`/admin/widgets/${encodeURIComponent(item.id)}/decision`, 'POST', { decision, reason, revision: item.revision }, account))) {
       resource.reload()
-      refresh()
+      done()
     }
   }
 
   return <>
-    <Tabs label={t('Widget status')} items={([['pending', 'Pending review'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['draft', 'Not sent for review']] as const).map(([value, label]) => ({ href: `/admin/apps/widgets?status=${value}`, title: t(label), current: status === value }))} />
     {state.notice}
     <Loaded resource={resource}>{page => <ul className="stack mini-admin">
       {page.items.map(item => <li key={item.id}><Panel><div className="widget-managed"><div className="widget-reviewed">
@@ -45,7 +40,6 @@ export function WidgetReview({ account }: { account: string }) {
           <div className="action-head"><h2>{item.title}</h2><WidgetStatus widget={item} /></div>
           <p>{item.description}</p>
           <dl className="facts">
-            <div><dt>{t('Application')}</dt><dd><a href={`/admin/apps/${encodeURIComponent(item.app.id)}`}>{item.app.name}</a></dd></div>
             <div><dt>{t('Version')}</dt><dd>{item.deployment}</dd></div>
             <div><dt>{t('Permissions')}</dt><dd>{item.scopes.join(', ') || '—'}</dd></div>
             <div><dt>{t('Updates every')}</dt><dd>{item.refresh_seconds ? t('{count} s', { count: item.refresh_seconds }) : t('Only on request')}</dd></div>
@@ -64,8 +58,7 @@ export function WidgetReview({ account }: { account: string }) {
           </div>
         </div>
       </div></div></Panel></li>)}
-      {!page.items.length && <li><Panel><Empty icon={LayoutGrid} title={status === 'pending' ? t('Nothing to review.') : t('No widgets yet')} /></Panel></li>}
-      <li><Pager previous={after ? () => setSearch(`status=${status}`) : undefined} next={page.next ? () => setSearch(new URLSearchParams({ status, after: page.next! }).toString()) : undefined} /></li>
+      {!page.items.length && <li><Panel><Empty icon={LayoutGrid} title={t('No widgets yet')} /></Panel></li>}
     </ul>}</Loaded>
     {ask && <ReasonDialog title={ask.decision === 'reject' ? t('Reject {name}', { name: ask.item.title }) : t('Hide {name}', { name: ask.item.title })} confirm={t('Confirm')}
       submit={reason => { void decide(ask.item, ask.decision, reason) }} close={() => setAsk(undefined)} />}

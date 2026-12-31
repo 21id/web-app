@@ -1,11 +1,12 @@
 """Reviewed, literal-only application notices; delivery is exclusively outboxed."""
 
+import asyncio
 import hashlib
 import json
 import math
 import re
 import unicodedata
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -15,11 +16,13 @@ from pydantic import Field, model_validator
 from pymongo.errors import DuplicateKeyError
 from redis.exceptions import RedisError
 
+from . import app_stats
 from .administration import (
     Input,
     audit,
     matching,
     operator,
+    reason_required,
     revision,
     revision_changed,
 )
@@ -27,6 +30,7 @@ from .developers import Problem
 from .developers import actor as acting_student
 from .developers import audit as app_event
 from .onboarding import check_budget, spend_budget
+from .review_items import difference, note
 from .sessions import now
 
 router = APIRouter(prefix="/api")
@@ -48,6 +52,8 @@ PENDING_LIMIT = 5
 # Refused sends an app may make per hour; after that it learns nothing more.
 REFUSED_LIMIT = 60
 REFUSED_WINDOW = 3600
+# Notices a day, of the whole app and to one student.
+PER_APP, PER_RECIPIENT = 100, 3
 PAGE = 100
 
 
@@ -57,6 +63,10 @@ def indexes(db):
     db.web_app_notice_requests.create_index("expires_at", expireAfterSeconds=0)
     db.web_app_notice_quotas.create_index("expires_at", expireAfterSeconds=0)
     db.web_delivery_outbox.create_index([("status", 1), ("created_at", 1)])
+    db.web_delivery_outbox.create_index(
+        [("app_id", 1), ("created_at", -1)],
+        partialFilterExpression={"app_id": {"$exists": True}},
+    )
 
 
 class Scalar(Input):
@@ -92,16 +102,35 @@ class TemplateCreate(Input):
         return self
 
 
+class TemplateSubmit(TemplateCreate):
+    # The template this one corrects, so that its history can be followed.
+    replaces: UUID | None = None
+
+
 class TemplateView(TemplateCreate):
+    """What a developer sees. Who reviewed it is not part of it."""
+
     id: UUID
     app_id: UUID
     app_name: str
     status: Literal["pending", "approved", "rejected", "revoked"]
     revision: str
+    created_at: datetime | None = None
+    reviewed_at: datetime | None = None
+    review_reason: str | None = None
+    replaces: UUID | None = None
+    created_by_admin: bool = False
+
+
+class ReviewedTemplate(TemplateView):
+    """The same for administrators."""
+
+    reviewed_by: str | None = None
 
 
 class Decision(Input):
     revision: str = Field(max_length=64)
+    reason: str = Field("", max_length=500)
 
 
 class Send(Input):
@@ -181,9 +210,9 @@ def set_preference(payload: Preference, request: Request):
     return payload
 
 
-def view(db, row):
+def view(db, row, model=TemplateView, **extra):
     app = db.web_apps.find_one({"_id": row["app_id"]}, {"name": 1}) or {}
-    return TemplateView(
+    return model(
         id=row["_id"],
         app_id=row["app_id"],
         app_name=app.get("name", ""),
@@ -191,7 +220,19 @@ def view(db, row):
         fields=row["fields"],
         status=row["status"],
         revision=revision(row, REVIEWED),
+        created_at=row.get("created_at"),
+        reviewed_at=row.get("reviewed_at"),
+        review_reason=row.get("review_reason"),
+        replaces=row.get("replaces"),
+        created_by_admin=bool(row.get("created_by_admin")),
+        **extra,
     )
+
+
+def reviewed_view(db, row):
+    reviewer = row.get("reviewed_by")
+    found = db.user.find_one({"_id": reviewer}, {"nickname": 1}) if reviewer else None
+    return view(db, row, ReviewedTemplate, reviewed_by=(found or {}).get("nickname"))
 
 
 def render(template, values):
@@ -230,7 +271,7 @@ def render(template, values):
 
 
 @router.post("/apps/{app_id}/notification-templates", response_model=TemplateView)
-def submit(app_id: UUID, payload: TemplateCreate, request: Request):
+def submit(app_id: UUID, payload: TemplateSubmit, request: Request):
     state, actor = request.app.state, acting_student(request)
     app = state.db.web_apps.find_one(
         {"_id": str(app_id), "owner": actor, "status": "approved"}
@@ -238,14 +279,15 @@ def submit(app_id: UUID, payload: TemplateCreate, request: Request):
     if not app:
         raise HTTPException(404, "Approved owned application not found")
     pending = {"app_id": str(app_id), "status": "pending"}
-    row = {
-        "_id": str(uuid4()),
-        "app_id": str(app_id),
-        "owner": actor,
-        **payload.model_dump(),
-        "status": "pending",
-        "created_at": now(),
-    }
+    content = payload.model_dump(mode="json")
+    replaces = content.pop("replaces", None)
+    if replaces and not state.db.web_app_notice_templates.find_one(
+        {"_id": replaces, "app_id": str(app_id)}, {"_id": 1}
+    ):
+        raise Problem(404, "template_not_found", "Template not found")
+    row = template_row(app_id, actor, content, status="pending")
+    if replaces:
+        row["replaces"] = replaces
 
     def add(session):
         db = state.db
@@ -266,7 +308,38 @@ def submit(app_id: UUID, payload: TemplateCreate, request: Request):
 
     transaction(state.db, add)
     app_event(request, "app.template.submit", str(app_id), template_id=row["_id"])
+    note(
+        state.db,
+        actor,
+        "app_notice.submit",
+        row["_id"],
+        app_id=str(app_id),
+        **template_change(state.db, row),
+    )
     return view(state.db, row)
+
+
+def template_row(app_id, owner, content, **fields):
+    stamp = now()
+    return {
+        "_id": str(uuid4()),
+        "app_id": str(app_id),
+        "owner": owner,
+        **content,
+        # Mongo keeps milliseconds: the answer must equal what is read back.
+        "created_at": stamp.replace(microsecond=stamp.microsecond // 1000 * 1000),
+        **fields,
+    }
+
+
+def template_change(db, row):
+    """The text against the one it corrects, or everything when it is the first."""
+    earlier = (
+        db.web_app_notice_templates.find_one({"_id": row["replaces"]})
+        if row.get("replaces")
+        else None
+    )
+    return difference(earlier or {}, {field: row[field] for field in REVIEWED})
 
 
 @router.get("/apps/{app_id}/notification-templates", response_model=list[TemplateView])
@@ -283,7 +356,7 @@ def list_templates(app_id: UUID, request: Request):
     return [view(state.db, row) for row in rows.sort("created_at", -1).limit(100)]
 
 
-@router.get("/admin/notification-templates", response_model=list[TemplateView])
+@router.get("/admin/notification-templates", response_model=list[ReviewedTemplate])
 def review_queue(
     request: Request,
     status: Literal["pending", "approved", "rejected", "revoked"] | None = None,
@@ -307,7 +380,7 @@ def review_queue(
             ]
         }
     return [
-        view(state.db, row)
+        reviewed_view(state.db, row)
         for selected in statuses
         for row in templates.find({"status": selected, **later})
         .sort([("created_at", 1), ("_id", 1)])
@@ -317,7 +390,7 @@ def review_queue(
 
 @router.post(
     "/admin/notification-templates/{template_id}/{decision}",
-    response_model=TemplateView,
+    response_model=ReviewedTemplate,
 )
 def review(
     template_id: UUID,
@@ -334,19 +407,37 @@ def review(
     seen = templates.find_one({"_id": str(template_id)})
     if seen and payload.revision != revision(seen, REVIEWED):
         raise revision_changed()
+    if decision != "approve" and len(payload.reason) < 4:
+        raise reason_required()
     row = templates.find_one_and_update(
         {
             "_id": str(template_id),
             "status": previous,
             **(matching(seen, REVIEWED) if seen else {}),
         },
-        {"$set": {"status": status, "reviewed_by": actor, "reviewed_at": now()}},
+        {
+            "$set": {
+                "status": status,
+                "reviewed_by": actor,
+                "reviewed_at": now(),
+                "review_reason": payload.reason,
+            }
+        },
         return_document=True,
     )
     if not row:
         raise HTTPException(409, "Template is not eligible for this decision")
-    audit(state, actor, "app_notice." + decision, template_id)
-    return view(state.db, row)
+    audit(
+        state,
+        actor,
+        "app_notice." + decision,
+        template_id,
+        subject=row.get("owner"),
+        app_id=row["app_id"],
+        reason=payload.reason,
+        **difference({"status": previous}, {"status": status}),
+    )
+    return reviewed_view(state.db, row)
 
 
 def bearer(state, request):
@@ -431,11 +522,22 @@ def send(payload: Send, request: Request):
             raise HTTPException(409, "Idempotency key already used")
         return bool(existing)
 
+    def record(outcome):
+        asyncio.run(app_stats.count(db, app["_id"], "app_notice", outcome))
+
     if replayed():
         return SendView()
-    refuse_unwanted(state, app["_id"], payload.recipient.lower())
+    try:
+        refuse_unwanted(state, app["_id"], payload.recipient.lower())
+    except Problem:
+        record("refused")
+        raise
+    outcome: app_stats.Outcome | None = None
 
     def enqueue(session):
+        nonlocal outcome
+        # Set again on every attempt: the driver may repeat the transaction.
+        outcome = None
         if replayed(session):
             return
         stamp = now()
@@ -461,17 +563,19 @@ def send(payload: Send, request: Request):
             session=session,
         ):
             # Deliberately indistinguishable from accepted delivery; never expose directory membership.
+            outcome = "blocked"
             return
         stamp = now()
         for quota_key, limit in (
-            (str(app["_id"]), 100),
-            (str(app["_id"]) + ":" + str(recipient["_id"]), 3),
+            (str(app["_id"]), PER_APP),
+            (str(app["_id"]) + ":" + str(recipient["_id"]), PER_RECIPIENT),
         ):
             quota_key += ":" + stamp.strftime("%Y-%m-%d")
             counter = db.web_app_notice_quotas.find_one(
                 {"_id": quota_key}, session=session
             )
             if counter and counter["count"] >= limit:
+                outcome = "refused"
                 return
             db.web_app_notice_quotas.update_one(
                 {"_id": quota_key},
@@ -497,6 +601,7 @@ def send(payload: Send, request: Request):
             },
             session=session,
         )
+        outcome = "accepted"
 
     try:
         transaction(db, enqueue)
@@ -508,4 +613,8 @@ def send(payload: Send, request: Request):
             raise HTTPException(
                 409, "Concurrent notification request; retry with the same key"
             ) from None
+        # The other request counted it.
+        return SendView()
+    if outcome:
+        record(outcome)
     return SendView()

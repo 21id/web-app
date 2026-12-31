@@ -6,6 +6,7 @@ import type { Application, Save } from '../api'
 import type { DeveloperApp } from '../api-platform'
 import { integrationSnippet } from '../applications'
 import { Button, Empty, ErrorMessage, Heading, Panel, Row, Switch } from '../components/ui'
+import { ReviewState } from '../components/review-state'
 import { ImageUpload } from '../components/image-upload'
 import { AppNotificationSettings } from './app-notification-settings'
 import { appHref, appsRoute } from './apps-route'
@@ -13,7 +14,7 @@ import { AppActions } from './developer-actions'
 import { ApplicationForm } from './developer-form'
 import { ApiKeys, ClientSecrets } from './developer-keys'
 import { MiniOwner } from '../mini/owner'
-import { CopyButton } from './developer-ui'
+import { CopyButton, formatDate } from './developer-ui'
 import { NotFound } from './not-found'
 import { useT } from '../i18n'
 import '../table.css'
@@ -32,11 +33,12 @@ function Status({ status }: { status?: string }) {
 
 function StatusNotice({ app }: { app: DeveloperApp }) {
   const t = useT()
-  if (!inactive(app)) return null
+  if (!inactive(app)) return <ReviewState status={app.status} submitted={app.submitted_at} reviewed={app.reviewed_at} />
   const reason = app.review_reason || t('No reason given.')
   return <div className="notice" role="status">
     <strong>{app.status === 'rejected' ? t('This app was rejected: {reason}', { reason }) : t('This app is suspended: {reason}', { reason })}</strong>
     <p>{app.status === 'rejected' ? t('Fix the problem and send a new request.') : t('Students cannot sign in with it until an administrator restores it.')}</p>
+    {app.reviewed_at && <p>{t('Decided {date}.', { date: formatDate(app.reviewed_at) })}</p>}
   </div>
 }
 

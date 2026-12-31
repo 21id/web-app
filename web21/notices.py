@@ -36,7 +36,10 @@ def notices(db, user):
     rows = db.broadcasts.find(
         {"$or": [{"status": {"$in": ["sending", "sent"]}}, {"is_default": True}]}
     ).sort("created_at", -1)
-    return [r for r in rows if r["_id"] not in dismissed and visible(r, user)][:LIMIT]
+    found = [r for r in rows if r["_id"] not in dismissed and visible(r, user)]
+    # Newer optional notices never push an essential one off the page.
+    found.sort(key=lambda r: r.get("delivery_class") != "essential")
+    return found[:LIMIT]
 
 
 @router.get("")

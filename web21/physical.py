@@ -20,6 +20,7 @@ from .administration import (
     revision,
     revision_changed,
 )
+from .cards import is_staff, not_a_student
 from .hardware import call
 from .photos import drop_portrait
 from .sessions import now
@@ -109,9 +110,12 @@ class Apply(Input):
 def apply(payload: Apply, request: Request):
     state, actor = operator(request, required=False)
     db = state.db
+    user = db.user.find_one({"_id": actor, "is_verified": True})
+    if user and is_staff(user):
+        raise not_a_student()
     data = snapshot(state, actor)
     if (
-        not db.user.find_one({"_id": actor, "is_verified": True})
+        not user
         or not all(data.get(k) for k in ("name", "photo"))
         or version(data) != payload.version
     ):

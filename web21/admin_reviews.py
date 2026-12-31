@@ -1,16 +1,18 @@
 """Administrator queues: counters, community suggestions, reports and app actions."""
 
 from typing import Literal
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import Field
 
-from . import sessions
+from . import review_items, sessions
 from .administration import (
     Input,
     Reason,
     action_unavailable,
     audit,
+    difference,
     matching,
     next_offset,
     offset,
@@ -59,14 +61,7 @@ def counts(request: Request):
     db = state.db
     return dict(
         card_applications=db.physical_cards.count_documents({"status": "submitted"}),
-        apps=db.web_apps.count_documents({"status": {"$in": ["pending", "approving"]}}),
-        app_changes=db.web_apps.count_documents(
-            {"status": "approved", "change": {"$exists": True}}
-        ),
-        app_actions=db.app_actions.count_documents({"status": "pending"}),
-        notification_templates=db.web_app_notice_templates.count_documents(
-            {"status": "pending"}
-        ),
+        **review_items.counters(db),
         community_suggestions=db.community_suggestions.count_documents(
             {"status": "pending"}
         ),
@@ -297,14 +292,19 @@ def decisions(row):
 def app_actions(
     request: Request,
     status: Status = "pending",
+    app: UUID | None = None,
     after: str = "",
     limit: int = Query(40, ge=1, le=100),
 ):
+    """One status of every app, or everything one app declared."""
     state, _ = operator(request)
     db = state.db
     start = offset(after)
+    query = (
+        {"app_id": str(app), "status": {"$ne": "draft"}} if app else {"status": status}
+    )
     rows = list(
-        db.app_actions.find({"status": status})
+        db.app_actions.find(query)
         .sort([("created_at", 1), ("_id", 1)])
         .skip(start)
         .limit(limit + 1)
@@ -348,6 +348,7 @@ def decide_action(scope: str, payload: ActionDecision, request: Request):
         actor,
         "app_action." + payload.decision,
         scope,
-        before_status=row["status"],
-        after_status=status,
+        app_id=row["app_id"],
+        reason=payload.reason,
+        **difference({"status": row["status"]}, {"status": status}),
     )

@@ -281,6 +281,7 @@ describe('connected apps', () => {
     routes['GET /me/blocks'] = { items: [] }
     routes['GET /auth/scopes'] = [{ id: 'profile', titles: { en: 'Your profile' } }, { id: 'app.pay', titles: { en: 'Pay' }, provider: { name: 'Bank' } }]
     routes['GET /mini-apps/consents'] = { items: [] }
+    routes['GET /connected-apps'] = { items: [{ id: 'lunch', test_client_id: null, name: 'Lunch', icon_url: '', reasons: { profile: 'To greet you' }, notices: true, moderated: false, reported: false }] }
     routes['GET /app-notifications/preference'] = { app_messages: true }
   }
 
@@ -290,18 +291,41 @@ describe('connected apps', () => {
     routes['DELETE /me/connected-apps/lunch'] = refusal(500, 'Could not disconnect')
     routes['POST /me/blocks'] = { id: 'b1', kind: 'user', blocked_id: 's2', name: 'trin', created_at: '2026-01-01T00:00:00Z' }
     await show(<ConnectedApps account="a1" />)
-    await until(() => find('Disconnect'), 'apps')
+    await until(() => find('Turn off'), 'apps')
     await shows('Signed in only')
-    await click('Disconnect')
+    await click('Turn off')
     await click('Cancel', dialog())
     expect(writes()).toHaveLength(0)
-    await click('Disconnect')
-    await click('Disconnect', dialog())
+    await click('Turn off')
+    await click('Turn off', dialog())
     expect(writes().length).toBe(1)
     await until(() => dialog()?.querySelector('[role=alert]'), 'failure shown')
     await click('Cancel', dialog())
     await click('Block messages')
     expect(writes()).toHaveLength(2)
+  })
+
+  it('explains access in plain words, merges a mini-app into its row and sends a report', async () => {
+    load({ signed_in: [] })
+    routes['GET /mini-apps/consents'] = { items: [
+      { id: 'lunch', name: 'Lunch', icon_url: '', granted_at: '2026-01-01T00:00:00Z', scopes: [{ id: 'contacts:read', title: 'Your contacts', description: '', sensitive: true }] },
+      { id: 'game', name: 'Game', icon_url: '', granted_at: '2026-01-01T00:00:00Z', scopes: [{ id: 'messages:send', title: 'Send messages', description: '', sensitive: false }] },
+    ] }
+    routes['POST /apps/lunch/report'] = {}
+    routes['DELETE /mini-apps/game/consent'] = {}
+    await show(<ConnectedApps account="a1" />)
+    await shows('Why: To greet you')
+    for (const text of ['What it can see', 'Your contacts', 'Messages to you in Telegram.', 'Messages to other students in your name.']) expect(page()).toContain(text)
+    const cards = [...document.querySelectorAll('.connected-card')]
+    expect(cards.map(card => card.querySelector('h2')!.textContent)).toEqual(['Lunch', 'Game'])
+    await click('Report', cards[0])
+    await type(dialog().querySelector('textarea')!, 'It sends spam')
+    await submit(dialog().querySelector('textarea')!)
+    expect(sent('POST', '/apps/lunch/report')[0].body).toEqual({ reason: 'It sends spam' })
+    await shows('Report sent.')
+    await click('Turn off', cards[1])
+    await click('Turn off', dialog())
+    expect(sent('DELETE').map(call => call.path)).toEqual(['/mini-apps/game/consent'])
   })
 
   it('says when permissions cannot be read, and retries a failed load', async () => {
