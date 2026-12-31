@@ -25,7 +25,6 @@ from pydantic import (
 from redis.exceptions import RedisError
 
 from . import (
-    app_notifications,
     delegated_messages,
     directory,
     mini_apps,
@@ -440,7 +439,7 @@ def search(ctx, params: Search):
     return directory.search(ctx.state, **params.model_dump())
 
 
-def send_message(ctx, params: app_notifications.Send):
+def send_message(ctx, params: delegated_messages.Send):
     # Real messages reach real students, so only a reviewed app may send them.
     if ctx.mode != "listed":
         raise Problem(403, "sandbox", "Messages work after the app is listed")
@@ -461,7 +460,7 @@ ID_METHODS: dict[str, tuple] = {
     "communities": ("communities:read", Empty, communities),
     "card": ("card:read", Empty, card),
     "directory.search": ("directory:read", Search, search),
-    "messages.send": ("messages:send", app_notifications.Send, send_message),
+    "messages.send": ("messages:send", delegated_messages.Send, send_message),
     **{
         "moderated." + name: ("messages:moderated", model, moderated(handler))
         for name, model, handler in (
@@ -489,6 +488,16 @@ ID_METHODS: dict[str, tuple] = {
                 "admin_delete",
                 moderated_messages.AdminDelete,
                 moderated_messages.admin_delete,
+            ),
+            (
+                "admin_image",
+                moderated_messages.AdminImage,
+                moderated_messages.admin_image,
+            ),
+            (
+                "admin_broadcast",
+                moderated_messages.AdminBroadcast,
+                moderated_messages.admin_broadcast,
             ),
         )
     },
@@ -648,6 +657,10 @@ def school21(ctx, method, params):
                 row = data if isinstance(data, dict) else {}
                 return {name: row.get(name) for name in FEEDBACK}
 
+        if ctx.user.get("account_type"):
+            raise Problem(
+                403, "not_a_student", "Staff accounts have no School 21 data."
+            )
         login = ctx.user.get("nickname", "")
         if not re.fullmatch(r"[A-Za-z]{1,8}", login):
             raise Problem(422, "invalid_params", "Invalid School 21 nickname")

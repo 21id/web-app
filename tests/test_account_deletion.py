@@ -499,6 +499,9 @@ def seed(state, uid, other):
             {"message_id": "mm-wave", "user_id": uid},
         ],
         "moderated_quotas": [{"_id": f"a:2026-01-01:{uid}", "count": 1}],
+        # Erased with the message of the student that carries it.
+        "message_images": [{"_id": "mm-own", "app_id": "a", "data": b"jpeg"}],
+        "app_message_stats": [{"_id": "mine:2026-01-01", "app_id": "mine"}],
         "invitation_requests": [
             {"_id": "ir", "user_id": uid, "nickname": NICK, "requested_by": other}
         ],
