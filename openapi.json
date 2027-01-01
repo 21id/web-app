@@ -18645,7 +18645,7 @@
     "/api/v1/ai/chat/completions": {
       "post": {
         "summary": "Completions",
-        "description": "OpenAI's chat completions for the signed-in student of a mini-app.",
+        "description": "OpenAI's chat completions, for the server of an app hosted elsewhere.",
         "operationId": "completions_api_v1_ai_chat_completions_post",
         "requestBody": {
           "content": {
@@ -18791,7 +18791,170 @@
             "description": "`unauthenticated` or `invalid_session`"
           },
           "403": {
-            "description": "`insufficient_scope`, `model_not_allowed`, `ai_disabled`, `sandbox` or `app_inactive`"
+            "description": "`server_only`, `not_a_student`, `insufficient_scope`, `model_not_allowed`, `ai_disabled`, `sandbox` or `app_inactive`"
+          },
+          "413": {
+            "description": "`request_too_large`"
+          },
+          "429": {
+            "description": "`student_limit`, `app_budget`, `ai_budget` or `rate_limited`, with Retry-After"
+          },
+          "503": {
+            "description": "`ai_unavailable`"
+          }
+        }
+      }
+    },
+    "/api/internal/mini/ai/chat/completions": {
+      "post": {
+        "summary": "Hosted Completions",
+        "description": "The same for a hosted app, asked by the host on its behalf.",
+        "operationId": "hosted_completions_api_internal_mini_ai_chat_completions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "model": {
+                    "type": "string",
+                    "enum": [
+                      "21id-fast",
+                      "21id-smart"
+                    ]
+                  },
+                  "messages": {
+                    "items": {
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "stream": {
+                    "type": "boolean"
+                  },
+                  "max_tokens": {
+                    "type": "integer",
+                    "maximum": 4096.0,
+                    "minimum": 1.0,
+                    "default": 1024
+                  },
+                  "temperature": {
+                    "type": "number"
+                  },
+                  "stop": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    ]
+                  },
+                  "tools": {
+                    "items": {
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "tool_choice": {},
+                  "response_format": {
+                    "type": "object"
+                  }
+                },
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "model",
+                  "messages"
+                ]
+              },
+              "example": {
+                "model": "21id-fast",
+                "messages": [
+                  {
+                    "role": "user",
+                    "content": "Say hello"
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "As `/api/v1/ai/chat/completions`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "object": {
+                      "type": "string"
+                    },
+                    "created": {
+                      "type": "integer"
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "choices": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "usage": {
+                      "type": "object"
+                    }
+                  },
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "object",
+                    "created",
+                    "model",
+                    "choices",
+                    "usage"
+                  ]
+                },
+                "example": {
+                  "id": "chatcmpl-5f0c",
+                  "object": "chat.completion",
+                  "created": 1798761600,
+                  "model": "21id-fast",
+                  "choices": [
+                    {
+                      "index": 0,
+                      "message": {
+                        "role": "assistant",
+                        "content": "Hello!"
+                      },
+                      "finish_reason": "stop"
+                    }
+                  ],
+                  "usage": {
+                    "prompt_tokens": 9,
+                    "completion_tokens": 3,
+                    "total_tokens": 12
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`unsupported_parameter` or `invalid_request`"
+          },
+          "401": {
+            "description": "`unauthenticated` or `invalid_session`"
+          },
+          "403": {
+            "description": "`server_only`, `not_a_student`, `insufficient_scope`, `model_not_allowed`, `ai_disabled`, `sandbox` or `app_inactive`"
           },
           "413": {
             "description": "`request_too_large`"
@@ -18854,7 +19017,70 @@
             "description": "`unauthenticated` or `invalid_session`"
           },
           "403": {
-            "description": "`insufficient_scope`, `model_not_allowed`, `ai_disabled`, `sandbox` or `app_inactive`"
+            "description": "`server_only`, `not_a_student`, `insufficient_scope`, `model_not_allowed`, `ai_disabled`, `sandbox` or `app_inactive`"
+          },
+          "413": {
+            "description": "`request_too_large`"
+          },
+          "429": {
+            "description": "`student_limit`, `app_budget`, `ai_budget` or `rate_limited`, with Retry-After"
+          },
+          "503": {
+            "description": "`ai_unavailable`"
+          }
+        }
+      }
+    },
+    "/api/internal/mini/ai/models": {
+      "get": {
+        "summary": "Hosted Models",
+        "description": "The same for a hosted app, asked by the host on its behalf.",
+        "operationId": "hosted_models_api_internal_mini_ai_models_get",
+        "responses": {
+          "200": {
+            "description": "Models this app may use",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "object": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object",
+                  "required": [
+                    "object",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "object": "list",
+                  "data": [
+                    {
+                      "id": "21id-fast",
+                      "object": "model",
+                      "created": 0,
+                      "owned_by": "21id"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`unsupported_parameter` or `invalid_request`"
+          },
+          "401": {
+            "description": "`unauthenticated` or `invalid_session`"
+          },
+          "403": {
+            "description": "`server_only`, `not_a_student`, `insufficient_scope`, `model_not_allowed`, `ai_disabled`, `sandbox` or `app_inactive`"
           },
           "413": {
             "description": "`request_too_large`"

@@ -71,8 +71,12 @@ Requests to `/api/v1` may name a date with `21ID-Version: YYYY-MM-DD`; an unknow
 ## AI API
 
 `POST /api/v1/ai/chat/completions` and `GET /api/v1/ai/models` speak the OpenAI format and need
-`Authorization: Bearer <app session>` of a student who allowed `ai:use`. Hosted apps reach them through
-their host (`TWENTYONE_AI_URL`), because containers cannot open our public address. web-app calls the
+`Authorization: Bearer <app session>` of a student who allowed `ai:use`, plus proof that the app's
+server is asking, because the browser holds the session too. An app hosted elsewhere sends its live
+server API key in `X-21ID-App-Key`; a hosted app is refused there (`403 server_only`). Hosted apps go
+through their host (`TWENTYONE_AI_URL`), which calls `/api/internal/mini/ai/` with the runtime token,
+the app id of the container and the session. Staff accounts are refused (`403 not_a_student`).
+web-app calls the
 Anthropic Messages API (version 2026-10-21).
 
 - Supported: `messages`, `stream`, `max_tokens` (up to 4096), `stop`, `tools`, `tool_choice`,
@@ -84,7 +88,7 @@ Anthropic Messages API (version 2026-10-21).
   answer is read to its end to learn the real use. A request that breaks counts its real input and all the
   output it could have had. What a stopped process leaves open counts in full after 5 minutes.
 - A day and a month are counted in UTC. Requests that cost nothing do not count for the student.
-- At once: 8 requests per app, 2 per student, 24 per process; 120 a minute per app (`429 rate_limited`).
+- At once: 8 requests per app, 2 per student, 24 per process; 10 a minute per student and app, counted before the 120 a minute per app (`429 rate_limited`).
 - Stored: `ai_usage` (app, student, model, tokens, cost, status; 90 days), `ai_days` (counts of a day)
   and `ai_totals` (per app and for all, per month). Never a prompt, an answer, a tool argument or an image.
 
