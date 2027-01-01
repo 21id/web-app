@@ -1,0 +1,11 @@
+[Unit]
+Description=21ID backup
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/21id-backup/backup.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=2h

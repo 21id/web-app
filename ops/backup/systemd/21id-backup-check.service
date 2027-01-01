@@ -1,0 +1,7 @@
+[Unit]
+Description=Alert when the 21ID backup is missing
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/21id-backup/check.sh

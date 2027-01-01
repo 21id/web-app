@@ -1,0 +1,9 @@
+[Unit]
+Description=Look for a missing 21ID backup twice a day
+
+[Timer]
+OnCalendar=*-*-* 04,13:00:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
