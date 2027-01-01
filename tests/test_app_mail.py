@@ -39,6 +39,7 @@ class Mail:
 
     def __init__(self, world, monkeypatch):
         self.world, self.sent, self.failures = world, [], []
+        self.logins, self.login_failures = 0, []
         outer = self
 
         class Wire(smtplib.SMTP):
@@ -52,7 +53,9 @@ class Mail:
                 pass
 
             def login(self, user, password):
-                pass
+                outer.logins += 1
+                if outer.login_failures:
+                    raise outer.login_failures.pop(0)
 
             def sendmail(self, sender, to, message, *_):
                 if outer.failures:
@@ -109,7 +112,10 @@ class Mail:
     def run(self):
         """Send what is due; the messages sent by this call, parsed."""
         before = len(self.sent)
-        while app_mail.run_one(app.state):
+        try:
+            while app_mail.run_one(app.state):
+                pass
+        except app_mail.ServerAway:
             pass
         return [
             email.message_from_bytes(raw, policy=email.policy.default)
@@ -446,7 +452,10 @@ def due(world):
 
 def test_a_mail_survives_a_server_that_is_away(world, mail, caplog):
     mail.status()
-    mail.failures = [ConnectionRefusedError(GUEST), smtplib.SMTPServerDisconnected()]
+    mail.failures = [
+        smtplib.SMTPDataError(451, GUEST.encode()),
+        smtplib.SMTPRecipientsRefused({GUEST: (450, b"later")}),
+    ]
     assert mail.run() == []
     assert world.db.app_mail_queue.find_one()["status"] == "queued"
     due(world)
@@ -690,10 +699,10 @@ def test_a_day_without_a_mail_server_loses_nothing(world, mail, monkeypatch):
         assert mail.run() == []
         item = world.db.app_mail_queue.find_one()
         assert item["status"] == "queued"
-        clock[0] = item["next_attempt_at"]
+        clock[0] += timedelta(seconds=app_mail.LONGEST_AWAY)
     assert mail.status() == "queued"
     mail.failures = []
-    assert clock[0] - until <= app_mail.LONGEST_WAIT
+    assert clock[0] - until <= timedelta(seconds=app_mail.LONGEST_AWAY)
     assert len(mail.run()) == 1
 
 
@@ -704,3 +713,90 @@ def test_a_server_that_never_returns_ends_the_tries(world, mail):
     mail.failures = [ConnectionRefusedError()]
     mail.run()
     assert world.db.app_mail_queue.find_one()["status"] == "failed"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        smtplib.SMTPDataError(554, b"rejected " + GUEST.encode()),
+        smtplib.SMTPSenderRefused(553, b"not yours", "no-reply@21id.uz"),
+    ],
+)
+def test_a_permanent_refusal_is_final_and_the_next_mail_goes(world, mail, error):
+    mail.status()
+    mail.status(to="good@example.org")
+    mail.failures = [error]
+    assert [m["To"] for m in mail.run()] == ["good@example.org"]
+    states = sorted(row["status"] for row in world.db.app_mail_queue.find())
+    assert states == ["failed", "sent"]
+
+
+def test_a_temporary_refusal_waits_alone(world, mail):
+    mail.status()
+    mail.status(to="good@example.org")
+    mail.failures = [smtplib.SMTPDataError(451, b"later")]
+    assert [m["To"] for m in mail.run()] == ["good@example.org"]
+    due(world)
+    assert len(mail.run()) == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        smtplib.SMTPAuthenticationError(535, b"bad " + GUEST.encode()),
+        ConnectionRefusedError(GUEST),
+        TimeoutError(),
+        smtplib.SMTPServerDisconnected(GUEST),
+        smtplib.SMTPConnectError(554, b"no"),
+        smtplib.SMTPDataError(421, b"closing"),
+    ],
+)
+def test_a_server_that_is_away_is_asked_once(world, mail, error, caplog):
+    for number in range(4):
+        mail.status(to=f"g{number}@example.org")
+    mail.login_failures = [error]
+    with pytest.raises(app_mail.ServerAway):
+        while app_mail.run_one(app.state):
+            pass
+    assert mail.logins == 1 and not mail.sent
+    rows = list(world.db.app_mail_queue.find())
+    assert {row["status"] for row in rows} == {"queued"}
+    # It is not the mail's fault: nothing counts against it, and all go at once later.
+    assert {row["attempts"] for row in rows} == {0}
+    assert len(mail.run()) == 4
+    assert GUEST not in caplog.text
+
+
+def test_one_mail_that_breaks_the_connection_does_not_stay_first(world, mail):
+    mail.status()
+    mail.status(to="good@example.org")
+    mail.failures = [smtplib.SMTPServerDisconnected()]
+    assert mail.run() == []
+    assert [m["To"] for m in mail.run()] == ["good@example.org", GUEST]
+
+
+def test_the_worker_waits_longer_each_time_and_says_it_once(mail, monkeypatch, caplog):
+    mail.status()
+    mail.login_failures = [smtplib.SMTPAuthenticationError(535, b"x")] * 6
+    waits = []
+
+    async def scenario():
+        stopped = asyncio.Event()
+
+        async def wait_for(waiting, timeout):
+            waiting.close()
+            waits.append(timeout)
+            if len(waits) == 8:
+                stopped.set()
+            raise TimeoutError
+
+        monkeypatch.setattr(app_mail.asyncio, "wait_for", wait_for)
+        await app_mail.loop(app.state, stopped)
+
+    caplog.set_level("WARNING", logger="web21.app_mail")
+    asyncio.run(scenario())
+    minutes = [300, 600, 1200, 2400, 3600, 3600]
+    assert waits == [*minutes, app_mail.PAUSE, app_mail.PAUSE]
+    assert mail.logins == 7 and len(mail.sent) == 1
+    lines = [r for r in caplog.records if r.name == "web21.app_mail"]
+    assert len(lines) == 6 and "SMTPAuthenticationError" in lines[0].getMessage()

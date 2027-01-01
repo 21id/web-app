@@ -63,15 +63,18 @@ MAX_ATTEMPTS = 8
 GIVE_UP = timedelta(days=3)
 LONGEST_WAIT = timedelta(minutes=30)
 PAUSE = 5
+# Seconds without any try while the server is away. The same account sends the sign-in
+# codes: repeated refusals must not lock it.
+FIRST_AWAY, LONGEST_AWAY = 300, 3600
 CLEANUP_EVERY = 600
 UNAUTHORIZED = 13
 SUBJECT = 150
-# Line breaks, controls and direction marks: nothing a title needs.
 # Domains of one Yandex mailbox.
 YANDEX = re.compile(
     r"ya\.ru|yandex\.(?:ru|com|by|kz|uz|ua|az|ee|fr|kg|lt|lv|md|pl|tj|tm"
     r"|com\.(?:am|ge|tr)|co\.il)"
 )
+# Line breaks, controls and direction marks: nothing a title needs.
 UNPRINTED = frozenset(("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"))
 ADDRESS = re.compile(
     r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*"
@@ -689,34 +692,60 @@ def letter(state, mail):
     return compose(state.settings, row, mail, email, app, inviter)
 
 
+class ServerAway(Exception):
+    """No mail can go now; the message is the name of the error."""
+
+
+def answers(error):
+    """The codes the server gave for this mail; none when the server is the problem."""
+    if isinstance(error, smtplib.SMTPRecipientsRefused):
+        codes = [code for code, _ in error.recipients.values()]
+    elif isinstance(error, (smtplib.SMTPDataError, smtplib.SMTPSenderRefused)):
+        codes = [error.smtp_code]
+    else:
+        return []
+    # 421: the server is closing, whatever the mail.
+    return [] if 421 in codes else codes
+
+
 def run_one(state):
-    """Send the next mail that is due; False when there is none."""
+    """Handle the next mail that is due: "sent", "done" without a mail server's yes, or
+    None when there is none. Raises `ServerAway` when trying others is no use."""
     db = state.db
     if not ready(state.settings) or not (mail := claim(db)):
-        return False
+        return None
     try:
         message = letter(state, mail)
         if message is None:
             finish(db, mail, "skipped")
-            return True
+            return "done"
         transmit(state.settings, message)
     except PyMongoError:
         raise
     except (OSError, smtplib.SMTPException) as error:
-        # Never the error's own text: a mail server repeats the address in it.
-        refused = isinstance(error, smtplib.SMTPRecipientsRefused) and all(
-            code >= 500 for code, _ in error.recipients.values()
-        )
-        try_again(db, mail, error, refused or now() - mail["created_at"] > GIVE_UP)
+        over = now() - mail["created_at"] > GIVE_UP
+        if codes := answers(error):
+            try_again(db, mail, error, over or min(codes) >= 500)
+            return "done"
+        if over:
+            finish(db, mail, "failed")
+        else:
+            # Behind the others, and not counted: this was no try of the mail.
+            db.app_mail_queue.update_one(
+                {"_id": mail["_id"]},
+                {"$set": {"next_attempt_at": now()}, "$inc": {"attempts": -1}},
+            )
+        raise ServerAway(type(error).__name__) from None
     except Exception as error:
         # One letter that cannot be written must not hold up the others.
         try_again(db, mail, error, mail["attempts"] >= MAX_ATTEMPTS)
-    else:
-        finish(db, mail, "sent")
-    return True
+        return "done"
+    finish(db, mail, "sent")
+    return "sent"
 
 
 def try_again(db, mail, error, over):
+    # Never the error's own text: a mail server repeats the address in it.
     log.warning("An app mail failed: %s", type(error).__name__)
     if over:
         finish(db, mail, "failed")
@@ -747,18 +776,26 @@ def cleanup(db):
 
 
 async def loop(state, stopped):
-    cleaned = float("-inf")
+    cleaned, away = float("-inf"), 0
     while not stopped.is_set():
+        pause = PAUSE
         try:
             if time.monotonic() - cleaned > CLEANUP_EVERY:
                 cleaned = time.monotonic()
                 await asyncio.to_thread(cleanup, state.db)
-            while not stopped.is_set() and await asyncio.to_thread(run_one, state):
-                pass
+            while not stopped.is_set() and (
+                result := await asyncio.to_thread(run_one, state)
+            ):
+                if result == "sent":
+                    away = 0
+        except ServerAway as error:
+            pause = min(FIRST_AWAY * 2**away, LONGEST_AWAY)
+            away += 1
+            log.warning("No mail server (%s); next try in %d min", error, pause // 60)
         except Exception:
             log.exception("The mail worker failed")
         try:
-            await asyncio.wait_for(stopped.wait(), timeout=PAUSE)
+            await asyncio.wait_for(stopped.wait(), timeout=pause)
         except TimeoutError:
             pass
 
