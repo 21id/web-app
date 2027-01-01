@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     s3_region: str
     s3_bucket: str
     # Private bucket of files that apps keep; same provider and credentials.
-    app_files_bucket: str = "miniapps-files"
+    app_files_bucket: str = "miniapp-files"
     auth_internal: str = "http://auth-api:8000"
     community_link_origin: str = "https://community.21id.uz"
     docs_origin: str = "https://docs.21id.uz"

@@ -48,7 +48,7 @@ If the whole server is down, nobody on it can send a message. For that set `HEAR
 
    Keep `21id-backup.key` in a password manager and one more copy offline. **Without it no backup can be opened**, and it must never be on the server.
 
-2. **Storage.** Create a private bucket only for backups, for example `21id-backups`, and a key of its own with list, write and delete on `21id/`. Do not use `miniapps-files` or the photo bucket, and do not give the web-app's key access. Better still, use another provider or account than the photos, so that one lost account does not take both. If the bucket can expire files by itself, give the key no delete right and set `PRUNE=0`: then a stolen server cannot remove backups.
+2. **Storage.** Create a private bucket only for backups, for example `21id-backups`, and a key of its own with list, write and delete on `21id/`. Do not use `miniapp-files` or the photo bucket, and do not give the web-app's key access. Better still, use another provider or account than the photos, so that one lost account does not take both. If the bucket can expire files by itself, give the key no delete right and set `PRUNE=0`: then a stolen server cannot remove backups.
 
 3. **On the server, as root.** Copy `ops/backup` to `/opt/21id-backup`, then:
 

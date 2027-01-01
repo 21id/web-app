@@ -48,6 +48,8 @@ PART_SIZE = 16 * MB
 MAX_LINK = 3600
 # A large upload may still be running when its address expires.
 GRACE = timedelta(hours=1)
+# A temporary object this old has no working address and no check under way.
+STALE_AFTER = timedelta(seconds=MAX_LINK) + 2 * GRACE
 RETIRED_FOR = timedelta(days=30)
 PAGE = 100
 
@@ -64,7 +66,6 @@ def indexes_sync(db):
     db.app_files.create_index("user_id", sparse=True)
     db.app_file_uploads.create_index("reservation_expires")
     db.app_file_uploads.create_index("app_id")
-    db.app_file_garbage.create_index("at")
 
 
 async def indexes(db):
@@ -240,13 +241,13 @@ def release(db, app_id, size):
     )
 
 
-def discard(state, app_id, key, until=None):
-    """Delete an object. While its upload address still works it could come back."""
+def discard(state, key):
     storage(state).delete_object(Bucket=bucket(state), Key=key)
-    if until and until > now():
-        state.db.app_file_garbage.update_one(
-            {"_id": key}, {"$set": {"app_id": app_id, "at": until}}, upsert=True
-        )
+
+
+def final_key(key):
+    """Where a checked copy lives. No upload address is ever signed for it."""
+    return "apps/" + key.removeprefix("tmp/")
 
 
 def abort(state, upload):
@@ -260,7 +261,13 @@ def abort(state, upload):
         except ClientError as error:
             if error.response["Error"]["Code"] != "NoSuchUpload":
                 raise
-    discard(state, upload["app_id"], upload["key"], upload["url_expires"])
+    discard(state, upload["key"])
+    copy = final_key(upload["key"])
+    # A check that died after publishing left the copy in use, and its quota too.
+    if db.app_files.find_one({"key": copy}, {"_id": 1}):
+        db.app_file_uploads.delete_one({"_id": upload["_id"]})
+        return
+    discard(state, copy)
     if db.app_file_uploads.delete_one({"_id": upload["_id"]}).deleted_count:
         release(db, upload["app_id"], upload["size"])
 
@@ -314,7 +321,7 @@ def upload(state, app_id, payload: Upload):
     uid = owner_of_file(db, app_id, payload.user_id) if payload.user_id else None
     reserve(db, app_id, payload.size)
     upload_id = str(uuid4())
-    key = f"apps/{app_id}/{uuid4().hex}"
+    key = f"tmp/{app_id}/{uuid4().hex}"
     stamp = now()
     multipart = payload.size > MULTIPART_ABOVE
     age = MAX_LINK if multipart else payload.max_age
@@ -413,12 +420,17 @@ def not_arrived():
 
 
 def checked(state, row):
-    """The stored object, or why it is not the one that was announced."""
+    """Copy the upload out of the address's reach, then check that the copy is the one
+    that was announced."""
     client, name = storage(state), bucket(state)
     if row.get("multipart") and not join_parts(state, row):
         raise not_arrived()
+    key = final_key(row["key"])
     try:
-        head = client.head_object(Bucket=name, Key=row["key"])
+        client.copy_object(
+            Bucket=name, Key=key, CopySource={"Bucket": name, "Key": row["key"]}
+        )
+        head = client.head_object(Bucket=name, Key=key)
     except ClientError as error:
         if error.response["Error"]["Code"] in ("404", "NoSuchKey", "NotFound"):
             raise not_arrived() from None
@@ -427,7 +439,7 @@ def checked(state, row):
         return False
     if row["sha256"]:
         digest = hashlib.sha256()
-        body = client.get_object(Bucket=name, Key=row["key"])["Body"]
+        body = client.get_object(Bucket=name, Key=key)["Body"]
         while chunk := body.read(MB):
             digest.update(chunk)
         return digest.hexdigest() == row["sha256"]
@@ -468,7 +480,8 @@ def complete(state, app_id, payload: Complete):
             "_id": f"{app_id}/{row['path']}",
             "app_id": app_id,
             "upload_id": upload_id,
-            **{k: row[k] for k in ("path", "key", "size", "type", "url_expires")},
+            **{k: row[k] for k in ("path", "size", "type")},
+            "key": final_key(row["key"]),
             **({"user_id": row["user_id"]} if "user_id" in row else {}),
             "updated_at": now(),
         }
@@ -479,7 +492,8 @@ def complete(state, app_id, payload: Complete):
         finished = True
         if old:
             release(db, app_id, old["size"])
-            discard(state, app_id, old["key"], old["url_expires"])
+            discard(state, old["key"])
+        discard(state, row["key"])
         return file_view(stored)
     except BotoCoreError, ClientError:
         raise unavailable() from None
@@ -553,7 +567,7 @@ def info(state, app_id, payload: OnePath):
 
 def forget(state, row):
     """The object goes first: a failure leaves a row to try again."""
-    discard(state, row["app_id"], row["key"], row["url_expires"])
+    discard(state, row["key"])
     if state.db.app_files.delete_one(
         {"_id": row["_id"], "key": row["key"]}
     ).deleted_count:
@@ -609,24 +623,40 @@ def retire(db, app_id):
         )
 
 
+def listed(state, operation, field, prefix):
+    pages = storage(state).get_paginator(operation)
+    for found in pages.paginate(Bucket=bucket(state), Prefix=prefix):
+        yield from found.get(field, [])
+
+
+def sweep(state):
+    """The bucket has no lifecycle rule, so temporary objects and unfinished parts
+    are removed here, once no upload address or check can still need them."""
+    before = now() - STALE_AFTER
+    for item in listed(state, "list_objects_v2", "Contents", "tmp/"):
+        if item["LastModified"] < before:
+            discard(state, item["Key"])
+    for item in listed(state, "list_multipart_uploads", "Uploads", "tmp/"):
+        if item["Initiated"] < before:
+            storage(state).abort_multipart_upload(
+                Bucket=bucket(state), Key=item["Key"], UploadId=item["UploadId"]
+            )
+
+
 def erase_folder(state, app_id):
     db = state.db
     for row in list(db.app_file_uploads.find({"app_id": app_id})):
         abort(state, row)
-    client, name = storage(state), bucket(state)
-    for found in client.get_paginator("list_objects_v2").paginate(
-        Bucket=name, Prefix=f"apps/{app_id}/"
-    ):
-        for item in found.get("Contents", []):
-            client.delete_object(Bucket=name, Key=item["Key"])
-    for table in ("app_files", "app_file_garbage"):
-        db[table].delete_many({"app_id": app_id})
+    for prefix in (f"apps/{app_id}/", f"tmp/{app_id}/"):
+        for item in listed(state, "list_objects_v2", "Contents", prefix):
+            discard(state, item["Key"])
+    db.app_files.delete_many({"app_id": app_id})
     db.app_file_apps.delete_one({"_id": app_id})
     db.app_file_retired.delete_one({"_id": app_id})
 
 
 def cleanup(state):
-    """Expired reservations, objects that could have come back and deleted apps."""
+    """Expired reservations, leftovers of uploads and deleted apps."""
     db = state.db
     stamp = now()
     for row in list(
@@ -636,9 +666,8 @@ def cleanup(state):
         claimed = row.get("claimed_at")
         if not claimed or claimed < stamp - GRACE:
             abort(state, row)
-    for row in list(db.app_file_garbage.find({"at": {"$lt": stamp}}).limit(100)):
-        storage(state).delete_object(Bucket=bucket(state), Key=row["_id"])
-        db.app_file_garbage.delete_one({"_id": row["_id"]})
+    if getattr(state.settings, "app_files_bucket", ""):
+        sweep(state)
     for row in list(db.app_file_retired.find({"delete_at": {"$lt": stamp}}).limit(5)):
         erase_folder(state, row["_id"])
 
