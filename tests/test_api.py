@@ -416,7 +416,7 @@ def test_face_requires_local_verifier_and_fresh_proof(demo, monkeypatch):
     start = demo.post("/api/face/start", json=body)
     assert start.status_code == 200
     capture = {
-        "data": {"id": start.json()["id"]},
+        "data": {"id": start.json()["id"], "times": "0"},
         "files": {"frames": ("a.jpg", b"capture", "image/jpeg")},
     }
     assert demo.post("/api/face/finish", **capture).status_code == 200
@@ -424,12 +424,14 @@ def test_face_requires_local_verifier_and_fresh_proof(demo, monkeypatch):
     assert demo.get("/api/me").json()["face_enrolled"]
     assert demo.post("/api/face/start", json=body).status_code == 428
     body["enroll"] = False
+    # A face alone signs in only on a known browser; a Mini App launch does not make one.
+    monkeypatch.setattr("web21.face.known_device", lambda *args: True)
     login = demo.post("/api/face/start", json=body)
     assert login.status_code == 200
-    capture["data"] = {"id": login.json()["id"]}
+    capture["data"] = {"id": login.json()["id"], "times": "0"}
     assert demo.post("/api/face/finish", **capture).status_code == 403
     login = demo.post("/api/face/start", json=body)
-    capture["data"] = {"id": login.json()["id"]}
+    capture["data"] = {"id": login.json()["id"], "times": "0"}
     capture["files"] = {"frames": ("a.jpg", b"new capture", "image/jpeg")}
     assert demo.post("/api/face/finish", **capture).status_code == 200
     assert demo.delete("/api/face").is_success
@@ -439,6 +441,8 @@ def test_face_rate_limit_preserves_enrollment_proof(demo, monkeypatch):
     from web21 import face, face_engine
 
     demo.post("/api/login", json=signed(True))
+    # These tests are about the match; a browser the account does not know has its own.
+    monkeypatch.setattr("web21.face.known_device", lambda *args: True)
     monkeypatch.setattr(face_engine, "available", lambda cfg: True)
     body = {"nickname": "student", "consent": True, "enroll": True}
 
@@ -455,6 +459,8 @@ def test_face_revocation_invalidates_inflight_enrollment(demo, monkeypatch):
     from web21 import face_engine
 
     demo.post("/api/login", json=signed(True))
+    # These tests are about the match; a browser the account does not know has its own.
+    monkeypatch.setattr("web21.face.known_device", lambda *args: True)
     monkeypatch.setattr(face_engine, "available", lambda cfg: True)
     monkeypatch.setattr(face_engine, "encrypt", lambda cfg, value: "encrypted")
     app.state.settings.face_encryption_key = "test-key"
@@ -469,7 +475,7 @@ def test_face_revocation_invalidates_inflight_enrollment(demo, monkeypatch):
     monkeypatch.setattr(face_engine, "inspect", inspect)
     response = demo.post(
         "/api/face/finish",
-        data={"id": start["id"]},
+        data={"id": start["id"], "times": "0"},
         files={"frames": ("a.jpg", b"video", "image/jpeg")},
     )
     assert response.status_code == 410
@@ -517,7 +523,9 @@ def test_sandbox(demo, catalog):
     assert demo.post("/api/test/userinfo", headers=old).status_code == 401
     info = demo.post("/api/test/userinfo", headers=new).json()
     assert (
-        info["sandbox"] and info["login"] == "testuser" and "personal_email" not in info
+        info["sandbox"]
+        and info["login"] == "teststudent"
+        and "personal_email" not in info
     )
     app.state.db.user.insert_one(
         dict(nickname="peer", telegram_id=999, is_verified=True)
@@ -645,6 +653,8 @@ def _enrolled_face(demo, monkeypatch):
     from web21 import face_engine
 
     demo.post("/api/login", json=signed(True))
+    # These tests are about the match; a browser the account does not know has its own.
+    monkeypatch.setattr("web21.face.known_device", lambda *args: True)
     monkeypatch.setattr(face_engine, "available", lambda cfg: True)
     monkeypatch.setattr(face_engine, "inspect", lambda *args: [1.0, 0.0])
     monkeypatch.setattr(face_engine, "encrypt", lambda cfg, value: "encrypted")
@@ -658,7 +668,9 @@ def _enrolled_face(demo, monkeypatch):
     files = {"frames": ("a.jpg", b"enroll", "image/jpeg")}
     assert (
         demo.post(
-            "/api/face/finish", data={"id": start.json()["id"]}, files=files
+            "/api/face/finish",
+            data={"id": start.json()["id"], "times": "0"},
+            files=files,
         ).status_code
         == 200
     )
@@ -672,90 +684,9 @@ def _face_login(browser, payload=b"login"):
     assert start.status_code == 200
     return browser.post(
         "/api/face/finish",
-        data={"id": start.json()["id"]},
+        data={"id": start.json()["id"], "times": "0"},
         files={"frames": ("a.jpg", payload, "image/jpeg")},
     )
-
-
-def test_face_match_alone_never_signs_in(demo, monkeypatch):
-    _enrolled_face(demo, monkeypatch)
-    app.state.settings.face_email_code = True
-    browser = TestClient(app, base_url="https://test", headers={"X-21ID": "1"})
-    result = _face_login(browser).json()
-    assert result["status"] == "second_factor" and result["demo_code"]
-    assert browser.get("/api/me").status_code == 401
-    assert (
-        browser.post("/api/email/status", json={"id": result["id"]}).status_code == 410
-    )
-    # a face row cannot be finished through the plain email endpoint
-    assert (
-        browser.post(
-            "/api/email/verify", json={"id": result["id"], "code": result["demo_code"]}
-        ).status_code
-        == 400
-    )
-    assert browser.get("/api/me").status_code == 401
-    wrong = "000000" if result["demo_code"] != "000000" else "111111"
-    assert (
-        browser.post(
-            "/api/face/verify", json={"id": result["id"], "code": wrong}
-        ).status_code
-        == 400
-    )
-    # the code is bound to the browser that did the face match
-    other = TestClient(app, base_url="https://test", headers={"X-21ID": "1"})
-    assert (
-        other.post(
-            "/api/face/verify", json={"id": result["id"], "code": result["demo_code"]}
-        ).status_code
-        == 400
-    )
-    ok = browser.post(
-        "/api/face/verify", json={"id": result["id"], "code": result["demo_code"]}
-    )
-    assert ok.json() == {"status": "ready"}
-    assert browser.get("/api/me").status_code == 200
-    assert (
-        browser.post(
-            "/api/face/verify", json={"id": result["id"], "code": result["demo_code"]}
-        ).status_code
-        == 400
-    )
-
-
-def test_face_second_factor_attempts_are_limited(demo, monkeypatch):
-    _enrolled_face(demo, monkeypatch)
-    app.state.settings.face_email_code = True
-    browser = TestClient(app, base_url="https://test", headers={"X-21ID": "1"})
-    result = _face_login(browser, b"limits").json()
-    wrong = "000000" if result["demo_code"] != "000000" else "111111"
-    for _ in range(5):
-        assert (
-            browser.post(
-                "/api/face/verify", json={"id": result["id"], "code": wrong}
-            ).status_code
-            == 400
-        )
-    assert (
-        browser.post(
-            "/api/face/verify", json={"id": result["id"], "code": result["demo_code"]}
-        ).status_code
-        == 400
-    )
-    assert browser.get("/api/me").status_code == 401
-
-
-def test_face_sign_in_fails_closed_without_school_email(demo, monkeypatch):
-    _enrolled_face(demo, monkeypatch)
-    app.state.settings.face_email_code = True
-    app.state.synthetic_demo = False
-    browser = TestClient(app, base_url="https://test", headers={"X-21ID": "1"})
-    start = browser.post(
-        "/api/face/start",
-        json={"nickname": "student", "consent": True, "enroll": False},
-    )
-    assert start.status_code == 503
-    assert browser.get("/api/me").status_code == 401
 
 
 def test_an_intensive_student_card_carries_no_wave_number():

@@ -9,7 +9,7 @@ from web21 import api_schemas as shape
 from web21 import campuses_public, developers
 from web21.campuses_public import Campuses
 from web21.main import app
-from web21.sessions import now
+from web21.sessions import now, record_confirmation
 
 from .test_api import catalog as catalog
 from .test_api import client as client
@@ -164,6 +164,8 @@ def test_console_answers(world, monkeypatch):
         ext={"auth_time": int(now().timestamp())},
     )
     world.token("old", {"client_id": "21id-docs"}, "apps:manage", user=world.developer)
+    # The tap in Telegram that keys and secrets take.
+    record_confirmation(world.db, "token:21id-docs", world.developer, "keys")
 
     def call(method, path, status=200, model=None, token="docs", **kwargs):
         response = world.client.request(

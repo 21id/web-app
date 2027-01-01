@@ -388,6 +388,46 @@ class MessageLimits(Shape):
     used_today: int = Field(description="Messages of this app today")
 
 
+# Device apps
+
+
+class DeviceSubmitted(Shape):
+    number: int = Field(description="Number of the device release")
+    status: str = Field(description="`pending` until an administrator decides")
+
+
+class DeviceRelease(Shape):
+    number: int
+    entry: str = Field(description="Path of the app that answers terminals")
+    kinds: list[str]
+    public: bool = Field(description="Opens without sign-in")
+    doors: bool = Field(description="Asks for face recognition at doors")
+    config: dict = Field(description="JSON Schema of the configuration")
+    note: str
+    status: str = Field(description="pending, approved, rejected or withdrawn")
+    reason: str | None = None
+    submitted_at: datetime
+    decided_at: datetime | None = None
+    hosting_version: int | None = None
+
+
+class DeviceAssigned(Shape):
+    terminal_id: str | None = Field(description="Null for a campus or location")
+    name: str
+    release: int
+    config: dict
+
+
+class DeviceReleases(Shape):
+    items: list[DeviceRelease]
+    assigned: list[DeviceAssigned]
+
+
+class DeviceRolledBack(Shape):
+    number: int = Field(description="Release the terminals now use")
+    moved: int = Field(description="Assignments that changed")
+
+
 # Examples. Every value is synthetic.
 
 STUDENT_ID = "0123456789abcdef01234567"
@@ -611,6 +651,29 @@ EXAMPLES: dict[type[Shape], dict] = {
     Keys: {"items": [_KEY]},
     NewKeyView: {**_KEY, "key": "21key_test_AbC123-example"},
     NoticeTemplate: _TEMPLATE,
+    DeviceSubmitted: {"number": 2, "status": "pending"},
+    DeviceReleases: {
+        "items": [
+            {
+                "number": 1,
+                "entry": "/api/device",
+                "kinds": ["panel-480"],
+                "public": True,
+                "doors": False,
+                "config": {"type": "object"},
+                "note": "",
+                "status": "approved",
+                "reason": "",
+                "submitted_at": WHEN,
+                "decided_at": LATER,
+                "hosting_version": 3,
+            }
+        ],
+        "assigned": [
+            {"terminal_id": ROW_ID, "name": "Hall", "release": 1, "config": {}}
+        ],
+    },
+    DeviceRolledBack: {"number": 1, "moved": 2},
     MessageLimits: {
         "limits": {"per_sender": 10, "per_app": 100, "per_recipient": 3},
         "used_today": 4,

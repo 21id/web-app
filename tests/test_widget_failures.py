@@ -123,7 +123,6 @@ def test_administrators_give_a_reason_to_reject_or_hide_and_can_restore(w):
 
 def test_the_marketplace_survives_an_unreachable_permission_catalog(w, monkeypatch):
     w.live()
-    monkeypatch.setattr(widgets, "_catalogs", {})
 
     def down(state, lang):
         raise HTTPException(503, "down")

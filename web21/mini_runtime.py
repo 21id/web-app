@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 from urllib.parse import urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -25,8 +25,10 @@ from pydantic import (
 from redis.exceptions import RedisError
 
 from . import (
+    app_files,
     compatibility,
     delegated_messages,
+    device_apps,
     directory,
     mini_apps,
     mini_launch,
@@ -38,11 +40,11 @@ from . import (
     widget_state,
 )
 from .administration import global_role
-from .developers import DOCS_FRESH, Problem
+from .developers import DOCS_FRESH, Problem, require_confirmed
 from .onboarding import digest
-from .platform_auth import introspect, require_manager, scopes_of
+from .platform_auth import holder_of, introspect, require_manager, scopes_of
 from .platform_auth import student as find_student
-from .sessions import now
+from .sessions import TERMINAL_IDLE, now
 
 SESSION = timedelta(hours=12)
 GLOBAL_PER_SECOND = 3
@@ -248,10 +250,20 @@ def resolve_session(state, row, raw):
     mode = mini_apps.availability(db, row, user["_id"])
     if not mode:
         raise ended
+    if record["via"] == "terminal" and not db.terminal_sessions.find_one(
+        {
+            "_id": record["terminal_session"],
+            "terminal": record["terminal"],
+            "expires": {"$gt": now()},
+            "last_seen": {"$gt": now() - TERMINAL_IDLE},
+        },
+        {"_id": 1},
+    ):
+        raise ended
     scopes = set(record["scopes"])
     declared = set(row["mini"]["scopes"]) - mini_apps.SPECIAL_SCOPES
     special = set(row.get("special_scopes", [])) if mode == "listed" else set()
-    if record["via"] == "launch":
+    if record["via"] in ("launch", "terminal"):
         allowed = mini_apps.consented(db, row["_id"], user["_id"])
         declared &= allowed | mini_apps.NO_CONSENT
     return user, scopes & (declared | special | {"openid"})
@@ -300,6 +312,9 @@ def authorize(payload: Authorize, request: Request):
         )
         if allowed and stale:
             raise Problem(428, "recent_sign_in_required", "Sign in again to continue.")
+    # Reading or changing secrets takes a tap in Telegram besides the sign-in.
+    if allowed and payload.action.startswith("secrets"):
+        require_confirmed(state.db, holder_of(claims), uid, "secrets")
     return {
         "allowed": allowed,
         "user_id": str(uid),
@@ -335,6 +350,44 @@ def set_release(payload: Release, request: Request):
         raise Problem(404, "app_not_found", "Application not found")
 
 
+class Quota(Strict):
+    app_id: UUID
+    used_bytes: int = Field(ge=0)
+    limit_bytes: int = Field(gt=0)
+
+
+@router.post("/quota", status_code=204)
+def quota(payload: Quota, request: Request):
+    """The app host saw a database nearly full: the owner is told, once a week at most."""
+    db = request.app.state.db
+    if payload.used_bytes < payload.limit_bytes * 0.8:
+        return
+    row = db.web_apps.find_one_and_update(
+        {
+            "_id": str(payload.app_id),
+            "$or": [
+                {"quota_warned_at": {"$exists": False}},
+                {"quota_warned_at": {"$lte": now() - timedelta(days=7)}},
+            ],
+        },
+        {"$set": {"quota_warned_at": now()}},
+    )
+    if not row or not row.get("owner"):
+        return
+    db.web_delivery_outbox.insert_one(
+        {
+            "_id": str(uuid4()),
+            "kind": "app_quota",
+            "subject": row["owner"],
+            "app_name": row["name"],
+            "percent": min(payload.used_bytes * 100 // payload.limit_bytes, 100),
+            "limit_mb": payload.limit_bytes // (1024 * 1024),
+            "status": "pending",
+            "created_at": now(),
+        }
+    )
+
+
 class People(Strict):
     app_id: UUID
     user_ids: list[str] = Field(max_length=100)
@@ -367,6 +420,7 @@ def hosted_apps(request: Request):
     for row in db.mini_domains.find({"status": {"$in": ["verified", "failing"]}}):
         domains.setdefault(row["app_id"], []).append(row["domain"])
     pinned, served = widget_state.pins(db), widget_state.served(db)
+    screens = device_apps.pins(db)
     return {
         "items": [
             {
@@ -383,7 +437,10 @@ def hosted_apps(request: Request):
                 "external": origin_of(row["mini"]["url"])
                 if row["mini"]["source"] == "external"
                 else None,
-                "pinned_deployments": pinned.get(row["_id"], []),
+                "pinned_deployments": sorted(
+                    {*pinned.get(row["_id"], []), *screens.get(row["_id"], [])}
+                ),
+                "limits": row.get("hosting_limits"),
                 "widget_deployments": served.get(row["_id"], []),
                 # The host compares it with what is live and corrects it.
                 "release": row.get("release"),
@@ -458,7 +515,16 @@ class Logtime(Strict):
 
 
 def me(ctx, params):
-    return mini_apps.claims_of(ctx.state.db, ctx.user, ctx.scopes)
+    claims = mini_apps.claims_of(ctx.state.db, ctx.user, ctx.scopes)
+    # Never at a shared screen: administration is not offered there.
+    # Only an app an administrator marked learns it.
+    if (
+        not ctx.shared
+        and ctx.app.get("admin_role")
+        and global_role(ctx.state, ctx.user["_id"])
+    ):
+        claims["global_admin"] = True
+    return claims
 
 
 def contacts(ctx, params):
@@ -628,7 +694,7 @@ def school_budget(state, app_id, daily, listed):
 class Call(Strict):
     app_id: UUID
     session: str | None = Field(None, max_length=200)
-    api: Literal["21id", "school21"]
+    api: Literal["21id", "school21", "files"]
     method: str = Field(max_length=64)
     params: dict[str, Any] = Field(default_factory=dict, max_length=32)
 
@@ -641,6 +707,8 @@ class Context:
         self.user = None
         self.scopes: set[str] = set()
         self.mode = None
+        # A session opened at a 21ID screen.
+        self.shared = False
 
 
 def parsed(model, params):
@@ -749,6 +817,11 @@ def identity(ctx, method, params):
     return handler(ctx, parsed(model, params))
 
 
+def files(ctx, method, params):
+    model, handler = app_files.METHODS[method]
+    return handler(ctx.state, ctx.app["_id"], parsed(model, params))
+
+
 @router.post("/call")
 def call(payload: Call, request: Request):
     state = request.app.state
@@ -758,7 +831,9 @@ def call(payload: Call, request: Request):
     if not spend(state.redis, "call:" + row["_id"], CALLS_PER_MINUTE):
         raise too_many(60)
     # Refused before anything is logged: made-up names cost no storage.
-    methods = ID_METHODS if payload.api == "21id" else OWN | ALL
+    methods = {"21id": ID_METHODS, "school21": OWN | ALL, "files": app_files.METHODS}[
+        payload.api
+    ]
     if payload.method not in methods:
         raise Problem(404, "unknown_method", "Unknown method")
     with app_slot(row["_id"]):
@@ -776,7 +851,12 @@ def run_call(request: Request, row, payload: Call):
         if payload.session:
             ctx.user, ctx.scopes = resolve_session(state, row, payload.session)
             ctx.mode = mini_apps.availability(state.db, row, ctx.user["_id"])
-        handler = school21 if payload.api == "school21" else identity
+            ctx.shared = bool(
+                state.db.mini_sessions.find_one(
+                    {"_id": digest(payload.session), "via": "terminal"}, {"_id": 1}
+                )
+            )
+        handler = {"school21": school21, "21id": identity, "files": files}[payload.api]
         result = handler(ctx, payload.method, payload.params)
         status = 200
         return result

@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     s3_endpoint: str
     s3_region: str
     s3_bucket: str
+    # Private bucket of files that apps keep; same provider and credentials.
+    app_files_bucket: str = "miniapps-files"
     auth_internal: str = "http://auth-api:8000"
     community_link_origin: str = "https://community.21id.uz"
     docs_origin: str = "https://docs.21id.uz"
@@ -56,12 +58,22 @@ class Settings(BaseSettings):
     face_antispoof_wide_sha256: str = ""
     face_encryption_key: str = ""
     face_room_standalone: bool = False
-    face_email_code: bool = False
     face_threshold: float | None = Field(default=None, gt=0, le=1)
+    # NOT VALIDATED: in scripts/face_eval.py a tilted print still passes 8 of 20 and no
+    # physical spoof or webcam user was measured. Do not rely on face sign-in alone.
+    # Searching everyone may be made stricter than checking a named student by this.
+    face_search_extra: float = Field(default=0.0, ge=0, le=0.3)
+    # Liveness: mean of a capture, every frame, and each model on its own.
+    face_live_mean: float = Field(default=0.6, ge=0, le=1)
+    face_live_frame: float = Field(default=0.3, ge=0, le=1)
+    face_live_model: float = Field(default=0.5, ge=0, le=1)
+    face_max_moire: float = Field(default=60.0, gt=0)
     global_admin_ids: str = ""
     # The bot's moderator; without one no official card is delivered.
     moderation_admin_id: str = ""
     hardware_portal_token: str = ""
+    # Shared with auth-api: approvals in Telegram. Empty leaves passkeys and e-mail.
+    confirm_portal_token: str = ""
     room_identity_token: str = ""
     room_bot_token: str = ""
     issuance_portal_token: str = ""

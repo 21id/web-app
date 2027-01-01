@@ -11,8 +11,9 @@ from web21 import app_notifications, developers
 from web21.apps import Stale, approve
 from web21.main import app
 from web21.onboarding import digest
-from web21.sessions import now
+from web21.sessions import now, record_confirmation
 
+from .proofs import set_proof
 from .test_api import catalog as catalog
 from .test_api import client as client
 from .test_login import signed
@@ -178,9 +179,9 @@ def test_bearer_data_needs_its_scope_and_an_active_app(world):
     path = "/api/v1/me/contacts"
     headers = world.token("t", consumer, "openid", "contacts:read")
     assert world.client.get(path, headers=headers).is_success
-    used = developers.last_used(world.db, world.sender, consumer["client_id"])
+    used = developers.last_used(world.db, world.sender, [consumer["client_id"]])
     assert used and world.client.get(path, headers=headers).is_success
-    assert developers.last_used(world.db, world.sender, consumer["client_id"]) == used
+    assert developers.last_used(world.db, world.sender, [consumer["client_id"]]) == used
     assert world.client.get(path).status_code == 401
     missing = world.token("narrow", consumer, "openid")
     assert world.client.get(path, headers=missing).status_code == 403
@@ -527,9 +528,7 @@ def test_disruptive_actions_need_a_recent_sign_in(world):
     client.post("/api/login", json=signed(True))
     mine = world.application(owner=world.sender)
     path = f"/api/apps/{mine['_id']}/keys"
-    world.db.web_devices.update_many(
-        {}, {"$set": {"face_reauth.at": now() - timedelta(minutes=10)}}
-    )
+    set_proof(world.db, timedelta(minutes=10))
     old = client.post(path, json={"mode": "test"})
     assert old.status_code == 428 and old.json()["code"] == "recent_sign_in_required"
     assert client.delete(f"{path}/{uuid4()}").status_code == 428
@@ -541,11 +540,15 @@ def test_disruptive_actions_need_a_recent_sign_in(world):
     docs = {"client_id": "21id-docs"}
     for name, ext in (
         ("fresh", {"auth_time": int(now().timestamp()) - 60}),
-        ("stale", {"auth_time": int(now().timestamp()) - 3600}),
+        ("stale", {"auth_time": int(now().timestamp()) - 31 * 86400}),
         ("unknown", {}),
     ):
         world.token(name, docs, "apps:manage", user=world.developer, ext=ext)
     path = f"/api/v1/apps/{theirs['_id']}/keys"
+    # Without the tap in Telegram even a fresh sign-in makes no key.
+    refused = client.post(path, json={"mode": "test"}, headers=bearer("fresh"))
+    assert refused.json()["code"] == "confirmation_required"
+    record_confirmation(world.db, "token:21id-docs", world.developer, "keys")
     for name, status in (("fresh", 201), ("stale", 428), ("unknown", 428)):
         response = client.post(path, json={"mode": "test"}, headers=bearer(name))
         assert response.status_code == status

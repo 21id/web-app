@@ -10,6 +10,8 @@ from pymongo.errors import DuplicateKeyError
 from .developers import Problem
 from .sessions import now
 
+SEEN_EVERY = timedelta(minutes=10)
+
 
 def bearer_token(request: Request):
     header = request.headers.get("Authorization", "")
@@ -104,6 +106,38 @@ def require_manager(state, claims):
         raise Problem(403, "client_not_allowed", "This client may not manage apps")
     if "apps:manage" not in scopes_of(claims):
         raise Problem(403, "insufficient_scope", "Permission apps:manage is required")
+    if claims["client_id"] == cli and (grant := grant_of(claims)):
+        _seen_login(state.db, grant, claims.get("sub"))
+
+
+def grant_of(claims):
+    """The id of the sign-in this token came from; refreshing keeps it."""
+    grant = (claims.get("ext") or {}).get("grant")
+    return grant if isinstance(grant, str) and grant else None
+
+
+def holder_of(claims):
+    """Who a confirmation belongs to: one CLI login, or one client of older tokens."""
+    return "token:" + (grant_of(claims) or claims["client_id"])
+
+
+def _seen_login(db, grant, subject):
+    """Refuse a CLI login the student ended; note when each one was last used."""
+    if not isinstance(subject, str) or not ObjectId.is_valid(subject):
+        return
+    row = db.web_cli_logins.find_one({"_id": grant}, {"revoked_at": 1, "last_seen": 1})
+    if row and row.get("revoked_at"):
+        raise Problem(401, "invalid_token", "This CLI login was ended. Sign in again.")
+    stamp = now()
+    if not row or not row.get("last_seen") or row["last_seen"] < stamp - SEEN_EVERY:
+        db.web_cli_logins.update_one(
+            {"_id": grant},
+            {
+                "$set": {"last_seen": stamp},
+                "$setOnInsert": {"subject": ObjectId(subject), "created_at": stamp},
+            },
+            upsert=True,
+        )
 
 
 def docs_client(request: Request):
@@ -115,6 +149,7 @@ def docs_client(request: Request):
         raise Problem(401, "invalid_token", "A valid access token is required")
     require_manager(state, claims)
     request.state.actor = user["_id"]
+    request.state.holder = holder_of(claims)
     # auth-api records the real sign-in time; a new token cannot renew it.
     signed_in = (claims.get("ext") or {}).get("auth_time")
     request.state.auth_time = (

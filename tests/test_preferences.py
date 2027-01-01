@@ -12,6 +12,7 @@ from web21.main import app
 from web21.migrate_preferences import apply, plan
 from web21.sessions import now
 
+from .proofs import set_proof
 from .test_api import catalog as catalog
 from .test_api import client as client
 from .test_api import demo as demo
@@ -41,8 +42,7 @@ def enroll(c, **body):
     if not db.web_devices.find_one():
         assert c.post("/api/login", json=signed(True)).is_success
     # A recent sign-in is needed for every capture.
-    proof = {"subject": db.user.find_one()["_id"], "at": now()}
-    db.web_devices.update_one({}, {"$set": {"face_reauth": proof}})
+    set_proof(db)
     started = c.post(
         "/api/face/start",
         json={"nickname": "student", "consent": True, "enroll": True, **body},

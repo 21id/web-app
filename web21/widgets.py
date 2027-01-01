@@ -7,7 +7,6 @@ through here, so the frame needs no network and an app gets only what the studen
 import json
 import re
 import secrets
-import time
 from datetime import timedelta
 from typing import Any, Literal
 from uuid import UUID, uuid4
@@ -247,19 +246,12 @@ def allowed_apps(db, rows):
     return {app["_id"]: app for app in db.web_apps.find({"_id": {"$in": ids}})}
 
 
-_catalogs: dict[str, tuple[float, dict]] = {}
-
-
 def scope_texts(state, lang):
-    """Anyone may open the marketplace, so auth-api is asked once a minute at most."""
-    stamp, rows = _catalogs.get(lang, (0.0, {}))
-    if time.monotonic() - stamp > 60 or not rows:
-        try:
-            rows = developers.catalog(state, lang)
-        except HTTPException:
-            return rows  # The old names, or the plain ids.
-        _catalogs[lang] = (time.monotonic(), rows)
-    return rows
+    """Names for the marketplace; without auth-api the old names, or the plain ids."""
+    try:
+        return developers.catalog(state, lang)
+    except HTTPException:
+        return {}
 
 
 def public_origins(settings):

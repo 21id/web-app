@@ -28,6 +28,7 @@ from web21 import account_deletion, ai, ai_format, ai_meter, data_export
 from web21.main import app
 from web21.sessions import now
 
+from .proofs import set_proof
 from .test_mini_apps import RUNTIME
 from .test_mini_apps import admin as make_admin
 from .test_mini_apps import client as client
@@ -830,12 +831,9 @@ def test_settings_of_an_administrator(chat):
     assert shown["models"]["21id-fast"]["provider_id"] == "claude-haiku-5-5"
     fields = {k: shown[k] for k in ai_meter.DEFAULTS}
     change = {**fields, "app_budget_usd": 7, "reason": "New term"}
-    devices = chat.db.web_devices
-    proof = devices.find_one()["face_reauth"]
-    old = {"face_reauth.at": now() - timedelta(hours=1)}
-    devices.update_one({}, {"$set": old})
+    set_proof(chat.db, timedelta(hours=25), trusted=True)
     assert client.put(url, json=change).status_code == 428
-    devices.update_one({}, {"$set": {"face_reauth": proof}})
+    set_proof(chat.db)
     assert client.put(url, json=change).json()["app_budget_usd"] == 7
     for bad in (
         {"cap_usd": -1},

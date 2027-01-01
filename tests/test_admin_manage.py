@@ -10,6 +10,7 @@ from bson import ObjectId
 from web21 import hardware
 from web21.sessions import now
 
+from .proofs import set_proof
 from .test_api import client as client
 from .test_management import portal as portal
 
@@ -24,9 +25,7 @@ def world(portal):
     state.settings.s3_bucket = "test"
     state.settings.auth_internal = "http://auth.test"
     state.settings.hardware_portal_token = "t" * 32
-    state.db.web_devices.update_one(
-        {}, {"$set": {"face_reauth": {"subject": me, "at": now()}}}
-    )
+    set_proof(state.db)
     return c, state, me, other
 
 
@@ -97,9 +96,7 @@ def test_administrator_accounts_are_refused(world):
 
 def test_destructive_changes_need_a_recent_sign_in(world):
     c, state, me, other = world
-    state.db.web_devices.update_one(
-        {}, {"$set": {"face_reauth.at": now() - timedelta(minutes=10)}}
-    )
+    set_proof(state.db, timedelta(minutes=10))
     for method, path, body in destructive(other, uuid4()):
         response = send(c, method, path, body)
         assert response.status_code == 428, path

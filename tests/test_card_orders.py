@@ -20,6 +20,7 @@ from web21 import cards, issuance
 from web21.photos import card_photo
 from web21.sessions import now
 
+from .proofs import drop_proof
 from .test_management import client as client
 from .test_management import portal as portal
 
@@ -526,7 +527,7 @@ def test_the_print_export_holds_only_frozen_approved_cards(desk):
     entries = desk.db.admin_audit.find({"action": "issuance.export"})
     assert [entry["count"] for entry in entries] == [0, 1]
     # Without a recent sign-in nobody gets the photos.
-    desk.db.web_devices.update_many({}, {"$unset": {"face_reauth": ""}})
+    drop_proof(desk.db)
     assert export(desk).status_code in (403, 428)
 
 

@@ -24,6 +24,12 @@ def https_url(value):
         raise ValueError("Invalid HTTPS URL")
 
 
+def in_zone(host, zone):
+    """Whether `host` is `zone` or below it."""
+    host = host.rstrip(".").lower()
+    return host == zone or host.endswith("." + zone)
+
+
 class Application(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=80)
@@ -50,6 +56,9 @@ class Application(BaseModel):
             raise ValueError("Use plain text in the name")
         if not re.fullmatch(rf"(?:{LABEL}\.)+[a-z]{{2,63}}", self.domain):
             raise ValueError("Use a plain DNS domain")
+        # Ours: an app there would sign people in as if it were 21ID itself.
+        if in_zone(self.domain, "21id.uz"):
+            raise ValueError("This address is reserved")
         if self.subdomain and not re.fullmatch(LABEL, self.subdomain):
             raise ValueError("Use a single subdomain label")
         for value in (self.url, self.redirect_uri, self.privacy_url, self.tos_url):
