@@ -25895,7 +25895,14 @@
             "title": "Day"
           },
           "visits": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Visits"
           },
           "students": {
@@ -31731,8 +31738,19 @@
             "$ref": "#/components/schemas/Figure"
           },
           "team_visits": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Team Visits"
+          },
+          "completed_only": {
+            "type": "boolean",
+            "title": "Completed Only"
           },
           "series": {
             "items": {
@@ -31764,6 +31782,7 @@
           "students",
           "new_students",
           "team_visits",
+          "completed_only",
           "series",
           "hours"
         ],

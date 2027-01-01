@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 from bson import ObjectId
 from pymongo import MongoClient
+from pymongo.errors import OperationFailure
 
 from web21 import account_deletion, app_visits
 from web21.main import app
@@ -71,7 +72,6 @@ def test_parallel_first_requests_are_one_visit(client, clock, monkeypatch):
         app_visit_students=students, app_visit_days=state.db.app_visit_days
     )
     app_visits.record(state, row, student)
-    monkeypatch.undo()
     assert read(state, row)["visits"]["value"] == 1
 
 
@@ -132,19 +132,64 @@ def test_days_end_at_midnight_in_tashkent(client, clock):
     assert read(state, row)["students"]["value"] == 1
 
 
-def test_managers_never_see_one_or_two_students(client, clock):
+def test_managers_see_completed_days_and_never_one_or_two_students(client, clock):
+    owner = ObjectId()
+    state, row = server(), application(owner=owner)
+    three = [ObjectId() for _ in range(3)]
+    for student in (*three, owner):
+        app_visits.record(state, row, student)
+    clock(days=1)
+    app_visits.record(state, row, ObjectId())
+    clock(days=2)
+    for student in three:
+        app_visits.record(state, row, student)
+    managed = read(state, row, 30, exact=False)
+    # Today (day 2) is not there, and the day of one student is left out everywhere.
+    assert [d["day"] for d in managed["series"][-2:]] == ["2027-03-10", "2027-03-11"]
+    assert managed["series"][-1] == {
+        "day": "2027-03-11",
+        "visits": None,
+        "students": None,
+    }
+    assert managed["visits"]["value"] == 3 and sum(managed["hours"]) == 3
+    assert managed["students"]["value"] == managed["new_students"]["value"] == 3
+    assert managed["team_visits"] is None and managed["completed_only"]
+    assert read(state, row, 7, exact=False)["visits"] == managed["visits"]
+    admin = read(state, row, 30)
+    assert admin["visits"]["value"] == 7 and admin["team_visits"] == 1
+    assert admin["series"][-1]["day"] == "2027-03-12"
+
+
+def test_managers_see_no_new_students_below_three(client, clock):
     state, row = server(), application()
+    three = [ObjectId() for _ in range(3)]
+    for student in three:
+        app_visits.record(state, row, student)
+    clock(days=40)
     for student in (ObjectId(), ObjectId()):
         app_visits.record(state, row, student)
-    managed = read(state, row, exact=False)
-    assert managed["students"]["value"] is None
-    assert managed["new_students"]["value"] is None
-    assert managed["series"][-1]["students"] is None
-    assert managed["hours"] is None
-    assert read(state, row)["students"]["value"] == 2
-    app_visits.record(state, row, ObjectId())
-    managed = read(state, row, exact=False)
-    assert managed["students"]["value"] == 3 and sum(managed["hours"]) == 3
+    clock(days=41)
+    managed = read(state, row, 7, exact=False)
+    assert managed["new_students"]["value"] == 0 and managed["hours"] is None
+
+
+def test_a_late_request_from_before_midnight_changes_nothing(client, clock):
+    state, row, student = server(), application(), ObjectId()
+    for minutes in (14 * 60 + 1, 13 * 60 + 59):
+        clock(minutes=minutes)
+        app_visits.record(state, row, student)
+    clock(minutes=14 * 60 + 5)
+    assert [d["students"] for d in read(state, row)["series"][-2:]] == [0, 1]
+
+
+def test_a_former_manager_is_counted_as_a_student(client, clock):
+    manager = ObjectId()
+    state, row = server(), application(manager_ids=[manager])
+    app_visits.record(state, row, manager)
+    clock(days=1)
+    app_visits.record(state, {**row, "manager_ids": []}, manager)
+    result = read(state, row)
+    assert result["students"]["value"] == result["new_students"]["value"] == 1
 
 
 def test_owner_and_managers_are_counted_apart(client, clock):
@@ -155,6 +200,55 @@ def test_owner_and_managers_are_counted_apart(client, clock):
     result = read(state, row)
     assert result["team_visits"] == 2
     assert result["visits"]["value"] == result["students"]["value"] == 0
+
+
+def signed_in(world, client_id, user=None):
+    """As auth-api writes it for every accepted sign-in, remembered ones too."""
+    world.db.audit.insert_one(
+        {
+            "event": "consent.granted",
+            "at": datetime.now(UTC),
+            "user_id": str(user or world.me),
+            "client_id": client_id,
+            "skipped": True,
+        }
+    )
+
+
+def test_an_ordinary_sign_in_is_one_visit(world):
+    plain = world.app(mini=None)
+    world.db.web_apps.update_one({"_id": plain}, {"$unset": {"mini": ""}})
+    hosted = world.app()
+    draft = world.app(status="pending")
+    for key in (plain, hosted, draft, "21id-portal"):
+        signed_in(world, key)
+    state = app.state
+    world.session(hosted)
+    for _ in range(2):
+        app_visits.count_sign_ins(state)
+    assert visits(world, plain) == visits(world, hosted) == 1
+    assert visits(world, draft) == 0
+
+
+def test_refused_indexes_and_writes_are_a_line_not_a_failure(
+    world, monkeypatch, caplog
+):
+    def refused(*args, **kwargs):
+        raise OperationFailure("not authorized", 13)
+
+    monkeypatch.setattr(world.db.app_visit_days, "create_index", refused)
+    app_visits.create_indexes(
+        SimpleNamespace(
+            app_visit_days=world.db.app_visit_days,
+            app_visit_students=world.db.app_visit_students,
+        )
+    )
+    monkeypatch.setattr(app_visits, "_record", refused)
+    monkeypatch.setattr(app_visits, "_warned", 0.0)
+    caplog.clear()
+    for _ in range(5):
+        app_visits.record(app.state, {"_id": "a"}, world.me)
+    assert len(caplog.records) == 1 and not caplog.records[0].exc_info
 
 
 def visits(world, key):

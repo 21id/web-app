@@ -17,8 +17,11 @@ export type Statistics = {
   visits: Figure
   students: Figure
   new_students: Figure
-  team_visits: number
-  series: { day: string; visits: number; students: number | null }[]
+  /** `null` for managers, as is `completed_only` true: they see no day before it is over. */
+  team_visits: number | null
+  completed_only: boolean
+  /** Both `null`: a day with fewer than 3 students, hidden from managers. */
+  series: { day: string; visits: number | null; students: number | null }[]
   hours: number[] | null
 }
 
@@ -59,12 +62,12 @@ function Report({ data }: { data: Statistics }) {
     </dl>
     <Panel title={t('By day')}>
       <Chart label={t('Visits and unique students by day')} columns={data.series.map(row => ({
-        key: row.day, visits: row.visits, students: row.students,
-        text: `${date(row.day)}: ${t('Visits')} ${row.visits}, ${t('Unique students')} ${students(row.students)}`,
+        key: row.day, visits: row.visits ?? 0, students: row.students,
+        text: `${date(row.day)}: ${t('Visits')} ${row.visits ?? '—'}, ${t('Unique students')} ${students(row.students)}`,
       }))} ticks={[date(data.series[0].day), date(data.series[data.series.length - 1].day)]} />
       <ul className="stat-legend" aria-hidden><li className="stat-visits">{t('Visits')}</li><li className="stat-students">{t('Unique students')}</li></ul>
       <Table summary={t('Show as a table')} head={[t('Day'), t('Visits'), t('Unique students')]}
-        rows={[...data.series].reverse().map(row => [date(row.day), row.visits, students(row.students)])} />
+        rows={[...data.series].reverse().map(row => [date(row.day), row.visits ?? '—', students(row.students)])} />
     </Panel>
     <Panel title={t('By hour of day')}>
       {data.hours ? <>
@@ -75,7 +78,8 @@ function Report({ data }: { data: Statistics }) {
       </> : <p className="muted">{t('Shown once at least 3 students have visited in this period, so that nobody can be followed by the hour.')}</p>}
     </Panel>
     <ul className="stat-notes muted">
-      {data.team_visits > 0 && <li>{t('Visits by the owner and managers, not counted above: {count}', { count: data.team_visits })}</li>}
+      {data.completed_only && <li>{t('Completed days only: today appears tomorrow. Days with fewer than 3 students are left out of the totals and the hours.')}</li>}
+      {!!data.team_visits && <li>{t('Visits by the owner and managers, not counted above: {count}', { count: data.team_visits })}</li>}
       <li>{t('A visit is a signed-in student active in the app; a new one starts after 30 minutes without activity. Days and hours are Tashkent time.')}</li>
       <li>{t('A new student had no visit in the 35 days before.')} {data.days > 35 && t('Over 90 days, a student who returns after more than 35 days is counted again.')}</li>
       <li>{counted}</li>

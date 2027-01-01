@@ -213,7 +213,7 @@ export function Applications({ apps, path, search = globalThis.location?.search 
         <a key={key} href={appHref(app.id, key)} aria-current={key === tab ? 'page' : undefined}>{t(title)}</a>)}
     </nav>
     <div className="settings-sections">
-      <StatusNotice app={app} />
+      {tab !== 'statistics' && <StatusNotice app={app} />}
       {tab === 'overview' ? <AppOverview key={app.id} app={app} {...props} />
         : tab === 'statistics' ? <AppStatistics key={app.id} path={`/apps/${encodeURIComponent(app.id)}/statistics`} account={props.account} />
         : inactive(app) && !app.mini ? <Panel><Empty icon={AppWindow} title={t('This app has no mini-app')}>{t('One can be added only to an active app.')}</Empty></Panel>

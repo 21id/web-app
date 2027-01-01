@@ -7,13 +7,10 @@ from bson import ObjectId
 from fastapi import HTTPException, Request
 from pymongo.errors import DuplicateKeyError
 
-from . import app_visits
 from .developers import Problem
 from .sessions import now
 
 SEEN_EVERY = timedelta(minutes=10)
-# A token from a sign-in this recent is a student at the app, not its server working later.
-SIGNING_IN = timedelta(minutes=30)
 
 
 def bearer_token(request: Request):
@@ -94,12 +91,6 @@ def require(scope):
         if scope not in scopes_of(claims) or scope not in app["scopes"]:
             raise Problem(403, "insufficient_scope", f"Permission {scope} is required")
         record_use(state.db, user["_id"], claims["client_id"])
-        signed_in = (claims.get("ext") or {}).get("auth_time")
-        if (
-            isinstance(signed_in, (int, float))
-            and now().timestamp() - signed_in < SIGNING_IN.total_seconds()
-        ):
-            app_visits.record(state, app, user["_id"])
         return user, app
 
     return check
