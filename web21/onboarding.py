@@ -43,6 +43,7 @@ FAILURES_PER_SOURCE = 25
 SENDS_PER_LINKED_TELEGRAM = 10
 # How long "Connect Telegram?" stays open after signing in.
 OFFER = timedelta(minutes=5)
+SCHOOL_DOMAIN = "student.21-school.ru"
 # Start the expiry together with the counter, so it can never be left without one.
 SPEND = (
     "local used = redis.call('INCR', KEYS[1]) "
@@ -244,19 +245,24 @@ def require_school_email(nickname):
         )
 
 
+def transmit(settings, message):
+    """Hand one message to the mail server; raises OSError or SMTPException."""
+    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=8) as smtp:
+        smtp.starttls(context=ssl.create_default_context())
+        smtp.login(settings.smtp_login, settings.smtp_password)
+        smtp.send_message(message)
+
+
 def deliver(settings, nickname, subject, body):
-    """The only way out for email to a school address."""
+    """The way out for 21ID's own email to a school address."""
     require_school_email(nickname)
     message = EmailMessage()
-    message["To"] = nickname + "@student.21-school.ru"
+    message["To"] = f"{nickname}@{SCHOOL_DOMAIN}"
     message["From"] = settings.smtp_sender
     message["Subject"] = subject
     message.set_content(body)
     try:
-        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=8) as smtp:
-            smtp.starttls(context=ssl.create_default_context())
-            smtp.login(settings.smtp_login, settings.smtp_password)
-            smtp.send_message(message)
+        transmit(settings, message)
     except OSError, smtplib.SMTPException:
         raise HTTPException(503, "Email delivery is unavailable") from None
 

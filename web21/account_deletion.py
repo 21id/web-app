@@ -264,6 +264,20 @@ INVENTORY = {
     "app_file_uploads": entry("delete", "Unfinished app uploads", ids=("user_id",)),
     "app_file_apps": entry("delete", "File limits and usage of apps"),
     "app_file_retired": entry("delete", "Folders of deleted apps, kept 30 days"),
+    "app_mail_invites": entry(
+        "delete",
+        "E-mail invitations: event, times; an outside address until 30 days after it",
+        "student",
+        ids=("inviter_id", "recipient_id"),
+    ),
+    "app_mail_queue": entry(
+        "delete",
+        "Invitation mails to send and their result; 30 days after the event",
+        ids=("inviter_id", "recipient_id"),
+    ),
+    "app_mail_blocks": entry(
+        "keep", "Keyed hashes of addresses that want no app mail; no identity"
+    ),
     "ai_usage": entry(
         "delete",
         "AI requests: model, tokens and cost, no text; 90 days",
@@ -1349,6 +1363,8 @@ APP_DATA = (
     "moderated_messages",
     "message_images",
     "app_message_stats",
+    "app_mail_invites",
+    "app_mail_queue",
     "ai_usage",
     "ai_totals",
     "ai_days",

@@ -179,6 +179,16 @@ def apps(state, uid):
             {"app_id": r["app_id"], **app_files.file_view(r)}
             for r in db.app_files.find({"user_id": uid})
         ],
+        # Without the addresses: they are data of the people invited.
+        "mail_invitations": rows(
+            db,
+            "app_mail_invites",
+            {"inviter_id": uid},
+            "app_id",
+            "starts_at",
+            "ends_at",
+            "created_at",
+        ),
         "ai_use": rows(
             db,
             "ai_usage",

@@ -406,6 +406,15 @@ def seed(state, uid, other):
         "app_file_apps": [{"_id": "theirs", "bytes": 2, "count": 2}],
         "app_file_retired": [{"_id": "gone", "delete_at": t}],
         "ai_usage": [{"app_id": "theirs", "user_id": uid, "model": "21id-fast"}],
+        "app_mail_invites": [
+            {"_id": "m1", "app_id": "theirs", "inviter_id": uid, "email": "x@y.zz"},
+            {"_id": "m2", "app_id": "theirs", "recipient_id": uid},
+        ],
+        "app_mail_queue": [
+            {"_id": "m1:1", "app_id": "theirs", "inviter_id": uid, "title": "T"},
+            {"_id": "m2:1", "app_id": "theirs", "recipient_id": uid},
+        ],
+        "app_mail_blocks": [{"_id": "00ff"}],
         "ai_days": [{"_id": f"theirs:{uid}:2026-01-01", "user_id": uid, "count": 1}],
         "ai_settings": [{"_id": "ai", "cap_usd": 50}],
         "security_settings": [{"_id": "security", "screen_face_alone": False}],
