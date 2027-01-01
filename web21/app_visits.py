@@ -76,7 +76,7 @@ class Statistics(BaseModel):
     # True: today is left out until it is over.
     completed_only: bool
     series: list[Day]
-    # Visits by hour of day; None while fewer than 3 students made them.
+    # Visits by hour of day; None for managers while no day may be shown.
     hours: list[int] | None
 
 
@@ -141,7 +141,6 @@ def count_sign_ins(state):
             {"_id": ObjectId(subject), "is_verified": True, "deletion_locked_at": None},
             {"_id": 1},
         )
-        # A tester of an app that is not listed yet is not a visit.
         if not user:
             continue
         hosted = (app.get("mini") or {}).get("source") == "hosted"
@@ -245,7 +244,8 @@ def statistics(db, app_id, period: Period, *, exact):
     """Totals of the last `period` days.
 
     Not `exact` (managers): completed days only, and a day with 1 or 2 students is left out
-    of everything. Both are fixed per day, so no two periods differ by a hidden number.
+    of the visits, hours and new students. Both are fixed per day, so no two periods
+    differ by a hidden visit.
     """
     days = int(period)
     end = now().astimezone(CAMPUS).date() - timedelta(days=0 if exact else 1)
@@ -282,7 +282,8 @@ def statistics(db, app_id, period: Period, *, exact):
     def total(rows, name):
         return sum(row.get(name, 0) for _, row in rows)
 
-    students = unique(current, start)
+    # People are counted once over every day: a hidden day takes nobody out of a total.
+    students = unique([item for item in stored.items() if item[0] >= start], start)
     series = []
     for offset in range(days):
         day = start + timedelta(days=offset)
@@ -295,7 +296,7 @@ def statistics(db, app_id, period: Period, *, exact):
             }
         )
     hours = None
-    if exact or students >= FEW:
+    if exact or any(row.get("students") for _, row in current):
         hours = [
             sum(row.get("hours", {}).get(str(hour), 0) for _, row in current)
             for hour in range(24)
@@ -309,7 +310,11 @@ def statistics(db, app_id, period: Period, *, exact):
         },
         "students": {
             "value": shown(students),
-            "previous": shown(unique(previous, earlier)) if comparable else None,
+            "previous": shown(
+                unique([item for item in stored.items() if item[0] < start], earlier)
+            )
+            if comparable
+            else None,
         },
         "new_students": {
             "value": shown(total(current, "new")),

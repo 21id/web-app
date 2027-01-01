@@ -75,7 +75,7 @@ function Report({ data }: { data: Statistics }) {
           key: String(hour), visits, text: `${clock(hour)}: ${t('Visits')} ${visits}`,
         }))} ticks={['00:00', '06:00', '12:00', '18:00', '23:00']} />
         <Table summary={t('Show as a table')} head={[t('Hour'), t('Visits')]} rows={data.hours.map((visits, hour) => [clock(hour), visits])} />
-      </> : <p className="muted">{t('Shown once at least 3 students have visited in this period, so that nobody can be followed by the hour.')}</p>}
+      </> : <p className="muted">{t('Shown once at least 3 students have visited on one day of this period, so that nobody can be followed by the hour.')}</p>}
     </Panel>
     <ul className="stat-notes muted">
       {data.completed_only && <li>{t('Completed days only: today appears tomorrow. Days with fewer than 3 students are left out of the totals and the hours.')}</li>}

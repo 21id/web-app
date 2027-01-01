@@ -160,6 +160,34 @@ def test_managers_see_completed_days_and_never_one_or_two_students(client, clock
     assert admin["series"][-1]["day"] == "2027-03-12"
 
 
+def test_students_of_hidden_days_are_still_counted_once(client, clock):
+    state, row = server(), application()
+    six = [ObjectId() for _ in range(6)]
+    for day in range(3):
+        clock(days=day)
+        for student in six[day * 2 : day * 2 + 2]:
+            app_visits.record(state, row, student)
+    clock(days=3)
+    for student in six:
+        app_visits.record(state, row, student)
+    clock(days=4)
+    managed = read(state, row, exact=False)
+    assert managed["students"]["value"] == 6
+    assert managed["visits"]["value"] == sum(managed["hours"]) == 6
+
+
+def test_a_student_first_seen_on_a_hidden_day_counts_in_every_window(client, clock):
+    state, row = server(), application()
+    three = [ObjectId() for _ in range(3)]
+    app_visits.record(state, row, three[0])
+    clock(days=1)
+    for student in three:
+        app_visits.record(state, row, student)
+    clock(days=2)
+    for days in (7, 30):
+        assert read(state, row, days, exact=False)["students"]["value"] == 3
+
+
 def test_managers_see_no_new_students_below_three(client, clock):
     state, row = server(), application()
     three = [ObjectId() for _ in range(3)]
