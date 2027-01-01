@@ -17,6 +17,7 @@ import smtplib
 import time
 import unicodedata
 from datetime import UTC, timedelta
+from email.headerregistry import Address
 from email.message import EmailMessage
 from email.utils import format_datetime, parseaddr
 from html import escape
@@ -35,7 +36,7 @@ from pydantic import (
     model_validator,
 )
 from pymongo import ReturnDocument
-from pymongo.errors import DuplicateKeyError, PyMongoError
+from pymongo.errors import DuplicateKeyError, OperationFailure, PyMongoError
 
 from . import delegated_messages, mini_apps, security_events
 from .app_mail_text import LANGUAGES, MAIL, STOP_PAGE, STOP_TEXT
@@ -56,11 +57,21 @@ LONGEST_EVENT = timedelta(days=31)
 FURTHEST = timedelta(days=400)
 # A mail being sent is not taken again before this, unless the process died.
 LEASE = timedelta(minutes=5)
+# A letter that cannot be written is given up after these tries; one that the mail
+# server does not take, after this time.
 MAX_ATTEMPTS = 8
+GIVE_UP = timedelta(days=3)
+LONGEST_WAIT = timedelta(minutes=30)
 PAUSE = 5
 CLEANUP_EVERY = 600
+UNAUTHORIZED = 13
 SUBJECT = 150
 # Line breaks, controls and direction marks: nothing a title needs.
+# Domains of one Yandex mailbox.
+YANDEX = re.compile(
+    r"ya\.ru|yandex\.(?:ru|com|by|kz|uz|ua|az|ee|fr|kg|lt|lv|md|pl|tj|tm"
+    r"|com\.(?:am|ge|tr)|co\.il)"
+)
 UNPRINTED = frozenset(("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"))
 ADDRESS = re.compile(
     r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*"
@@ -104,7 +115,13 @@ def check_title(value):
 
 
 def address(value):
-    if len(value) > 254 or not ADDRESS.fullmatch(value) or value.index("@") > 64:
+    # "=?" would begin an encoded word, which mail software reads as another address.
+    if (
+        "=?" in value
+        or len(value) > 254
+        or not ADDRESS.fullmatch(value)
+        or value.index("@") > 64
+    ):
         raise ValueError("An e-mail address")
     return value
 
@@ -211,6 +228,8 @@ def address_key(settings, email):
     local = local.partition("+")[0] or local
     if domain in ("gmail.com", "googlemail.com"):
         local, domain = local.replace(".", ""), "gmail.com"
+    elif YANDEX.fullmatch(domain):
+        local, domain = local.replace("-", "."), "yandex.ru"
     return keyed(settings, "address", f"{local}@{domain}")[:16].hex()
 
 
@@ -319,8 +338,11 @@ def invite(ctx, payload: Invite):
 
 def file_mail(state, app, user, payload: Invite, start, end) -> Status:
     db, settings, app_id = state.db, state.settings, app["_id"]
-    if user and delegated_messages.paused(db, user["_id"]):
-        raise Problem(403, "sender_paused", "Your messages are paused for review")
+    # A cancellation goes out also in a pause, without the student's words: `letter`.
+    speaks = payload.kind != "cancelled"
+    paused = Problem(403, "sender_paused", "Your messages are paused for review")
+    if speaks and user and delegated_messages.paused(db, user["_id"]):
+        raise paused
     email, person = find_recipient(db, payload.to)
     if not email:
         return "skipped"
@@ -329,6 +351,9 @@ def file_mail(state, app, user, payload: Invite, start, end) -> Status:
     row: Any = db.app_mail_invites.find_one({"_id": invite_id})
     if payload.kind != "invited" and not row:
         return "skipped"
+    # A schedule speaks for the student who invited.
+    if speaks and row and delegated_messages.paused(db, row["inviter_id"]):
+        raise paused
     state_hash = keyed(
         settings,
         *(payload.kind == "cancelled", start.isoformat(), end.isoformat()),
@@ -463,8 +488,8 @@ def enqueue(db, mail) -> Status:
 
 
 def harmless(value):
-    """The same words, which a mail program does not turn into a link."""
-    return re.sub(r"(?<=[.:/@])(?=\S)", "\u200b", value)
+    """The same words, which mail software does not turn into a link or decode."""
+    return re.sub(r"(?<=[.:/@])(?=\S)|(?<==)(?=\?)", "\u200b", value)
 
 
 def local_times(start, end, offset_s, campus):
@@ -497,7 +522,7 @@ def fold(line):
     return b"\r\n".join([*lines, current])
 
 
-def calendar(settings, row, mail, email, summary, description):
+def calendar(settings, row, mail, email, summary, place, description):
     cancelled = mail["kind"] == "cancelled"
     stamp = "%Y%m%dT%H%M%SZ"
     sender = parseaddr(settings.smtp_sender)[1]
@@ -515,7 +540,7 @@ def calendar(settings, row, mail, email, summary, description):
         f"DTEND:{mail['ends_at']:{stamp}}",
         "SUMMARY:" + ics_text(summary),
         "DESCRIPTION:" + ics_text(description),
-        *(["LOCATION:" + ics_text(mail["place"])] if mail["place"] else []),
+        *(["LOCATION:" + ics_text(place)] if place else []),
         *(["URL:" + mail["url"]] if mail["url"] and not cancelled else []),
         f"ORGANIZER;CN=21ID:mailto:{sender}",
         f"ATTENDEE;ROLE=REQ-PARTICIPANT;RSVP=FALSE:mailto:{email}",
@@ -533,8 +558,9 @@ def compose(settings, row, mail, email, app, inviter):
         own = words["own"]
         words = {**words, **own, "subject": {**words["subject"], **own["subject"]}}
     app_name = " ".join(app["name"].split())[:60]
-    names = {"who": inviter["nickname"], "app": app_name}
-    subject = words["subject"][mail["kind"]].format(**names, title=mail["title"])
+    title, place = harmless(mail["title"]), harmless(mail["place"])
+    names = {"who": inviter["nickname"], "app": harmless(app_name)}
+    subject = words["subject"][mail["kind"]].format(**names, title=title)
     intro = words["intro"][mail["kind"]].format(
         who=inviter["nickname"], app=harmless(app_name)
     )
@@ -545,9 +571,8 @@ def compose(settings, row, mail, email, app, inviter):
         (inviter.get("campus") or {}).get("short_name"),
     )
     facts = [(words["when"], when)]
-    if mail["place"]:
-        facts.append((words["where"], harmless(mail["place"])))
-    title = harmless(mail["title"])
+    if place:
+        facts.append((words["where"], place))
     url = "" if mail["kind"] == "cancelled" else mail["url"]
     stop = (
         settings.portal_origin + STOP_PATH + stop_token(settings, mail["address_key"])
@@ -559,7 +584,7 @@ def compose(settings, row, mail, email, app, inviter):
     text.append(f"{why}\n{words['stop']}: {stop}")
 
     message = EmailMessage()
-    message["To"] = email
+    message["To"] = Address(addr_spec=email)
     message["From"] = settings.smtp_sender
     message["Subject"] = subject if len(subject) <= SUBJECT else subject[:SUBJECT] + "…"
     message["Date"] = format_datetime(mail["created_at"])
@@ -574,7 +599,7 @@ def compose(settings, row, mail, email, app, inviter):
         page(words, intro, title, facts, url, why, stop), subtype="html"
     )
     message.add_attachment(
-        calendar(settings, row, mail, email, mail["title"], f"{intro} {url}".strip()),
+        calendar(settings, row, mail, email, title, place, f"{intro} {url}".strip()),
         maintype="text",
         subtype="calendar",
         filename="invite.ics",
@@ -656,8 +681,10 @@ def letter(state, mail):
             return None
     if unwanted(db, app["_id"], inviter["_id"], row["address_key"], person):
         return None
-    if mail["kind"] == "invited" and delegated_messages.paused(db, inviter["_id"]):
-        return None
+    if delegated_messages.paused(db, inviter["_id"]):
+        if mail["kind"] != "cancelled":
+            return None
+        mail = {**mail, "title": " ".join(app["name"].split())[:60], "place": ""}
     email = f"{person['nickname']}@{SCHOOL_DOMAIN}" if person else row["email"]
     return compose(state.settings, row, mail, email, app, inviter)
 
@@ -667,28 +694,49 @@ def run_one(state):
     db = state.db
     if not ready(state.settings) or not (mail := claim(db)):
         return False
-    message = letter(state, mail)
-    if message is None:
-        finish(db, mail, "skipped")
-        return True
     try:
+        message = letter(state, mail)
+        if message is None:
+            finish(db, mail, "skipped")
+            return True
         transmit(state.settings, message)
+    except PyMongoError:
+        raise
     except (OSError, smtplib.SMTPException) as error:
         # Never the error's own text: a mail server repeats the address in it.
         refused = isinstance(error, smtplib.SMTPRecipientsRefused) and all(
             code >= 500 for code, _ in error.recipients.values()
         )
-        log.warning("An app mail failed: %s", type(error).__name__)
-        if refused or mail["attempts"] >= MAX_ATTEMPTS:
-            finish(db, mail, "failed")
-        else:
-            wait = min(60 * 2 ** (mail["attempts"] - 1), 3600)
-            db.app_mail_queue.update_one(
-                {"_id": mail["_id"]},
-                {"$set": {"next_attempt_at": now() + timedelta(seconds=wait)}},
-            )
-        return True
-    finish(db, mail, "sent")
+        try_again(db, mail, error, refused or now() - mail["created_at"] > GIVE_UP)
+    except Exception as error:
+        # One letter that cannot be written must not hold up the others.
+        try_again(db, mail, error, mail["attempts"] >= MAX_ATTEMPTS)
+    else:
+        finish(db, mail, "sent")
+    return True
+
+
+def try_again(db, mail, error, over):
+    log.warning("An app mail failed: %s", type(error).__name__)
+    if over:
+        finish(db, mail, "failed")
+        return
+    wait = min(timedelta(minutes=2 ** min(mail["attempts"] - 1, 10)), LONGEST_WAIT)
+    db.app_mail_queue.update_one(
+        {"_id": mail["_id"]}, {"$set": {"next_attempt_at": now() + wait}}
+    )
+
+
+def erase(db, query):
+    """Delete invitations with their queue; False while the role may not."""
+    try:
+        db.app_mail_invites.delete_many(query)
+        db.app_mail_queue.delete_many(query)
+    except OperationFailure as error:
+        if error.code != UNAUTHORIZED:
+            raise
+        log.error("App mail was not erased, no right on its collections; kept to retry")
+        return False
     return True
 
 

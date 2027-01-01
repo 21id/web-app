@@ -111,7 +111,7 @@ listed. `APP_MAIL_KEY` and the SMTP settings are needed, otherwise it answers `5
 - Stored: `app_mail_invites` (one per app, event and person; an outside address until 30 days after the
   event), `app_mail_queue` (words and link only until the mail is sent) and `app_mail_blocks` (keyed hashes of
   addresses that stopped these mails). Addresses are never logged.
-- A failed mail is tried 8 times, from a minute to an hour apart. Each mail has one `Message-ID`, so a mail
+- A mail the server does not take is tried for 3 days, from a minute to half an hour apart. Each mail has one `Message-ID`, so a mail
   that was accepted just before the process died can be recognised when it comes twice.
 
 ## Presence at a screen

@@ -32,6 +32,7 @@ from pymongo.errors import DuplicateKeyError
 
 from . import (
     app_files,
+    app_mail,
     app_visits,
     face,
     mini_apps,
@@ -466,7 +467,8 @@ INVENTORY = {
     # This module and the export
     "account_deletions": entry(
         "keep",
-        "The request; when done only dates, source and a hash of the old record id",
+        "The request; when done only dates, source and a hash of the old record id,"
+        " and the id itself until app mail is erased",
     ),
     "erased_apps": entry(
         "keep", "Ids of erased apps, so a restore erases only those; no identity"
@@ -1376,8 +1378,6 @@ APP_DATA = (
     "moderated_messages",
     "message_images",
     "app_message_stats",
-    "app_mail_invites",
-    "app_mail_queue",
     "app_visit_days",
     "app_visit_students",
     "ai_usage",
@@ -1428,7 +1428,9 @@ def retire_app(state, app):
             {"$setOnInsert": {"retired_at": now(), "next_attempt_at": now()}},
             upsert=True,
         )
-    db.erased_apps.update_one({"_id": key}, {"$set": {"_id": key}}, upsert=True)
+    # Missing rights on app mail hold up nothing: `erase_late_mail` returns to it.
+    late = {} if app_mail.erase(db, {"app_id": key}) else {"mail_pending": True}
+    db.erased_apps.update_one({"_id": key}, {"$set": {"_id": key, **late}}, upsert=True)
     db.web_apps.delete_one({"_id": key})
     if app.get("mini"):
         # The host stops serving it now, not at its next poll.
@@ -1564,6 +1566,28 @@ def erase_notes(db, job, target):
     )
 
 
+def mail_of(uid):
+    return {"$or": [{"inviter_id": uid}, {"recipient_id": uid}]}
+
+
+def erase_late_mail(db):
+    """App mail of finished deletions that the role did not let us erase then."""
+    for row in list(
+        db.account_deletions.find(
+            {"status": "done", "mail_pending": {"$exists": True}}, {"mail_pending": 1}
+        ).limit(200)
+    ):
+        if not app_mail.erase(db, mail_of(row["mail_pending"])):
+            return
+        db.account_deletions.update_one(
+            {"_id": row["_id"]}, {"$unset": {"mail_pending": ""}}
+        )
+    for row in list(db.erased_apps.find({"mail_pending": True}).limit(200)):
+        if not app_mail.erase(db, {"app_id": row["_id"]}):
+            return
+        db.erased_apps.update_one({"_id": row["_id"]}, {"$unset": {"mail_pending": ""}})
+
+
 def erase_records(state, job, target):
     db = state.db
     uid = target.uid
@@ -1636,7 +1660,14 @@ def erase_records(state, job, target):
         {"$set": {"status": "revoked", "details": {}}, "$unset": {"open_subject": ""}},
     )
 
+    if not app_mail.erase(db, mail_of(uid)):
+        job["mail_pending"] = uid
+        db.account_deletions.update_one(
+            {"_id": job["_id"]}, {"$set": {"mail_pending": uid}}
+        )
     for name, spec in INVENTORY.items():
+        if name in ("app_mail_invites", "app_mail_queue"):
+            continue
         if match := [{f: {"$in": v}} for f, v in target.values(spec)]:
             db[name].delete_many({"$or": match})
         if spec["parts"]:
@@ -1914,6 +1945,8 @@ def run_job(state, job_id):
             "requested_at": job["requested_at"],
             "completed_at": now(),
             "subject_hash": subject_hash(job["subject"]),
+            # Only until the mail is erased too.
+            **({"mail_pending": job["mail_pending"]} if "mail_pending" in job else {}),
         },
     )
     if job["source"] != "restore":
@@ -1960,6 +1993,7 @@ def expire_refusals(db):
 def run_due(state):
     stamp = now()
     expire_refusals(state.db)
+    erase_late_mail(state.db)
     for job in list(
         state.db.account_deletions.find(
             {

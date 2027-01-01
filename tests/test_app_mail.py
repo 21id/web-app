@@ -273,7 +273,7 @@ def test_words_of_the_app_are_neither_markup_nor_links(mail):
     assert "<img" not in html and "&lt;img" in html and "<a href=//" not in html
     assert "evil.example" not in html and "evil.example" not in plain
     assert calendar(message)["SUMMARY"] == (
-        "<img src=x onerror=1> & win at evil.example/x\\; a\\,b"
+        "<img src=x onerror=1> & win at evil.\u200bexample/\u200bx\\; a\\,b"
     )
 
 
@@ -577,3 +577,130 @@ def test_parallel_calls_and_workers_send_one_mail(world, mail):
         for index in world.db.app_mail_invites.index_information().values()
     }
     assert {"delete_at", "inviter_id", "address_key"} <= names
+
+
+def plain_of(message):
+    return message.get_body(("plain",)).get_content()
+
+
+@pytest.mark.parametrize(
+    "to",
+    [
+        "=?utf-8?b?Z3Vlc3Q=?=@example.org",
+        "=?utf-8?q?guest?=@example.org",
+        "=?utf-8?q?a=0D=0A?=@example.org",
+        "x=?utf-8?q?y?=@example.org",
+    ],
+)
+def test_an_encoded_address_is_refused(mail, to):
+    assert refusal(mail.ask(to=to)) == (422, "invalid_params")
+
+
+def test_the_letter_goes_to_exactly_the_address_that_was_checked(mail):
+    odd = "a!#$%&'*+-/=^?_`{|}~b.c=3Dd@example.org"
+    assert mail.status(to=odd) == "queued"
+    [message] = mail.run()
+    assert mail.sent[0][1] == [odd]
+    assert [a.addr_spec for a in message["To"].addresses] == [odd]
+
+
+def test_encoded_words_in_a_title_stay_words(mail):
+    title = "=?utf-8?q?a=0D=0ABcc:_x@evil.example?="
+    assert mail.status(title=title, place=title) == "queued"
+    [message] = mail.run()
+    assert message["Bcc"] is None
+    assert "utf-8" in message["Subject"] and "evil.example" not in message["Subject"]
+
+
+def test_a_mail_that_cannot_be_written_holds_up_no_other(world, mail, monkeypatch):
+    mail.status()
+    mail.status(to="good@example.org")
+    real_letter = app_mail.letter
+
+    def letter(state, item):
+        row = world.db.app_mail_invites.find_one({"_id": item["invite"]})
+        if row["email"] == GUEST:
+            raise ValueError(GUEST)
+        return real_letter(state, item)
+
+    monkeypatch.setattr(app_mail, "letter", letter)
+    assert [m["To"] for m in mail.run()] == ["good@example.org"]
+    for _ in range(app_mail.MAX_ATTEMPTS):
+        due(world)
+        mail.run()
+    bad = world.db.app_mail_queue.find_one({"status": {"$ne": "sent"}})
+    assert (bad["status"], bad["attempts"]) == ("failed", app_mail.MAX_ATTEMPTS)
+
+
+def test_no_link_of_the_app_reaches_subject_or_calendar(mail):
+    link = "https://evil.example/x"
+    assert mail.status(title=f"See {link}", place=link) == "queued"
+    [message] = mail.run()
+    values = calendar(message)
+    for text in (message["Subject"], values["SUMMARY"], values["LOCATION"]):
+        assert "evil" in text and "evil.example" not in text and "://" not in text
+    assert values["URL"] == mail.url
+
+
+def pause(world):
+    world.db.notification_pauses.insert_one(
+        {"_id": world.me, "resolved_by": None, "until": None}
+    )
+
+
+def test_a_paused_students_words_go_nowhere(world, mail):
+    mail.status()
+    mail.run()
+    mail.status("changed", session=None, title="Waiting words")
+    pause(world)
+    assert mail.run() == []
+    for kind in ("changed", "reminder"):
+        for session in (None, True):
+            response = mail.ask(kind, session=session, title="New words")
+            assert refusal(response) == (403, "sender_paused"), kind
+    # The guest still hears that it is off, in our words only.
+    assert mail.status("cancelled", title="New words", place="New place") == "queued"
+    [message] = mail.run()
+    assert calendar(message)["METHOD"] == "CANCEL"
+    assert "New" not in str(message["Subject"]) + plain_of(message)
+    assert "New" not in calendar(message)["SUMMARY"]
+
+
+def test_spellings_of_one_yandex_mailbox(mail):
+    spellings = (
+        "ivan.petrov@yandex.ru",
+        "ivan-petrov@ya.ru",
+        "Ivan.Petrov@yandex.com",
+        "ivan-petrov+x@yandex.kz",
+        "ivan.petrov@yandex.uz",
+    )
+    keys = {app_mail.address_key(app.state.settings, to) for to in spellings}
+    assert len(keys) == 1
+    other = app_mail.address_key(app.state.settings, "ivan-petrov@example.org")
+    assert other != app_mail.address_key(app.state.settings, "ivan.petrov@example.org")
+
+
+def test_a_day_without_a_mail_server_loses_nothing(world, mail, monkeypatch):
+    mail.status()
+    clock = [now()]
+    monkeypatch.setattr(app_mail, "now", lambda: clock[0])
+    until = clock[0] + timedelta(hours=24)
+    while clock[0] < until:
+        mail.failures = [ConnectionRefusedError()]
+        assert mail.run() == []
+        item = world.db.app_mail_queue.find_one()
+        assert item["status"] == "queued"
+        clock[0] = item["next_attempt_at"]
+    assert mail.status() == "queued"
+    mail.failures = []
+    assert clock[0] - until <= app_mail.LONGEST_WAIT
+    assert len(mail.run()) == 1
+
+
+def test_a_server_that_never_returns_ends_the_tries(world, mail):
+    mail.status()
+    old = now() - app_mail.GIVE_UP - timedelta(minutes=1)
+    world.db.app_mail_queue.update_many({}, {"$set": {"created_at": old}})
+    mail.failures = [ConnectionRefusedError()]
+    mail.run()
+    assert world.db.app_mail_queue.find_one()["status"] == "failed"
