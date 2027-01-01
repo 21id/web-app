@@ -1,0 +1,724 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://docs.21id.uz/device-view.schema.json",
+ "title": "21ID Screen view: a subset of Adaptive Cards 1.5",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "type",
+  "version",
+  "body"
+ ],
+ "properties": {
+  "$schema": {
+   "type": "string",
+   "maxLength": 200
+  },
+  "type": {
+   "const": "AdaptiveCard"
+  },
+  "version": {
+   "enum": [
+    "1.0",
+    "1.1",
+    "1.2",
+    "1.3",
+    "1.4",
+    "1.5"
+   ]
+  },
+  "21id": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [],
+   "properties": {
+    "accent": {
+     "enum": [
+      "blue",
+      "green",
+      "orange",
+      "red",
+      "neutral"
+     ]
+    },
+    "mode": {
+     "enum": [
+      "dark",
+      "light"
+     ]
+    }
+   }
+  },
+  "verticalContentAlignment": {
+   "enum": [
+    "top",
+    "center",
+    "bottom"
+   ]
+  },
+  "body": {
+   "$ref": "#/$defs/items"
+  },
+  "actions": {
+   "$ref": "#/$defs/actions"
+  }
+ },
+ "$defs": {
+  "TextBlock": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "type",
+    "text"
+   ],
+   "properties": {
+    "type": {
+     "const": "TextBlock"
+    },
+    "text": {
+     "type": "string",
+     "maxLength": 500
+    },
+    "size": {
+     "enum": [
+      "small",
+      "default",
+      "medium",
+      "large",
+      "extraLarge"
+     ]
+    },
+    "weight": {
+     "enum": [
+      "lighter",
+      "default",
+      "bolder"
+     ]
+    },
+    "color": {
+     "enum": [
+      "default",
+      "accent",
+      "good",
+      "warning",
+      "attention"
+     ]
+    },
+    "isSubtle": {
+     "type": "boolean"
+    },
+    "horizontalAlignment": {
+     "enum": [
+      "left",
+      "center",
+      "right"
+     ]
+    },
+    "wrap": {
+     "type": "boolean"
+    },
+    "maxLines": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 10
+    },
+    "spacing": {
+     "enum": [
+      "none",
+      "small",
+      "default",
+      "medium",
+      "large"
+     ]
+    },
+    "separator": {
+     "type": "boolean"
+    }
+   }
+  },
+  "Image": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "type",
+    "url"
+   ],
+   "properties": {
+    "type": {
+     "const": "Image"
+    },
+    "url": {
+     "type": "string",
+     "maxLength": 24000,
+     "pattern": "^(/(?!/)[^\\s\\\\]*|data:image/(png|jpeg);base64,[A-Za-z0-9+/=]+)$"
+    },
+    "size": {
+     "enum": [
+      "auto",
+      "small",
+      "medium",
+      "large",
+      "stretch"
+     ]
+    },
+    "style": {
+     "enum": [
+      "default",
+      "person"
+     ]
+    },
+    "horizontalAlignment": {
+     "enum": [
+      "left",
+      "center",
+      "right"
+     ]
+    },
+    "altText": {
+     "type": "string",
+     "maxLength": 120
+    },
+    "spacing": {
+     "enum": [
+      "none",
+      "small",
+      "default",
+      "medium",
+      "large"
+     ]
+    },
+    "separator": {
+     "type": "boolean"
+    }
+   }
+  },
+  "Container": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "type",
+    "items"
+   ],
+   "properties": {
+    "type": {
+     "const": "Container"
+    },
+    "items": {
+     "$ref": "#/$defs/items"
+    },
+    "style": {
+     "enum": [
+      "default",
+      "emphasis",
+      "accent",
+      "good",
+      "warning",
+      "attention"
+     ]
+    },
+    "selectAction": {
+     "$ref": "#/$defs/action"
+    },
+    "spacing": {
+     "enum": [
+      "none",
+      "small",
+      "default",
+      "medium",
+      "large"
+     ]
+    },
+    "separator": {
+     "type": "boolean"
+    }
+   }
+  },
+  "Column": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "type",
+    "items"
+   ],
+   "properties": {
+    "type": {
+     "const": "Column"
+    },
+    "items": {
+     "$ref": "#/$defs/items"
+    },
+    "width": {
+     "anyOf": [
+      {
+       "enum": [
+        "auto",
+        "stretch"
+       ]
+      },
+      {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 12
+      }
+     ]
+    },
+    "verticalContentAlignment": {
+     "enum": [
+      "top",
+      "center",
+      "bottom"
+     ]
+    },
+    "style": {
+     "enum": [
+      "default",
+      "emphasis",
+      "accent",
+      "good",
+      "warning",
+      "attention"
+     ]
+    },
+    "selectAction": {
+     "$ref": "#/$defs/action"
+    },
+    "spacing": {
+     "enum": [
+      "none",
+      "small",
+      "default",
+      "medium",
+      "large"
+     ]
+    },
+    "separator": {
+     "type": "boolean"
+    }
+   }
+  },
+  "ColumnSet": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "type",
+    "columns"
+   ],
+   "properties": {
+    "type": {
+     "const": "ColumnSet"
+    },
+    "columns": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 4,
+     "items": {
+      "$ref": "#/$defs/Column"
+     }
+    },
+    "style": {
+     "enum": [
+      "default",
+      "emphasis",
+      "accent",
+      "good",
+      "warning",
+      "attention"
+     ]
+    },
+    "selectAction": {
+     "$ref": "#/$defs/action"
+    },
+    "spacing": {
+     "enum": [
+      "none",
+      "small",
+      "default",
+      "medium",
+      "large"
+     ]
+    },
+    "separator": {
+     "type": "boolean"
+    }
+   }
+  },
+  "FactSet": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "type",
+    "facts"
+   ],
+   "properties": {
+    "type": {
+     "const": "FactSet"
+    },
+    "facts": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 8,
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "title",
+       "value"
+      ],
+      "properties": {
+       "title": {
+        "type": "string",
+        "maxLength": 60
+       },
+       "value": {
+        "type": "string",
+        "maxLength": 120
+       }
+      }
+     }
+    },
+    "spacing": {
+     "enum": [
+      "none",
+      "small",
+      "default",
+      "medium",
+      "large"
+     ]
+    },
+    "separator": {
+     "type": "boolean"
+    }
+   }
+  },
+  "ActionSet": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "type",
+    "actions"
+   ],
+   "properties": {
+    "type": {
+     "const": "ActionSet"
+    },
+    "actions": {
+     "$ref": "#/$defs/actions"
+    },
+    "spacing": {
+     "enum": [
+      "none",
+      "small",
+      "default",
+      "medium",
+      "large"
+     ]
+    },
+    "separator": {
+     "type": "boolean"
+    }
+   }
+  },
+  "ChoiceSet": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "type",
+    "id",
+    "choices"
+   ],
+   "properties": {
+    "type": {
+     "const": "Input.ChoiceSet"
+    },
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,39}$"
+    },
+    "label": {
+     "type": "string",
+     "maxLength": 60
+    },
+    "value": {
+     "type": "string",
+     "maxLength": 200
+    },
+    "style": {
+     "enum": [
+      "compact",
+      "expanded"
+     ]
+    },
+    "isMultiSelect": {
+     "type": "boolean"
+    },
+    "choices": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 20,
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "title",
+       "value"
+      ],
+      "properties": {
+       "title": {
+        "type": "string",
+        "maxLength": 60
+       },
+       "value": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+       }
+      }
+     }
+    },
+    "spacing": {
+     "enum": [
+      "none",
+      "small",
+      "default",
+      "medium",
+      "large"
+     ]
+    },
+    "separator": {
+     "type": "boolean"
+    }
+   }
+  },
+  "Number": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "type",
+    "id",
+    "min",
+    "max"
+   ],
+   "properties": {
+    "type": {
+     "const": "Input.Number"
+    },
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,39}$"
+    },
+    "label": {
+     "type": "string",
+     "maxLength": 60
+    },
+    "value": {
+     "type": "integer"
+    },
+    "min": {
+     "type": "integer"
+    },
+    "max": {
+     "type": "integer"
+    },
+    "spacing": {
+     "enum": [
+      "none",
+      "small",
+      "default",
+      "medium",
+      "large"
+     ]
+    },
+    "separator": {
+     "type": "boolean"
+    }
+   }
+  },
+  "Toggle": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "type",
+    "id",
+    "title"
+   ],
+   "properties": {
+    "type": {
+     "const": "Input.Toggle"
+    },
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,39}$"
+    },
+    "label": {
+     "type": "string",
+     "maxLength": 60
+    },
+    "title": {
+     "type": "string",
+     "maxLength": 80
+    },
+    "value": {
+     "enum": [
+      "true",
+      "false"
+     ]
+    },
+    "spacing": {
+     "enum": [
+      "none",
+      "small",
+      "default",
+      "medium",
+      "large"
+     ]
+    },
+    "separator": {
+     "type": "boolean"
+    }
+   }
+  },
+  "Submit": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "type"
+   ],
+   "properties": {
+    "type": {
+     "const": "Action.Submit"
+    },
+    "title": {
+     "type": "string",
+     "maxLength": 40
+    },
+    "data": {
+     "type": "object",
+     "maxProperties": 8,
+     "additionalProperties": {
+      "type": [
+       "string",
+       "number",
+       "boolean"
+      ],
+      "maxLength": 200
+     }
+    },
+    "style": {
+     "enum": [
+      "default",
+      "positive",
+      "destructive"
+     ]
+    },
+    "associatedInputs": {
+     "enum": [
+      "auto",
+      "none"
+     ]
+    }
+   }
+  },
+  "Execute": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "type",
+    "verb"
+   ],
+   "properties": {
+    "type": {
+     "const": "Action.Execute"
+    },
+    "title": {
+     "type": "string",
+     "maxLength": 40
+    },
+    "verb": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_./:-]{1,60}$"
+    },
+    "data": {
+     "type": "object",
+     "maxProperties": 8,
+     "additionalProperties": {
+      "type": [
+       "string",
+       "number",
+       "boolean"
+      ],
+      "maxLength": 200
+     }
+    },
+    "style": {
+     "enum": [
+      "default",
+      "positive",
+      "destructive"
+     ]
+    },
+    "associatedInputs": {
+     "enum": [
+      "auto",
+      "none"
+     ]
+    }
+   }
+  },
+  "action": {
+   "anyOf": [
+    {
+     "$ref": "#/$defs/Submit"
+    },
+    {
+     "$ref": "#/$defs/Execute"
+    }
+   ]
+  },
+  "actions": {
+   "type": "array",
+   "minItems": 1,
+   "maxItems": 6,
+   "items": {
+    "$ref": "#/$defs/action"
+   }
+  },
+  "element": {
+   "anyOf": [
+    {
+     "$ref": "#/$defs/TextBlock"
+    },
+    {
+     "$ref": "#/$defs/Image"
+    },
+    {
+     "$ref": "#/$defs/Container"
+    },
+    {
+     "$ref": "#/$defs/ColumnSet"
+    },
+    {
+     "$ref": "#/$defs/FactSet"
+    },
+    {
+     "$ref": "#/$defs/ActionSet"
+    },
+    {
+     "$ref": "#/$defs/ChoiceSet"
+    },
+    {
+     "$ref": "#/$defs/Number"
+    },
+    {
+     "$ref": "#/$defs/Toggle"
+    }
+   ]
+  },
+  "items": {
+   "type": "array",
+   "maxItems": 30,
+   "items": {
+    "$ref": "#/$defs/element"
+   }
+  }
+ }
+}
