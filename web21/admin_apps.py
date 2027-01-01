@@ -13,7 +13,13 @@ from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import Field
 
-from . import app_notifications, app_stats, delegated_messages, developers
+from . import (
+    app_notifications,
+    app_stats,
+    app_visits,
+    delegated_messages,
+    developers,
+)
 from .admin_reviews import active_pauses, nicknames
 from .administration import audit, next_offset, offset, operator
 from .review_items import difference, pending
@@ -46,6 +52,7 @@ Kind = Literal[
 
 async def create_indexes(db):
     app_stats.create_indexes(db)
+    app_visits.create_indexes(db)
     db.admin_audit.create_index(
         [("app_id", 1), ("at", -1)],
         partialFilterExpression={"app_id": {"$exists": True}},
@@ -468,6 +475,17 @@ def usage(key: UUID, request: Request, days: int = Query(30, ge=1, le=180)):
         },
         "days": [{"day": day, **table[day]} for day in sorted(table, reverse=True)],
     }
+
+
+@router.get("/apps/{key}/statistics", response_model=app_visits.Statistics)
+def statistics(
+    key: UUID,
+    request: Request,
+    days: app_visits.Period = app_visits.Period.month,
+):
+    """Visits of the app, with exact numbers."""
+    state, row = opened(request, key, "statistics")
+    return app_visits.statistics(state.db, row["_id"], days, exact=True)
 
 
 @router.get("/apps/{key}/reports")

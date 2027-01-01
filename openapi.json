@@ -569,6 +569,56 @@
         }
       }
     },
+    "/api/apps/{key}/statistics": {
+      "get": {
+        "summary": "Statistics",
+        "description": "Visits for the owner and managers: totals, no small numbers of students.",
+        "operationId": "statistics_api_apps__key__statistics_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Period",
+              "default": 30
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Statistics"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/apps/{key}/overview": {
       "get": {
         "summary": "Overview",
@@ -3132,6 +3182,56 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/apps/{key}/statistics": {
+      "get": {
+        "summary": "Statistics",
+        "description": "Visits of the app, with exact numbers.",
+        "operationId": "statistics_api_admin_apps__key__statistics_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Period",
+              "default": 30
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Statistics"
+                }
               }
             }
           },
@@ -25788,6 +25888,43 @@
         ],
         "title": "Credential"
       },
+      "Day": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "title": "Day"
+          },
+          "visits": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visits"
+          },
+          "students": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Students"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "visits",
+          "students"
+        ],
+        "title": "Day"
+      },
       "Declaration": {
         "properties": {
           "entry": {
@@ -26459,6 +26596,38 @@
           "tribes"
         ],
         "title": "Facets"
+      },
+      "Figure": {
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value",
+          "previous"
+        ],
+        "title": "Figure"
       },
       "File": {
         "properties": {
@@ -28934,6 +29103,15 @@
           "user_ids"
         ],
         "title": "People"
+      },
+      "Period": {
+        "type": "integer",
+        "enum": [
+          7,
+          30,
+          90
+        ],
+        "title": "Period"
       },
       "PhonePoll": {
         "properties": {
@@ -31532,6 +31710,83 @@
           "method"
         ],
         "title": "Started"
+      },
+      "Statistics": {
+        "properties": {
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "visits": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "students": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "new_students": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "team_visits": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team Visits"
+          },
+          "completed_only": {
+            "type": "boolean",
+            "title": "Completed Only"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/Day"
+            },
+            "type": "array",
+            "title": "Series"
+          },
+          "hours": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hours"
+          }
+        },
+        "type": "object",
+        "required": [
+          "days",
+          "since",
+          "visits",
+          "students",
+          "new_students",
+          "team_visits",
+          "completed_only",
+          "series",
+          "hours"
+        ],
+        "title": "Statistics"
       },
       "Stats": {
         "properties": {

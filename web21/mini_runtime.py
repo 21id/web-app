@@ -26,6 +26,7 @@ from redis.exceptions import RedisError
 
 from . import (
     app_files,
+    app_visits,
     compatibility,
     delegated_messages,
     device_apps,
@@ -212,6 +213,8 @@ def open_session(state, row, payload: SessionRequest):
         state.db.mini_consents.find_one({"app_id": row["_id"], "user_id": user["_id"]}),
     ):
         raise Problem(403, "consent_required", "The student has not allowed access")
+    if mode == "listed":
+        app_visits.record(state, row, user["_id"])
     raw = "21mini_" + secrets.token_urlsafe(32)
     expires = now() + SESSION
     state.db.mini_sessions.insert_one(
@@ -266,6 +269,8 @@ def resolve_session(state, row, raw):
     if record["via"] in ("launch", "terminal"):
         allowed = mini_apps.consented(db, row["_id"], user["_id"])
         declared &= allowed | mini_apps.NO_CONSENT
+    if mode == "listed":
+        app_visits.record(state, row, user["_id"])
     return user, scopes & (declared | special | {"openid"})
 
 

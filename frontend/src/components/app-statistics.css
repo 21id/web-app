@@ -1,0 +1,27 @@
+.app-statistics { display: grid; gap: 14px; min-width: 0; }
+.app-statistics > .section-tabs { margin: 0; }
+.stat-figures { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 10px; }
+.stat-figures > div { display: grid; gap: 4px; align-content: start; padding: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--id21-radius-card); }
+.stat-figures dt { color: var(--muted); font-size: .82rem; }
+.stat-figures dd { margin: 0; font-size: 1.9rem; font-weight: 800; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.stat-figures dd.stat-few { font-size: 1.15rem; line-height: 1.9rem; padding-block: .35rem; }
+.stat-figures dd.stat-change { font-size: .8rem; font-weight: 600; color: var(--muted); }
+.stat-chart { margin: 0; display: grid; gap: 6px; }
+.stat-readout { margin: 0; min-height: 2.8em; font-size: .86rem; font-weight: 700; line-height: 1.4; }
+.stat-top { font-size: .72rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.stat-plot { height: 180px; border-block: 1px solid var(--line); touch-action: pan-y; }
+.stat-plot svg { display: block; overflow: visible; }
+.stat-bar { fill: var(--accent-line); }
+.stat-bar-students { fill: var(--accent); }
+.stat-cursor { fill: var(--hover); }
+.stat-ticks { display: flex; justify-content: space-between; gap: 6px; font-size: .72rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.stat-legend { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: .8rem; color: var(--muted); }
+.stat-legend li::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-inline-end: 6px; border-radius: 3px; background: var(--accent-line); }
+.stat-legend li.stat-students::before { background: var(--accent); }
+.stat-table { margin-top: 8px; }
+.stat-table summary { min-height: 44px; display: list-item; align-content: center; cursor: pointer; font-size: .84rem; font-weight: 700; color: var(--accent-text); }
+.stat-table table { width: 100%; border-collapse: collapse; font-size: .84rem; font-variant-numeric: tabular-nums; }
+.stat-table th, .stat-table td { text-align: start; padding: 7px 8px 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.stat-table thead th { color: var(--muted); font-size: .74rem; }
+.stat-table tbody th { font-weight: 600; }
+.stat-notes { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: .8rem; line-height: 1.5; }
