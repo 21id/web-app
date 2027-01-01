@@ -75,7 +75,11 @@ class Handler(BaseHTTPRequestHandler):
         if not self.signed():
             return self.answer(403)
         url = urlsplit(self.path)
-        path = ROOT / unquote(url.path).lstrip("/")
+        folder = os.path.realpath(ROOT)
+        target = os.path.realpath(os.path.join(folder, unquote(url.path).lstrip("/")))
+        if not target.startswith(folder + os.sep):
+            return self.answer(403)
+        path = Path(target)
         if self.command == "PUT":
             digest = base64.b64encode(hashlib.md5(body).digest()).decode()
             if self.headers.get("Content-MD5") != digest or (ROOT / "broken").exists():
