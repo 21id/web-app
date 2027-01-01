@@ -40,7 +40,7 @@ NOT_HISTORY = [
 SPECIAL = ("school:students:read", "messages:moderated", "messages:images")
 BASIC = frozenset({"openid", "profile", "offline_access"})
 Kind = Literal[
-    "app", "app_change", "mini", "mini_change", "action", "widget", "template"
+    "app", "app_change", "mini", "mini_change", "action", "widget", "template", "device"
 ]
 
 

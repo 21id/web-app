@@ -27,6 +27,7 @@ from . import (
     administration,
     ai,
     app_actions,
+    app_files,
     app_keys,
     app_logins,
     app_notifications,
@@ -41,10 +42,12 @@ from . import (
     data_export,
     delegated_messages,
     developers,
+    device_apps,
     directory,
     disown,
     face,
     hardware,
+    hosting_limits,
     issuance,
     issuance_keys,
     join_links,
@@ -71,6 +74,7 @@ from . import (
     students,
     sync_clients,
     telegram_signin,
+    terminals,
     tribes,
     verification,
     widgets,
@@ -88,6 +92,7 @@ from .sessions import (
     end_face_sessions,
     login,
     now,
+    require_recent,
     session,
 )
 
@@ -133,10 +138,13 @@ async def lifespan(app: FastAPI):
             admin_activity,
             widgets,
             account_deletion,
+            app_files,
             telegram_signin,
             disown,
             staff,
             ai,
+            device_apps,
+            terminals,
         ):
             if hasattr(module, "indexes"):
                 await module.indexes(state.db)
@@ -144,6 +152,7 @@ async def lifespan(app: FastAPI):
         if not config.face_enabled:
             end_face_sessions(state.db)
         state.hydra = hydra
+        state.device_http = httpx.Client(trust_env=False)
         state.ai_http = ai.client()
         state.s3 = boto3.client(
             "s3", endpoint_url=config.s3_endpoint, region_name=config.s3_region
@@ -191,6 +200,7 @@ async def lifespan(app: FastAPI):
             await ai.close(state)
             if reconciliation is not None:
                 await reconciliation
+            state.device_http.close()
             state.s3.close()
             state.redis.close()
 
@@ -213,6 +223,8 @@ for module in (
     verification,
     # Before `administration`: its /apps/{key} would take fixed paths such as /apps/review.
     admin_apps,
+    device_apps,
+    terminals,
     administration,
     staff,
     communities,
@@ -243,6 +255,7 @@ for module in (
     mini_runtime,
     mini_admin,
     mini_hosting,
+    hosting_limits,
     admin_broadcasts,
     admin_activity,
     admin_manage,
@@ -252,6 +265,7 @@ for module in (
     dashboard,
     telegram_signin,
     account_deletion,
+    app_files,
     data_export,
     ai,
 ):
@@ -274,7 +288,9 @@ async def guard(request: Request, call_next):
         # A terminal, by its service token. This method only; the route checks the token.
         and (request.method, request.url.path) != ("POST", "/api/room-identity/resolve")
         # Bearer-only APIs: no portal cookie, so no CSRF header either.
-        and not request.url.path.startswith(("/api/v1/", "/api/internal/"))
+        and not request.url.path.startswith(
+            ("/api/v1/", "/api/internal/", "/api/terminal/")
+        )
         and request.method != "GET"
         and request.headers.get("X-21ID") != "1"
     ):
@@ -388,6 +404,7 @@ def me(request: Request):
         {
             "id": d["_id"],
             "label": d["label"],
+            "place": d.get("place", ""),
             "last_seen": d["last_seen"],
             "current": d["_id"] == device["_id"],
         }
@@ -401,26 +418,25 @@ def me(request: Request):
     ]
     try:
         permissions = grants(state.hydra, key)
+        clients = [grant["client_id"] for grant in permissions]
+        approvals: dict = {}
+        for row in db.audit.find(
+            {
+                "event": "consent.granted",
+                "user_id": key,
+                "client_id": {"$in": clients},
+                "scopes": "offline_access",
+            },
+            {"client_id": 1, "device_hint": 1, "at": 1},
+        ).sort("at", -1):
+            recent = approvals.setdefault(row["client_id"], [])
+            if len(recent) < 5:
+                recent.append(row.get("device_hint"))
+        used = developers.last_used(db, key, clients)
         for grant in permissions:
-            approvals = (
-                db.audit.find(
-                    {
-                        "event": "consent.granted",
-                        "user_id": key,
-                        "client_id": grant["client_id"],
-                        "scopes": "offline_access",
-                    },
-                    {"device_hint": 1, "at": 1},
-                )
-                .sort("at", -1)
-                .limit(5)
-            )
-            grant["devices"] = list(
-                dict.fromkeys(
-                    a["device_hint"] for a in approvals if a.get("device_hint")
-                )
-            )
-            grant["last_used_at"] = developers.last_used(db, key, grant["client_id"])
+            hints = approvals.get(grant["client_id"], [])
+            grant["devices"] = list(dict.fromkeys(filter(None, hints)))
+            grant["last_used_at"] = used.get(grant["client_id"])
         available = True
     except HTTPException:
         permissions = []
@@ -555,6 +571,7 @@ def revoke_device(key: UUID, request: Request, response: Response):
     if here:
         app_logins.sign_out(request, response)
     else:
+        require_recent(request)
         app_logins.forget_everywhere(app.state, user)
         unlink(str(key), str(user["_id"]), user)
     audit(request, user["_id"], "auth.session.revoke")

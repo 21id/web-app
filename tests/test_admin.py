@@ -11,6 +11,7 @@ from web21 import administration
 from web21.admin_students import indexes
 from web21.sessions import now
 
+from .proofs import set_proof
 from .test_api import client as client
 from .test_management import portal as portal
 
@@ -223,14 +224,10 @@ def test_withdrawing_an_approved_action_is_recent_and_final(admin):
         "reason": "misused",
         "revision": seen_action(c, "approved"),
     }
-    proof = state.db.web_devices.find_one()["face_reauth"]
-    state.db.web_devices.update_one(
-        {}, {"$set": {"face_reauth.at": now() - timedelta(hours=1)}}
-    )
+    set_proof(state.db, timedelta(hours=1))
     assert c.post(path, json=body).status_code == 428
     assert state.db.app_actions.find_one()["status"] == "approved"
-    state.db.web_devices.update_one({}, {"$set": {"face_reauth": proof}})
-    state.db.web_devices.update_one({}, {"$set": {"face_reauth.at": now()}})
+    set_proof(state.db)
     assert c.post(path, json=body).is_success
     assert state.db.app_actions.find_one()["withdrawn_at"]
     # Even if it is submitted again, it can no longer be approved.

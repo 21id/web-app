@@ -1,7 +1,8 @@
 """App registration, isolated test clients, invitations, and OAuth activity."""
 
 import secrets
-from datetime import timedelta
+import time
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -17,16 +18,17 @@ from .apps import (
     client_addresses,
     client_definition,
     client_path,
+    in_zone,
     recorded,
 )
 from .onboarding import Nickname, digest, limited
 from .photos import clean_photo
 from .review_items import difference, note
-from .sessions import current, now, require_recent
+from .sessions import confirmed, current, now, require_recent
 
 router = APIRouter(prefix="/api")
-# How long ago the docs console's user may have signed in for disruptive actions.
-DOCS_FRESH = timedelta(minutes=30)
+# How old the sign-in of the CLI or docs console may be for disruptive actions.
+DOCS_FRESH = timedelta(days=30)
 # Only an administrator grants these to an app; no app can ask for them.
 SPECIAL_SCOPES = frozenset(
     {"school:students:read", "messages:moderated", "messages:images"}
@@ -46,13 +48,31 @@ def actor(request):
 
 
 def require_fresh(request):
-    """A recent sign-in, for actions that can break a running app."""
+    """A proof for actions that can break a running app or create a secret.
+
+    In the portal a confirmation within five minutes; from the CLI or docs a sign-in of
+    the last thirty days and a tap in Telegram for this action.
+    """
     if not getattr(request.state, "actor", None):
         require_recent(request)
         return
     signed_in = getattr(request.state, "auth_time", None)
     if signed_in is None or now() - signed_in > DOCS_FRESH:
         raise Problem(428, "recent_sign_in_required", "Sign in again to continue.")
+    require_confirmed(
+        request.app.state.db, request.state.holder, request.state.actor, "keys"
+    )
+
+
+def require_confirmed(db, holder, uid, action):
+    """A tap in Telegram, within five minutes, for ``action`` by this CLI or console."""
+    if not confirmed(db, holder, uid, action):
+        raise Problem(
+            428,
+            "confirmation_required",
+            "Confirm this action in Telegram.",
+            action=action,
+        )
 
 
 def audit(request, action, app_id, **meta):
@@ -66,8 +86,18 @@ def audit(request, action, app_id, **meta):
     )
 
 
+CATALOG_SECONDS = 60
+
+
 def catalog(state, lang="en"):
-    """auth-api owns the only list of permissions."""
+    """auth-api owns the only list of permissions. Asked once a minute at most; while it
+    does not answer, the last list stays in use, so apps keep opening."""
+    cache = getattr(state, "scope_catalogs", None)
+    if cache is None:
+        cache = state.scope_catalogs = {}
+    stamp, kept = cache.get(lang, (0.0, None))
+    if kept and time.monotonic() - stamp < CATALOG_SECONDS:
+        return kept
     try:
         rows = (
             httpx.get(
@@ -78,9 +108,13 @@ def catalog(state, lang="en"):
             .raise_for_status()
             .json()
         )
-        return {row["id"]: row for row in rows}
+        found = {row["id"]: row for row in rows}
     except httpx.HTTPError, TypeError, KeyError, ValueError:
+        if kept:
+            return kept
         raise HTTPException(503, "Cannot load the permission catalog") from None
+    cache[lang] = (time.monotonic(), found)
+    return found
 
 
 def check_scopes(state, scopes, *, sandbox=False):
@@ -202,6 +236,14 @@ def present(state, row):
     return item
 
 
+def refuse_hosted_address(state, domain, stored):
+    """A name under the hosting domain is some app's own: only the app that has it keeps it."""
+    zone = getattr(state.settings, "mini_hosting_domain", "21app.uz")
+    own_ones = (stored.get("domain"), (stored.get("change") or {}).get("domain"))
+    if in_zone(domain, zone) and domain not in own_ones:
+        raise Problem(422, "invalid_url", "This address is reserved")
+
+
 def keep_login_url(payload: Application, stored):
     """The fields to save. Older clients do not send `login_url`: it stays as it is."""
     data = payload.model_dump()
@@ -229,6 +271,7 @@ def edit(key: UUID, payload: Application, request: Request):
     state = request.app.state
     row = own(request, key)
     check_scopes(state, payload.scopes, sandbox=True)
+    refuse_hosted_address(state, payload.domain, row)
     query = {"_id": str(key), "owner": row["owner"], "status": "pending"}
     apps = state.db.web_apps
     if not apps.update_one(query, {"$set": {"status": "editing"}}).matched_count:
@@ -419,11 +462,19 @@ def test_info(request: Request):
         if app:
             out = {"sub": "test-" + app["test_client_id"], "sandbox": True}
             for scope, fields in {
-                "profile": {"login": "testuser", "name": "Test", "surname": "Student"},
+                "profile": {
+                    "login": "teststudent",
+                    "name": "Test",
+                    "surname": "Student",
+                },
                 "email": {"personal_email": "student@example.invalid"},
                 "phone": {"phone": "+12025550100"},
                 "telegram": {"telegram_id": 0},
-                "s21:campus": {"campus": "Sandbox Campus", "wave": "SANDBOX"},
+                "s21:campus": {
+                    "campus": "Sandbox Campus",
+                    "wave": "SANDBOX",
+                    "parallel": "Sandbox",
+                },
             }.items():
                 if scope in app["scopes"]:
                     out.update(fields)
@@ -483,36 +534,61 @@ def auth_photo(token: str, request: Request):
     return image(state, (profile or {}).get("photo"))
 
 
-def last_used(db, subject, client_id):
-    row = db.web_client_usage.find_one({"_id": f"{subject}:{client_id}"})
-    return row["at"] if row else None
+def last_used(db, subject, client_ids):
+    """{client_id: time} for those of `client_ids` the student has used."""
+    ids = {f"{subject}:{client}": client for client in client_ids}
+    rows = db.web_client_usage.find({"_id": {"$in": list(ids)}})
+    return {ids[row["_id"]]: row["at"] for row in rows}
 
 
 def history(db, subject, *, hidden=""):
     """Apps the student signed in to; `hidden` is the portal itself."""
-    entries = {}
+    events = {}
     for event in db.audit.find({"event": "consent.granted", "user_id": subject}).sort(
         "at", -1
     ):
         client = event.get("client_id")
-        if not client or client == hidden or client in entries:
-            continue
-        removed = db.web_disconnected.find_one({"_id": subject + ":" + client})
-        if removed and (not event.get("at") or event["at"] <= removed["at"]):
-            continue
-        app = (
-            db.web_apps.find_one({"$or": [{"_id": client}, {"test_client_id": client}]})
-            or {}
+        if client and client != hidden:
+            events.setdefault(client, []).append(event)
+    clients = list(events)
+    removed = {
+        row["_id"]: row["at"]
+        for row in db.web_disconnected.find(
+            {"_id": {"$in": [subject + ":" + client for client in clients]}}
         )
-        entries[client] = {
-            "client_id": client,
-            "name": event.get("client_name") or app.get("name") or client,
-            "scopes": event.get("scopes", []),
-            "granted_at": event.get("at"),
-            "last_used_at": last_used(db, subject, client),
-            "devices": [event["device_hint"]] if event.get("device_hint") else [],
-        }
-    return list(entries.values())
+    }
+    names = {}
+    for app in db.web_apps.find(
+        {"$or": [{"_id": {"$in": clients}}, {"test_client_id": {"$in": clients}}]},
+        {"name": 1, "test_client_id": 1},
+    ):
+        names[app["_id"]] = names[app.get("test_client_id")] = app.get("name")
+    used = last_used(db, subject, clients)
+    entries = []
+    for client, granted in events.items():
+        since = removed.get(subject + ":" + client)
+        # The newest consent given after the app was last disconnected.
+        event = next(
+            (e for e in granted if since is None or (e.get("at") and e["at"] > since)),
+            None,
+        )
+        if not event:
+            continue
+        entries.append(
+            {
+                "client_id": client,
+                "name": event.get("client_name") or names.get(client) or client,
+                "scopes": event.get("scopes", []),
+                "granted_at": event.get("at"),
+                "last_used_at": used.get(client),
+                "devices": [event["device_hint"]] if event.get("device_hint") else [],
+            }
+        )
+    # In the order of each app's shown consent, newest first.
+    entries.sort(
+        key=lambda e: e["granted_at"] or datetime.min.replace(tzinfo=UTC), reverse=True
+    )
+    return entries
 
 
 @router.get("/apps/{key}/overview")

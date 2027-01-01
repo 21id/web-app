@@ -13,6 +13,7 @@ from web21.onboarding import digest
 from web21.physical import REVIEWED
 from web21.sessions import now
 
+from .proofs import set_proof
 from .test_api import client as client
 from .test_login import signed
 
@@ -275,9 +276,7 @@ def test_a_new_passkey_needs_a_recent_sign_in(portal, monkeypatch):
     monkeypatch.setattr("web21.hardware.call", call)
     path = "/api/hardware/register/options"
     assert c.post(path).is_success
-    state.db.web_devices.update_one(
-        {}, {"$set": {"face_reauth.at": now() - timedelta(minutes=6)}}
-    )
+    set_proof(state.db, timedelta(minutes=6))
     stale = c.post(path)
     assert stale.status_code == 428
     assert stale.json()["code"] == "recent_sign_in_required"

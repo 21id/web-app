@@ -14,6 +14,7 @@ from web21 import onboarding, security_events, sessions
 from web21.client_ip import client_ip
 from web21.main import app
 
+from .proofs import set_proof
 from .test_api import client  # noqa: F401  (fixture)
 from .test_directory import MemoryRedis
 from .test_login import signed
@@ -126,14 +127,18 @@ def test_event_meta_drops_private_values(client):  # noqa: F811
 
 def test_destructive_actions_need_a_recent_sign_in(client, monkeypatch):  # noqa: F811
     user = {"_id": app.state.db.user.find_one()["_id"]}
-    device = {"face_reauth": {"subject": user["_id"], "at": sessions.now()}}
+    uid = str(user["_id"])
+    device = {"_id": "d", "confirmed_at": {uid: sessions.now()}}
+    request = SimpleNamespace(
+        method="GET", scope={}, app=SimpleNamespace(state=app.state)
+    )
     monkeypatch.setattr(sessions, "current", lambda r: (device, {}, user))
-    assert sessions.require_recent(None) == user
-    device["face_reauth"]["at"] -= timedelta(minutes=6)
-    for stale in (device, {}):
+    assert sessions.require_recent(request) == user
+    device["confirmed_at"][uid] -= timedelta(minutes=6)
+    for stale in (device, {"_id": "d"}):
         monkeypatch.setattr(sessions, "current", lambda r, d=stale: (d, {}, user))
         with pytest.raises(HTTPException) as error:
-            sessions.require_recent(None)
+            sessions.require_recent(request)
         assert error.value.status_code == 428
         assert error.value.detail["code"] == "recent_sign_in_required"
 
@@ -297,13 +302,11 @@ def test_telegram_link_needs_a_recent_sign_in_and_warns_by_email(client, monkeyp
     db.web_devices.update_one(
         {}, {"$set": {f"members.{db.user.find_one()['_id']}": "email"}}
     )
-    db.web_devices.update_one(
-        {}, {"$set": {"face_reauth.at": sessions.now() - timedelta(minutes=6)}}
-    )
+    set_proof(db, timedelta(minutes=6))
     stale = client.post("/api/telegram-link")
     assert (stale.status_code, stale.json()["code"]) == (428, "recent_sign_in_required")
     assert not warned and not db.web_links.count_documents({})
-    db.web_devices.update_one({}, {"$set": {"face_reauth.at": sessions.now()}})
+    set_proof(db)
     assert client.post("/api/telegram-link").is_success
     assert warned == ["student"]
 
@@ -354,13 +357,13 @@ def test_handoff_carries_the_real_sign_in_time(client, monkeypatch):  # noqa: F8
     monkeypatch.setattr(onboarding, "login_info", lambda *args: None)
     db = app.state.db
     client.post("/api/login", json=signed(True))
-    db.web_devices.update_one(
-        {}, {"$set": {"face_reauth.at": sessions.now() - timedelta(days=2)}}
-    )
-    signed_in = db.web_devices.find_one()["face_reauth"]["at"]
+    uid = db.user.find_one()["_id"]
+    old = sessions.now() - timedelta(days=2)
+    db.web_devices.update_one({}, {"$set": {f"signed_at.{uid}": old}})
+    signed_in = db.web_devices.find_one()["signed_at"][str(uid)]
     assert client.post("/api/handoff", json={"challenge": "one"}).is_success
     assert db.web_handoffs.find_one({"challenge": "one"})["auth_time"] == signed_in
     # A proof of another account's sign-in says nothing about this one.
-    db.web_devices.update_one({}, {"$set": {"face_reauth.subject": "someone-else"}})
+    db.web_devices.update_one({}, {"$unset": {"signed_at": ""}})
     assert client.post("/api/handoff", json={"challenge": "two"}).is_success
     assert "auth_time" not in db.web_handoffs.find_one({"challenge": "two"})

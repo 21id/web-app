@@ -1,0 +1,169 @@
+{
+ "type": "AdaptiveCard",
+ "version": "1.5",
+ "21id": {
+  "accent": "blue",
+  "mode": "dark"
+ },
+ "body": [
+  {
+   "type": "TextBlock",
+   "text": "What do you need?",
+   "wrap": true,
+   "size": "large",
+   "weight": "bolder"
+  },
+  {
+   "type": "ColumnSet",
+   "columns": [
+    {
+     "type": "Column",
+     "width": "stretch",
+     "items": [
+      {
+       "type": "TextBlock",
+       "text": "Rooms",
+       "wrap": true,
+       "size": "medium",
+       "weight": "bolder",
+       "horizontalAlignment": "center"
+      },
+      {
+       "type": "TextBlock",
+       "text": "Book a meeting room",
+       "wrap": true,
+       "size": "small",
+       "isSubtle": true,
+       "horizontalAlignment": "center",
+       "spacing": "small"
+      }
+     ],
+     "style": "emphasis",
+     "selectAction": {
+      "type": "Action.Execute",
+      "verb": "open",
+      "data": {
+       "id": "rooms"
+      }
+     },
+     "verticalContentAlignment": "center"
+    },
+    {
+     "type": "Column",
+     "width": "stretch",
+     "items": [
+      {
+       "type": "TextBlock",
+       "text": "Events",
+       "wrap": true,
+       "size": "medium",
+       "weight": "bolder",
+       "horizontalAlignment": "center"
+      },
+      {
+       "type": "TextBlock",
+       "text": "Today on campus",
+       "wrap": true,
+       "size": "small",
+       "isSubtle": true,
+       "horizontalAlignment": "center",
+       "spacing": "small"
+      }
+     ],
+     "style": "emphasis",
+     "selectAction": {
+      "type": "Action.Execute",
+      "verb": "open",
+      "data": {
+       "id": "events"
+      }
+     },
+     "verticalContentAlignment": "center"
+    }
+   ],
+   "spacing": "medium"
+  },
+  {
+   "type": "ColumnSet",
+   "columns": [
+    {
+     "type": "Column",
+     "width": "stretch",
+     "items": [
+      {
+       "type": "TextBlock",
+       "text": "Print",
+       "wrap": true,
+       "size": "medium",
+       "weight": "bolder",
+       "horizontalAlignment": "center"
+      },
+      {
+       "type": "TextBlock",
+       "text": "Send to printer",
+       "wrap": true,
+       "size": "small",
+       "isSubtle": true,
+       "horizontalAlignment": "center",
+       "spacing": "small"
+      }
+     ],
+     "style": "emphasis",
+     "selectAction": {
+      "type": "Action.Execute",
+      "verb": "open",
+      "data": {
+       "id": "print"
+      }
+     },
+     "verticalContentAlignment": "center"
+    },
+    {
+     "type": "Column",
+     "width": "stretch",
+     "items": [
+      {
+       "type": "TextBlock",
+       "text": "Help",
+       "wrap": true,
+       "size": "medium",
+       "weight": "bolder",
+       "horizontalAlignment": "center"
+      },
+      {
+       "type": "TextBlock",
+       "text": "Ask the staff",
+       "wrap": true,
+       "size": "small",
+       "isSubtle": true,
+       "horizontalAlignment": "center",
+       "spacing": "small"
+      }
+     ],
+     "style": "emphasis",
+     "selectAction": {
+      "type": "Action.Execute",
+      "verb": "open",
+      "data": {
+       "id": "help"
+      }
+     },
+     "verticalContentAlignment": "center"
+    }
+   ]
+  }
+ ],
+ "actions": [
+  {
+   "type": "Action.Execute",
+   "verb": "signin.qr",
+   "style": "positive",
+   "title": "Sign in with QR"
+  },
+  {
+   "type": "Action.Execute",
+   "verb": "signin.face",
+   "title": "Use Face ID"
+  }
+ ]
+}

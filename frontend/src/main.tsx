@@ -44,6 +44,8 @@ const PrivacySettings = lazy(() => import('./pages/privacy-settings').then(modul
 const Management = lazy(() => import('./pages/management').then(module => ({ default: module.Management })))
 const WidgetMarket = lazy(() => import('./widgets/market').then(module => ({ default: module.WidgetMarket })))
 const VisitorApp = lazy(() => import('./mini/visitor').then(module => ({ default: module.VisitorApp })))
+const TerminalScreen = lazy(() => import('./pages/terminal').then(module => ({ default: module.TerminalScreen })))
+const TerminalLogin = lazy(() => import('./pages/terminal-login').then(module => ({ default: module.TerminalLogin })))
 const MiniApps = lazy(() => import('./mini/apps').then(module => ({ default: module.MiniApps })))
 
 // Before any rewrite: the address a saved page is compared with.
@@ -327,6 +329,7 @@ function AccountApp() {
               : <PrivacySettings key={student.id} account={student.id} deletion={deletion} changed={deletionChanged} />}
           </SettingsLayout>
           : route === '/card' || route === '/physical' ? <CardPage student={student} reload={reload} />
+          : route === '/terminal-login' ? <TerminalLogin key={student.id} account={student.id} />
           : route === '/scan' ? <ScanPage hardware={config?.hardware} key={student.id} account={student.id} nickname={student.nickname} photo={student.photo_url} publicUrl={student.public_profile.url} />
           : miniRoute ? <MiniApps key={student.id} account={student.id} student={student} path={route} />
           : active === '/apps' ? <Applications apps={student.apps} account={student.id} path={route} save={save} busy={busy} error={t(error)} />
@@ -340,5 +343,5 @@ function AccountApp() {
 
 const publicId = /^\/@([a-z]{1,8})$/i.exec(route)?.[1] || /^\/p\/([a-f0-9]{24})$/i.exec(route)?.[1]
 const mount = document.getElementById('root')
-const page = route.startsWith('/p/') || route.startsWith('/@') ? <PublicProfile id={publicId ?? ''} /> : route === '/verify' ? <VerifyStudent /> : route === signedInPath ? <SignedIn /> : <AccountApp />
+const page = route.startsWith('/p/') || route.startsWith('/@') ? <PublicProfile id={publicId ?? ''} /> : route === '/verify' ? <VerifyStudent /> : route === '/terminal' ? <Suspense fallback={null}><TerminalScreen /></Suspense> : route === signedInPath ? <SignedIn /> : <AccountApp />
 if (mount) createRoot(mount).render(<I18nProvider><ErrorBoundary>{page}</ErrorBoundary></I18nProvider>)

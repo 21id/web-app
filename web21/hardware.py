@@ -191,12 +191,14 @@ def proven(request, response, result):
 
 def complete(request, response, result):
     user, credential = proven(request, response, result)
+    # A card is something held, not one of the proofs that earn trust.
     attach(
         request,
         response,
         user,
         credential,
         session(request),
+        proof="trust" if credential.startswith("passkey:") else None,
     )
     return {"status": "approved"}
 
@@ -389,5 +391,5 @@ def phone_poll(payload: PhonePoll, request: Request, response: Response):
     ):
         raise HTTPException(403, "Student unavailable")
     response.delete_cookie(COOKIE, secure=True, httponly=True)
-    attach(request, response, user, credential, session(request))
+    attach(request, response, user, credential, session(request), proof="trust")
     return {"status": "approved"}

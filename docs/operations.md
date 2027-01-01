@@ -88,6 +88,7 @@ Many students share one campus address. List those networks to widen the per-add
 - web-api: `CAMPUS_NETWORKS=<CAMPUS_CIDR>,<CAMPUS_CIDR>` and `CAMPUS_IP_MULTIPLIER` (1–100, default 10).
 - auth-api: the same two variables.
 - UI image: mount your own file over `/etc/nginx/campus.conf`, one `<CAMPUS_CIDR> 1;` per line. Those addresses use a separate zone of 100 requests a second instead of 10.
+- App host (`serverless/deploy/.env`): the same `CAMPUS_NETWORKS` and `CAMPUS_IP_MULTIPLIER`, for the per-address limits of hosted apps and of the deploy API.
 
 ## Community visibility and preferences
 

@@ -30,11 +30,18 @@ from pydantic import BaseModel, ConfigDict, Field
 from pymongo import MongoClient, ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
-from . import face, mini_apps, mini_hosting, onboarding, security_events
+from . import app_files, face, mini_apps, mini_hosting, onboarding, security_events
 from .administration import audit, global_role, operator, problem
 from .issuance import DAILY_ORDERS, LATE_PAYMENT
 from .mini_state import end_mini
-from .sessions import current, now, require_recent, revoke_consents, session
+from .sessions import (
+    current,
+    forget_known,
+    now,
+    require_recent,
+    revoke_consents,
+    session,
+)
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -123,6 +130,40 @@ INVENTORY = {
     "web_adm": entry("delete", "Administrator mark of the legacy tools", ids=("_id",)),
     # Sign-in and sessions
     "web_devices": entry("delete", "Signed-in browsers and linked accounts"),
+    "web_cli_logins": entry(
+        "delete", "CLI sign-ins by computer name", ids=("subject",)
+    ),
+    "web_confirmations": entry(
+        "delete", "Confirmations waiting for a tap in Telegram", ids=("subject",)
+    ),
+    "web_confirmed": entry("delete", "Given confirmations", ids=("subject",)),
+    "web_face_risk": entry(
+        "delete", "Face ID risk scores without images; 90 days", ids=("subject",)
+    ),
+    "web_face_locks": entry("delete", "Face ID lockouts; a day", parts=True),
+    "web_terminal_faces": entry(
+        "delete", "Face sign-in running at a screen; 2 minutes", nickname=("named",)
+    ),
+    "auth_session_time": entry(
+        "keep", "When a hashed sign-in session began; 31 days; no identity"
+    ),
+    "terminal_sessions": entry(
+        "delete", "Short sign-ins at 21ID screens", ids=("subject",)
+    ),
+    "terminal_logins": entry(
+        "delete",
+        "Codes a screen shows for sign-in; 20 minutes",
+        ids=("subject", "claimed_by"),
+    ),
+    "terminals": entry("keep", "21ID screens; no student", refs=("created_by",)),
+    "terminal_groups": entry("keep", "Apps of a campus or place; no identity"),
+    "terminal_pairings": entry("keep", "Pairing codes of screens; ten minutes"),
+    "terminal_images": entry("keep", "Pictures shown on screens; ten minutes"),
+    "device_releases": entry(
+        "delete",
+        "Device app releases of owned apps",
+        refs=("submitted_by", "reviewed_by"),
+    ),
     "web_handoffs": entry("delete", "One-use sign-in handoffs", ids=("subject",)),
     "web_links": entry("delete", "Telegram link tokens", ids=("subject",)),
     "web_logins": entry(
@@ -149,8 +190,9 @@ INVENTORY = {
     ),
     "web_proofs": entry("keep", "Used Telegram login hashes, no identity; minutes"),
     "web_known_browsers": entry(
-        "keep",
-        "Hash of browser token and account id; unlinkable after deletion; 1 year",
+        "delete",
+        "Browsers where the student signed in: hash, label, place; 1 year",
+        ids=("subject",),
     ),
     "web_room_codes": entry("delete", "Room entry codes", ids=("user",)),
     "web_face_captures": entry("keep", "Keyed hashes of photos, no identity; TTL"),
@@ -218,6 +260,11 @@ INVENTORY = {
     "mini_launches": entry("delete", "Mini-app launches", ids=("user_id",)),
     "mini_sessions": entry("delete", "Mini-app sessions", ids=("user_id",)),
     "mini_api_logs": entry("delete", "Mini-app API calls", ids=("user_id",)),
+    "app_files": entry("delete", "Files apps keep for the student", ids=("user_id",)),
+    "app_file_uploads": entry("delete", "Unfinished app uploads", ids=("user_id",)),
+    "app_file_apps": entry("delete", "File limits and usage of apps"),
+    "app_file_garbage": entry("delete", "Stored objects waiting to be removed"),
+    "app_file_retired": entry("delete", "Folders of deleted apps, kept 30 days"),
     "ai_usage": entry(
         "delete",
         "AI requests: model, tokens and cost, no text; 90 days",
@@ -228,6 +275,7 @@ INVENTORY = {
     ),
     "ai_totals": entry("delete", "Monthly AI totals of owned apps, no student"),
     "ai_settings": entry("keep", "AI settings; no identity"),
+    "security_settings": entry("keep", "Security settings; no identity"),
     "mini_reports": entry(
         "delete",
         "Reports about apps",
@@ -671,6 +719,7 @@ def lock_account(state, user):
     db.web_handoffs.delete_many({"subject": uid})
     db.web_links.delete_many({"subject": uid})
     db.web_room_codes.delete_many({"user": uid})
+    db.terminal_sessions.delete_many({"subject": uid})
     db.web_auth_photos.delete_many({"subject": uid})
     end_mini(db, user_id=uid)
     db.auth_qr.update_many(
@@ -1278,6 +1327,7 @@ def orphan_photos(state, *, apply=False, confirm=None):
 
 
 def erase_files(state, job, target):
+    app_files.erase_user(state, target.ids)
     # Deleting an object that is already gone succeeds, so a retry is safe.
     for key in file_keys(state.db, target):
         state.s3.delete_object(Bucket=state.settings.s3_bucket, Key=key)
@@ -1285,6 +1335,7 @@ def erase_files(state, job, target):
 
 APP_DATA = (
     "app_actions",
+    "device_releases",
     "app_api_keys",
     "web_widgets",
     "web_widget_data",
@@ -1332,6 +1383,7 @@ def retire_app(state, app):
                 {"$set": {"user_id": ObjectId(os.urandom(12)), "reason": ""}},
             )
     forget_messages(db, {"app_id": key})
+    app_files.retire(db, key)
     for name in APP_DATA:
         if name == "mini_reports" and app.get("status") == "suspended":
             db[name].delete_many({"app_id": key, "open": {"$ne": True}})
@@ -1592,6 +1644,7 @@ def erase_records(state, job, target):
     member = "members." + str(uid)
     db.web_devices.update_many({member: {"$exists": True}}, {"$unset": {member: ""}})
     db.web_devices.delete_many({"members": {}})
+    forget_known(db, uid)
     # Last: it replaces the ids that the queries above search for.
     scrub_names(db, job, target)
 
@@ -1915,6 +1968,7 @@ async def deletion_loop(state, stopped):
             try:
                 await asyncio.to_thread(run_due, state)
                 await asyncio.to_thread(data_export.cleanup, state)
+                await asyncio.to_thread(app_files.cleanup, state)
             except Exception:
                 log.exception("Account deletion worker failed")
 

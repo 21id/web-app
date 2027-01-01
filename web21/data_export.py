@@ -16,6 +16,7 @@ from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from . import app_files
 from .account_deletion import record
 from .apps import grants
 from .sessions import device_filter, now, require_recent
@@ -26,6 +27,8 @@ log = logging.getLogger(__name__)
 DAILY_EXPORTS = 3
 DAY = timedelta(days=1)
 LINK = 600
+# App files put into one export.
+APP_FILES_LIMIT = 100 * 1024 * 1024
 
 
 class Export(BaseModel):
@@ -172,6 +175,10 @@ def apps(state, uid):
         "mini_app_permissions": rows(
             db, "mini_consents", {"user_id": uid}, "app_id", "scopes", "granted_at"
         ),
+        "files": [
+            {"app_id": r["app_id"], **app_files.file_view(r)}
+            for r in db.app_files.find({"user_id": uid})
+        ],
         "ai_use": rows(
             db,
             "ai_usage",
@@ -386,6 +393,19 @@ def encode(value):
     raise TypeError(type(value).__name__)
 
 
+def add_app_files(state, uid, archive):
+    """Files that apps keep for the student, up to a total; `data.json` lists all."""
+    room = APP_FILES_LIMIT
+    for row in state.db.app_files.find({"user_id": uid}).sort("size", 1):
+        if row["size"] > room:
+            break
+        room -= row["size"]
+        body = app_files.storage(state).get_object(
+            Bucket=app_files.bucket(state), Key=row["key"]
+        )["Body"]
+        archive.writestr(f"files/{row['app_id']}/{row['path']}", body.read())
+
+
 def build(state, user):
     output = BytesIO()
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -401,6 +421,7 @@ def build(state, user):
             archive.writestr(
                 f"photos/{name}.jpg", body["Body"].read(), zipfile.ZIP_STORED
             )
+        add_app_files(state, user["_id"], archive)
     return output.getvalue()
 
 

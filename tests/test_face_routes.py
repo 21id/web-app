@@ -30,7 +30,7 @@ def start(visitor, nickname="student", enroll=False):
 def finish(visitor, challenge, payload):
     return visitor.post(
         "/api/face/finish",
-        data={"id": challenge},
+        data={"id": challenge, "times": "0"},
         files={"frames": ("a.jpg", payload, "image/jpeg")},
     )
 
@@ -157,7 +157,7 @@ def test_abandoned_starts_spend_a_budget(enrolled, monkeypatch):
     for _ in range(face.START_BUDGETS[0][2]):
         challenge = start(visitor)
         assert challenge.json()["directions"][0] in face.DIRECTIONS
-        assert len(challenge.json()["directions"]) == 1
+        assert len(challenge.json()["directions"]) == 2
     assert start(visitor).json()["code"] == "too_many_failures"
     # Another nickname from the same address is not held back.
     assert start(visitor, "nobody").status_code == 200
@@ -203,19 +203,6 @@ def test_match_signs_in_without_school_email(enrolled, monkeypatch):
     assert visitor.get("/api/me").status_code == 200
 
 
-def test_optional_email_code_holds_the_session_back(enrolled):
-    app.state.settings.face_email_code = True
-    visitor = browser()
-    challenge = start(visitor).json()["id"]
-    result = finish(visitor, challenge, b"login").json()
-    assert result["status"] == "second_factor"
-    assert visitor.get("/api/me").status_code == 401
-    assert visitor.post(
-        "/api/face/verify", json={"id": challenge, "code": result["demo_code"]}
-    ).is_success
-    assert visitor.get("/api/me").status_code == 200
-
-
 def test_capture_digests_expire(enrolled):
     index = app.state.db.web_face_captures.index_information()["at_1"]
     assert index["expireAfterSeconds"] == face.CAPTURE_RETENTION.total_seconds()
@@ -245,7 +232,7 @@ def frame(visitor, challenge):
 def test_live_frames_need_the_browser_challenge_and_are_bounded(enrolled, monkeypatch):
     seen = []
 
-    def observe(cfg, raw, directions, state, debug):
+    def observe(cfg, raw, directions, state, debug, holds):
         seen.append(state)
         return {"step": len(seen)}, {"step": len(seen)}
 
@@ -275,7 +262,7 @@ def confirm(visitor, challenge, accept=True):
 def test_search_asks_is_this_you_and_tells_the_student(enrolled):
     visitor = browser()
     challenge = search(visitor).json()
-    assert len(challenge["directions"]) == 1
+    assert len(challenge["directions"]) == 2
 
     found = finish(visitor, challenge["id"], b"search").json()
 
@@ -362,7 +349,7 @@ def test_a_close_second_is_not_a_match():
 
 
 def test_one_photo_of_someone_else_stops_the_search(enrolled, monkeypatch):
-    def mixed(cfg, frames, directions, each):
+    def mixed(cfg, frames, directions, each, *limits):
         each.extend([[1.0, 0.0], [0.0, 1.0]])
         return [1.0, 0.0]
 

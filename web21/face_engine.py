@@ -18,6 +18,8 @@ TURN_X = 0.12
 # Sign-in and setup ask for a small turn: nose movement away from the person's OWN
 # straight-ahead pose, as a share of eye distance. Roughly 9 degrees.
 TURN = 0.06
+# What can be asked; the server picks the order and how long each must be held.
+PROMPTS = ("left", "right")
 # A turn must be seen in this many consecutive frames.
 HOLD_SAMPLES = 2
 # Straight ahead: this many consecutive frames that agree with each other.
@@ -41,6 +43,14 @@ DETECTOR_SCORE = 0.75
 # these factors, and class 1 of the output means a live face.
 SPOOF_SCALES = (2.7, 4.0)
 MIN_LIVE = 0.6
+# Every frame must reach this, and each model on its own must average this over them.
+MIN_LIVE_FRAME = 0.3
+MIN_LIVE_MODEL = 0.5
+# A head does not teleport between two photos: nose pose (share of eye distance),
+# face centre and size (shares of the face width).
+MAX_POSE_JUMP = 0.45
+MAX_BOX_SHIFT = 1.0
+MAX_BOX_SCALE = 1.6
 # A screen's pixel grid shows as a spike in the face spectrum; webcam faces of
 # real people measured up to 20, photographed pixel grids in the hundreds.
 MAX_MOIRE = 60.0
@@ -54,9 +64,11 @@ _decoder_slot = Lock()
 class CaptureError(Exception):
     """A rejected capture. ``code`` is safe to show: it never carries a score."""
 
-    def __init__(self, code, **detail):
+    def __init__(self, code, reasons=(), **detail):
         super().__init__(code)
         self.code = code
+        # Named reasons for the risk record; never shown to the visitor.
+        self.reasons: list[str] = list(reasons)
         # Pose progress only (step, percent, count); safe to show and log.
         self.detail = detail
 
@@ -129,7 +141,8 @@ def offsets(center, points):
     head = seen_from(center, points)
     if head is None:
         return None
-    turn = (head[0] - _shape(center)[0]) / TURN
+    start = _shape(center)
+    turn = (head[0] - start[0]) / TURN
     return {"left": turn, "right": -turn}
 
 
@@ -140,8 +153,9 @@ class Track:
     plain data so that live guidance can keep it between requests.
     """
 
-    def __init__(self, directions, state=None):
+    def __init__(self, directions, state=None, holds=None):
         self.directions = directions
+        self.holds = holds
         self.state: dict[str, Any] = state or {
             "center": None,
             "recent": [],
@@ -197,7 +211,8 @@ class Track:
         if amount >= 1:
             state["off"] = 0
             state["hold"] += 1
-            if state["hold"] < HOLD_SAMPLES:
+            needed = self.holds[state["step"]] if self.holds else HOLD_SAMPLES
+            if state["hold"] < needed:
                 return None
             state.update(step=state["step"] + 1, hold=0, reached=0.0)
             return "step"
@@ -224,8 +239,12 @@ class Track:
 
 
 def initialize(cfg):
-    global _ready
+    global _ready, MIN_LIVE, MIN_LIVE_FRAME, MIN_LIVE_MODEL, MAX_MOIRE
     _ready = None
+    MIN_LIVE = getattr(cfg, "face_live_mean", MIN_LIVE)
+    MIN_LIVE_FRAME = getattr(cfg, "face_live_frame", MIN_LIVE_FRAME)
+    MIN_LIVE_MODEL = getattr(cfg, "face_live_model", MIN_LIVE_MODEL)
+    MAX_MOIRE = getattr(cfg, "face_max_moire", MAX_MOIRE)
     if not cfg.face_enabled:
         return
     try:
@@ -318,14 +337,14 @@ def _head(faces):
     return face, [float(v) for v in face[4:14]], None
 
 
-def _live_score(nets, frame, box):
-    """Probability that the face in ``box`` is live, not a print or a screen."""
+def _model_scores(nets, frame, box):
+    """Each model's probability that the face in ``box`` is live, not a print or screen."""
     import cv2
     import numpy as np
 
     h, w = frame.shape[:2]
     x, y, bw, bh = (float(v) for v in box)
-    total = 0.0
+    scores = []
     for net, wanted in zip(nets, SPOOF_SCALES, strict=True):
         scale = min(wanted, (h - 1) / bh, (w - 1) / bw)
         cw, ch = bw * scale, bh * scale
@@ -336,8 +355,13 @@ def _live_score(nets, frame, box):
         net.setInput(cv2.dnn.blobFromImage(cv2.resize(crop, (80, 80))))
         out = net.forward()[0]
         odds = np.exp(out - out.max())
-        total += float(odds[1] / odds.sum())
-    return total / len(SPOOF_SCALES)
+        scores.append(float(odds[1] / odds.sum()))
+    return scores
+
+
+def _live_score(nets, frame, box):
+    scores = _model_scores(nets, frame, box)
+    return sum(scores) / len(scores)
 
 
 def _face_grey(frame, box, size):
@@ -399,10 +423,21 @@ def _moved(crops):
     )
 
 
+class _Live(float):
+    """The mean of both models, with each one's own score kept beside it."""
+
+    models: tuple[float, ...]
+
+    def __new__(cls, scores):
+        self = super().__new__(cls, sum(scores) / len(scores))
+        self.models = tuple(scores)
+        return self
+
+
 def _measure(nets, frame, box):
     """What the passive checks see in one frame; ``_judge`` decides over a capture."""
     return (
-        _live_score(nets, frame, box),
+        _Live(_model_scores(nets, frame, box)),
         _moire(frame, box) > MAX_MOIRE,
         _framed(frame, box),
         _face_grey(frame, box, 64),
@@ -410,22 +445,48 @@ def _measure(nets, frame, box):
 
 
 def _judge(measures):
-    """Raise unless the measured frames of one capture look like a live person."""
-    live, moire, framed, crops = zip(*measures, strict=True)
-    if sum(live) / len(live) < MIN_LIVE:
-        raise CaptureError("not_live")
-    if sum(moire) * 2 > len(measures) or sum(framed) * 2 > len(measures):
-        raise CaptureError("not_live")
+    """Raise unless every measured frame of one capture looks like a live person."""
+    frames, moire, framed, crops = zip(*measures, strict=True)
+    models = [getattr(live, "models", (live, live)) for live in frames]
+    reasons = []
+    if min(frames) < MIN_LIVE_FRAME or sum(frames) / len(frames) < MIN_LIVE:
+        reasons.append("low_liveness")
+    if any(sum(one) / len(one) < MIN_LIVE_MODEL for one in zip(*models, strict=True)):
+        reasons.append("models_disagree")
+    if any(moire):
+        reasons.append("screen_pattern")
+    if any(framed):
+        reasons.append("outline")
     if _moved(crops) < MIN_MOTION:
-        raise CaptureError("not_live")
+        reasons.append("no_motion")
+    if reasons:
+        raise CaptureError("not_live", reasons)
+
+
+def _continuous(faces):
+    """Raise when the head jumps between two consecutive photos, as with spliced ones."""
+    for one, two in pairwise(faces):
+        a, b = pose(one), pose(two)
+        shift = math.hypot(
+            float(one[0] + one[2] / 2 - two[0] - two[2] / 2),
+            float(one[1] + one[3] / 2 - two[1] - two[3] / 2),
+        )
+        scale = float(max(one[2], two[2]) / min(one[2], two[2]))
+        if (
+            abs(a[0] - b[0]) > MAX_POSE_JUMP
+            or shift > MAX_BOX_SHIFT * float(one[2])
+            or scale > MAX_BOX_SCALE
+        ):
+            raise CaptureError("not_live", ["jump"])
 
 
 def _check_live(nets, seen):
     """Passive checks over the ``(frame, face)`` pairs of one capture."""
+    _continuous([face for _, face in seen])
     _judge([_measure(nets, frame, face[:4]) for frame, face in seen])
 
 
-def inspect(cfg, frames, directions, each=None):
+def inspect(cfg, frames, directions, each=None, maximum=MAX_FRAMES, holds=None):
     """Return the face embedding of photos that follow ``directions`` and look live.
 
     Every photo must show exactly one face, of one person. A list passed as
@@ -433,7 +494,7 @@ def inspect(cfg, frames, directions, each=None):
     """
     import numpy as np
 
-    if not MIN_FRAMES <= len(frames) <= MAX_FRAMES:
+    if not MIN_FRAMES <= len(frames) <= maximum:
         raise CaptureError("capture_invalid")
     images = [_live_frame(raw) for raw in frames]
     _, detector, recognizer, _, spoof = _engine(cfg)
@@ -442,7 +503,7 @@ def inspect(cfg, frames, directions, each=None):
     if not _decoder_slot.acquire(timeout=1):
         raise RuntimeError("Face detector is busy")
     try:
-        track = Track(directions)
+        track = Track(directions, holds=holds)
         seen = []
         features = []
         straight: Any = None
@@ -495,11 +556,11 @@ def _live_frame(raw):
         raise CaptureError("capture_invalid") from None
 
 
-def observe(cfg, raw, directions, state, debug=False):
+def observe(cfg, raw, directions, state, debug=False, holds=None):
     """Live guidance for one photo. The submitted photos are still verified."""
     _, detector, _, _, spoof = _engine(cfg)
     frame = _live_frame(raw)
-    track = Track(directions, state)
+    track = Track(directions, state, holds)
     face = points = checks = None
     if not _decoder_slot.acquire(blocking=False):
         problem = "busy"

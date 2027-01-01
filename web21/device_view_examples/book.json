@@ -1,0 +1,62 @@
+{
+ "type": "AdaptiveCard",
+ "version": "1.5",
+ "21id": {
+  "accent": "blue",
+  "mode": "dark"
+ },
+ "body": [
+  {
+   "type": "TextBlock",
+   "text": "Book Samarkand",
+   "wrap": true,
+   "size": "large",
+   "weight": "bolder"
+  },
+  {
+   "type": "Input.ChoiceSet",
+   "id": "start",
+   "label": "Start",
+   "style": "expanded",
+   "value": "15:00",
+   "choices": [
+    {
+     "title": "15:00",
+     "value": "15:00"
+    },
+    {
+     "title": "15:30",
+     "value": "15:30"
+    },
+    {
+     "title": "16:00",
+     "value": "16:00"
+    }
+   ]
+  },
+  {
+   "type": "Input.Number",
+   "id": "minutes",
+   "label": "Minutes",
+   "min": 30,
+   "max": 120,
+   "value": 60
+  }
+ ],
+ "actions": [
+  {
+   "type": "Action.Execute",
+   "verb": "confirm",
+   "style": "positive",
+   "data": {
+    "room": "Samarkand"
+   },
+   "title": "Book"
+  },
+  {
+   "type": "Action.Execute",
+   "verb": "rooms",
+   "title": "Cancel"
+  }
+ ]
+}

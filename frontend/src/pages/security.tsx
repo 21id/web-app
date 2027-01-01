@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Code2, Download, Laptop, LogOut, Mail, ScanFace, ScanLine, Send, Smartphone } from 'lucide-react'
+import { api } from '../api'
 import type { Save, Student } from '../api'
 import { TelegramLink } from '../auth'
 import { developerMode, FaceCapture, FaceIntro, FacePractice, RoomFaceSetting, setDeveloperMode, useTerminalChoice } from '../components/face'
@@ -34,7 +35,11 @@ export function useFaceSetup({ student, save, reload, busy, error, faceAvailable
   const dialogs = <>
     {dialog === 'intro' && <FaceIntro available={faceAvailable} practice={facePractice} terminals={terminals} tryCamera={() => setDialog('practice')} nickname={student.nickname} photo={student.photo_url} start={() => setDialog(faceAvailable ? 'capture' : 'practice')} close={close} />}
     {dialog === 'practice' && facePractice && <FacePractice close={close} />}
-    {dialog === 'capture' && faceAvailable && <Dialog title={t('Set up Face ID')} close={close}><FaceCapture nickname={student.nickname} enroll room={terminals.on} account={student.id} cancel={close} complete={async () => { await reload(); close() }} /></Dialog>}
+    {dialog === 'capture' && faceAvailable && <Dialog title={t('Set up Face ID')} close={close}><FaceCapture nickname={student.nickname} enroll room={terminals.on} account={student.id} cancel={close} complete={async () => {
+      await reload(); close()
+      // Set up for a screen's sign-in code: back to it.
+      if (sessionStorage.getItem('21id:terminal-return')) location.assign('/terminal-login')
+    }} /></Dialog>}
     {dialog === 'remove' && <Dialog title={t('Remove Face ID?')} close={close}><p className="muted">{t('You’ll need to set up Face ID again before you can sign in with your camera.')}</p><ErrorMessage>{error}</ErrorMessage><div className="dialog-actions"><Button onClick={close}>{t('Cancel')}</Button><Button variant="danger" disabled={busy} onClick={async () => { if (await save('/face', 'DELETE')) close() }}>{busy ? t('Removing…') : t('Remove Face ID')}</Button></div></Dialog>}
   </>
   return { row, dialogs, setUp: () => setDialog('intro') }
@@ -72,7 +77,7 @@ function Sessions({ student, save, busy, error }: Pick<Props, 'student' | 'save'
   return <Panel title={t('Devices')} action={<a className="button secondary" href="/scan"><ScanLine size={17} aria-hidden />{t('Scan sign-in QR')}</a>}>
     <p className="muted">{t('Review where you are signed in to 21ID.')}</p>
     {devices.length ? <ul className="item-list">
-      {devices.map(device => <Row key={device.id} icon={/Android|iPhone|iPad/.test(device.label) ? Smartphone : Laptop} title={device.label ? deviceName(device.label) : t('Unknown device')} detail={lastSeen(device.last_seen, locale, t)}>
+      {devices.map(device => <Row key={device.id} icon={/Android|iPhone|iPad/.test(device.label) ? Smartphone : Laptop} title={device.label ? deviceName(device.label) : t('Unknown device')} detail={[device.place, lastSeen(device.last_seen, locale, t)].filter(Boolean).join(' · ')}>
         {device.current ? <span className="chip verified">{t('This device')}</span> : <Button disabled={busy} onClick={() => setLeaving(device)}>{t('Sign out')}</Button>}
       </Row>)}
     </ul> : <Empty icon={Laptop} title={t('No active devices')} />}
@@ -83,6 +88,45 @@ function Sessions({ student, save, busy, error }: Pick<Props, 'student' | 'save'
       <div className="dialog-actions"><Button onClick={() => setLeaving(undefined)}>{t('Cancel')}</Button>
         <Button variant="danger" disabled={busy} onClick={async () => { if (await save(`/devices/${encodeURIComponent(leaving.id)}`, 'DELETE')) setLeaving(undefined) }}>{busy ? t('Working…') : t('Sign out device')}</Button></div>
     </Dialog>}
+  </Panel>
+}
+
+type Login = { id: string; name?: string; label?: string; place?: string; last_seen?: string; used_at?: string }
+
+/** A list the student can take entries out of: CLI logins, or browsers a face alone opens. */
+function Removable({ account, path, title, hint, action, name }: { account: string; path: string; title: string; hint: string; action: string; name: (row: Login) => string }) {
+  const t = useT()
+  const { locale } = useLocale()
+  const [items, setItems] = useState<Login[]>([])
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let active = true
+    void api<{ items?: Login[] }>(path, 'GET', undefined, account)
+      .then(row => { if (active) setItems(row?.items ?? []) })
+      .catch((reason: Error) => { if (active) setError(reason.message) })
+    return () => { active = false }
+  }, [account, path])
+  async function remove(id: string) {
+    setBusy(true)
+    setError('')
+    try {
+      await api(`${path}/${encodeURIComponent(id)}`, 'DELETE', undefined, account)
+      setItems(rows => rows.filter(row => row.id !== id))
+    } catch (reason) {
+      setError((reason as Error).message)
+    }
+    setBusy(false)
+  }
+  if (!items.length && !error) return null
+  return <Panel title={title}>
+    <p className="muted">{hint}</p>
+    <ul className="item-list">
+      {items.map(row => <Row key={row.id} icon={Laptop} title={name(row)} detail={[row.place, (row.last_seen ?? row.used_at) && lastSeen((row.last_seen ?? row.used_at)!, locale, t)].filter(Boolean).join(' · ')}>
+        <Button disabled={busy} onClick={() => { void remove(row.id) }}>{action}</Button>
+      </Row>)}
+    </ul>
+    {error && <ErrorMessage>{error}</ErrorMessage>}
   </Panel>
 }
 
@@ -104,6 +148,8 @@ export function SecuritySettings({ hardware, ...props }: Props & { hardware?: bo
     <SignInMethods {...props} />
     {hardware && <HardwareDevices account={student.id} />}
     <Sessions student={student} save={save} busy={busy} error={error} />
+    <Removable account={student.id} path="/me/reauth/cli" title={t('Command line logins')} hint={t('Computers where the 21ID CLI is signed in. Each login lasts 30 days.')} action={t('End login')} name={row => row.name || t('Unnamed computer')} />
+    {student.face_enrolled && <Removable account={student.id} path="/me/reauth/known" title={t('Browsers known to Face ID')} hint={t('Here your face alone signs you in, even after you sign out.')} action={t('Forget')} name={row => row.label ? deviceName(row.label) : t('Unknown device')} />}
     <SecurityHistory account={student.id} />
     <Panel title={t('Your data and account')}><ul className="item-list">
       <Row icon={Download} title={t('Download or delete your data')} detail={t('In Apps and privacy.')}>

@@ -17,6 +17,8 @@ import { Communities } from './admin/communities'
 import { CardSeries } from './admin/series'
 import { Audit, Reports, TribeMembers } from './admin/settings'
 import { AiSettings } from './admin/ai'
+import { FilesTotal } from './admin/app-files'
+import { Terminals } from './admin/terminals'
 import { Deletions } from './admin/deletions'
 import { CountsContext, Tabs, useResource } from './admin/shared'
 import { StudentPage, Students } from './admin/students'
@@ -43,7 +45,7 @@ const subsections: Record<'students' | 'apps' | 'cards' | 'settings', [Managemen
   students: [['students', '/admin/students', 'Students'], ['sign-ins', '/admin/sign-ins', 'Sign-in log']],
   apps: [['apps', '/admin/apps', 'All apps'], ['app-review', '/admin/apps/review', 'Waiting for review'], ['catalogue', '/admin/apps/catalogue', 'Catalogue']],
   cards: [['cards', '/admin/cards', 'Review'], ['card-registry', '/admin/cards/registry', 'Registry'], ['card-series', '/admin/cards/series', 'Series'], ['card-setup', '/admin/cards/setup', 'Setup']],
-  settings: [['reports', '/admin/settings/reports', 'Reports'], ['audit', '/admin/settings/audit', 'Audit'], ['staff', '/admin/settings/staff', 'Staff accounts'], ['tribes', '/admin/settings/tribes', 'Tribes'], ['deletions', '/admin/settings/deletions', 'Deletion requests'], ['ai', '/admin/settings/ai', 'AI'], ['tools', '/admin/settings/tools', 'All tools']],
+  settings: [['reports', '/admin/settings/reports', 'Reports'], ['audit', '/admin/settings/audit', 'Audit'], ['staff', '/admin/settings/staff', 'Staff accounts'], ['tribes', '/admin/settings/tribes', 'Tribes'], ['deletions', '/admin/settings/deletions', 'Deletion requests'], ['ai', '/admin/settings/ai', 'AI'], ['files', '/admin/settings/files', 'Files'], ['terminals', '/admin/settings/terminals', 'Screens'], ['tools', '/admin/settings/tools', 'All tools']],
 }
 
 function sectionOf(page: ManagementRoute['page']) {
@@ -51,7 +53,7 @@ function sectionOf(page: ManagementRoute['page']) {
   if (page === 'message') return 'messages'
   if (page === 'app-review' || page === 'catalogue') return 'apps'
   if (page.startsWith('card-')) return 'cards'
-  if (page === 'reports' || page === 'staff' || page === 'audit' || page === 'tribes' || page === 'tools' || page === 'deletions' || page === 'ai') return 'settings'
+  if (page === 'reports' || page === 'staff' || page === 'audit' || page === 'tribes' || page === 'tools' || page === 'deletions' || page === 'ai' || page === 'files' || page === 'terminals') return 'settings'
   return page
 }
 
@@ -99,6 +101,8 @@ export function Management({ student, route }: { student: Student; route: Manage
     tribes: t('Settings'),
     deletions: t('Settings'),
     ai: t('Settings'),
+    files: t('Settings'),
+    terminals: t('Settings'),
     missing: t('Page unavailable'),
   }
   const active = sectionOf(page)
@@ -128,6 +132,7 @@ export function Management({ student, route }: { student: Student; route: Manage
         {page === 'messages' && <Messages account={account} />}
         {page === 'message' && id && <MessageEditor key={id} account={account} id={id} />}
         {page === 'sign-ins' && <SignInLog account={account} />}
+        {page === 'terminals' && <Terminals account={account} />}
         {page === 'tools' && <Tools account={account} />}
         {page === 'app-review' && <ReviewQueue account={account} counts={pending} />}
         {page === 'catalogue' && <MiniCatalogue account={account} />}
@@ -145,6 +150,7 @@ export function Management({ student, route }: { student: Student; route: Manage
         {page === 'tribes' && <><CampusTribes account={account} /><TribeMembers account={account} /></>}
         {page === 'deletions' && <Deletions account={account} />}
         {page === 'ai' && <AiSettings account={account} />}
+        {page === 'files' && <FilesTotal account={account} />}
         {page === 'missing' && <a className="text-button" href="/admin">← {t('Administration')}</a>}
       </>}
     </div>

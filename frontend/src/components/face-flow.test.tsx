@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { calls, click, dialog, field, find, fire, held, page, refusal, reply, routes, sent, setup, settle, show, shows, submit, type, until } from '../../test/harness'
+import { calls, click, dialog, find, fire, held, page, refusal, reply, routes, sent, setup, settle, show, shows, until } from '../../test/harness'
 import { FakeStream, fakeCamera, fakeCanvas, noCamera } from '../../test/media'
 import { FaceCapture, FaceIntro, FacePractice, RoomFaceSetting, setDeveloperMode, useTerminalChoice } from './face'
 
@@ -65,23 +65,34 @@ describe('the face check', () => {
     expect(complete).not.toHaveBeenCalled()
   })
 
-  it('asks for the school-email code when a second factor is required', async () => {
-    passing({ status: 'second_factor', id: 's1', demo_code: '123456' })
-    routes['POST /face/verify'] = refusal(400, 'bad', 'code_invalid', { attempts_left: 2 })
+  it('shows the number on a new browser and signs in once approved in Telegram', async () => {
+    passing({ status: 'approve', id: 'ch', number: 57 })
+    routes['POST /face/approve'] = { status: 'ready' }
     const complete = vi.fn(async () => undefined)
     await capture(<FaceCapture nickname="neo" complete={complete} />)
-    await shows('neo@student.21-school.ru')
-    await shows('123456')
-    await type(field('Verification code'), '111111')
-    await submit(field('Verification code'))
-    await shows('Wrong code. Tries left: 2.')
-    routes['POST /face/verify'] = { status: 'ready' }
-    await submit(field('Verification code'))
-    expect(complete).toHaveBeenCalled()
-    expect(sent('POST', '/face/verify')[1].body).toEqual({ id: 's1', code: '111111' })
-    await click('Start again')
-    expect(page()).not.toContain('Verification code')
+    await shows('57')
+    await settle(2100)
+    await until(() => complete.mock.calls.length, 'approval')
+    expect(sent('POST', '/face/approve')[0].body).toEqual({ id: 'ch' })
   })
+
+  it('keeps waiting while Telegram has not answered, then says it was refused', async () => {
+    passing({ status: 'approve', id: 'ch', number: 31 })
+    routes['POST /face/approve'] = { status: 'waiting' }
+    const complete = vi.fn(async () => undefined)
+    const cancel = vi.fn()
+    await capture(<FaceCapture nickname="neo" complete={complete} cancel={cancel} />)
+    await shows('31')
+    await settle(2100)
+    expect(sent('POST', '/face/approve')).toHaveLength(1)
+    routes['POST /face/approve'] = refusal(403, 'x', 'approval_rejected')
+    await settle(2100)
+    expect(sent('POST', '/face/approve')).toHaveLength(2)
+    expect(complete).not.toHaveBeenCalled()
+    expect(page()).not.toContain('31')
+    await click('Cancel')
+    expect(cancel).toHaveBeenCalled()
+  }, 10_000)
 
   it.each([
     [refusal(429, 'x', 'rate_limited', { retry_after: 2 }), 'Too many tries.', 'Try again in 2 s'],

@@ -7,8 +7,8 @@ import pytest
 
 from web21 import security_events
 from web21.main import app
-from web21.sessions import now
 
+from .proofs import set_proof
 from .test_api import client as client
 from .test_management import portal as portal
 from .test_mini_apps import world as world
@@ -116,9 +116,7 @@ def test_revoking_one_oauth_grant(admin):
 @pytest.fixture
 def moderation(world):
     app.state.settings.global_admin_ids = str(world.me)
-    world.client.app.state.db.web_devices.update_one(
-        {}, {"$set": {"face_reauth": {"subject": world.me, "at": now()}}}
-    )
+    set_proof(world.client.app.state.db)
     return world, "/api/admin/mini-apps"
 
 

@@ -40,6 +40,7 @@ from web21.keys import derive
 from web21.main import app
 from web21.sessions import now
 
+from .proofs import set_proof
 from .test_login import TOKEN
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -160,7 +161,7 @@ def state(db, redis):
 
     app.state.db = db
     app.state.redis = redis
-    app.state.s3 = FakeS3()
+    app.state.s3 = app.state.app_files_s3 = FakeS3()
     app.state.otp_secret = b"k" * 32
     app.state.synthetic_demo = False
     app.state.settings = SimpleNamespace(
@@ -169,6 +170,7 @@ def state(db, redis):
         bot_username="example",
         face_enabled=False,
         s3_bucket="test",
+        app_files_bucket="test",
         global_admin_ids="",
         mini_host_url="",
         host_internal_token="",
@@ -289,8 +291,27 @@ def seed(state, uid, other):
         ],
         "web_signin_revocations": [{"subject": uid, "telegram_id": TELEGRAM}],
         "web_proofs": [{"_id": "p" * 8, "expires": later}],
-        "web_known_browsers": [{"_id": "f" * 64, "expires_at": later}],
+        "web_known_browsers": [
+            {"_id": "f" * 64, "subject": uid, "known_until": later, "expires_at": later}
+        ],
         "web_room_codes": [{"user": uid}],
+        "web_cli_logins": [{"_id": "g1", "subject": uid, "name": "mac"}],
+        "web_confirmations": [{"_id": "c1", "subject": uid, "action": "keys"}],
+        "web_confirmed": [{"_id": "k1", "subject": uid}],
+        "web_face_risk": [{"_id": "r1", "subject": uid, "score": 0}],
+        "web_face_locks": [{"_id": f"account:{uid}", "fails": 1}],
+        "web_terminal_faces": [{"_id": "screen", "named": NICK}],
+        "auth_session_time": [{"_id": "a" * 64, "at": t}],
+        "terminal_sessions": [{"subject": uid, "terminal": "screen"}],
+        "terminal_logins": [{"subject": uid}, {"claimed_by": uid}],
+        "terminals": [{"_id": "screen", "created_by": uid}],
+        "terminal_groups": [{"_id": "TAS|", "campus": "TAS"}],
+        "terminal_pairings": [{"_id": "pairing", "code": "AAAA"}],
+        "terminal_images": [{"_id": "picture", "data": b""}],
+        "device_releases": [
+            {"app_id": "mine", "number": 1},
+            {"app_id": "theirs", "number": 1, "submitted_by": uid},
+        ],
         "web_face_captures": [{"_id": "c" * 64, "at": t}],
         "auth_passkeys": [{"_id": "pk", "subject": key, "label": "Laptop"}],
         "auth_attempt": [
@@ -362,9 +383,33 @@ def seed(state, uid, other):
         "mini_launches": [{"app_id": "theirs", "user_id": uid}],
         "mini_sessions": [{"app_id": "theirs", "user_id": uid}],
         "mini_api_logs": [{"app_id": "theirs", "user_id": uid}],
+        "app_files": [
+            {
+                "_id": "theirs/f",
+                "app_id": "theirs",
+                "user_id": uid,
+                "key": "apps/theirs/f",
+                "size": 1,
+                "url_expires": t,
+            },
+        ],
+        "app_file_uploads": [
+            {
+                "_id": "u1",
+                "app_id": "theirs",
+                "user_id": uid,
+                "key": "apps/theirs/u",
+                "size": 1,
+                "url_expires": t,
+            },
+        ],
+        "app_file_apps": [{"_id": "theirs", "bytes": 2, "count": 2}],
+        "app_file_garbage": [{"_id": "apps/theirs/old", "app_id": "theirs", "at": t}],
+        "app_file_retired": [{"_id": "gone", "delete_at": t}],
         "ai_usage": [{"app_id": "theirs", "user_id": uid, "model": "21id-fast"}],
         "ai_days": [{"_id": f"theirs:{uid}:2026-01-01", "user_id": uid, "count": 1}],
         "ai_settings": [{"_id": "ai", "cap_usd": 50}],
+        "security_settings": [{"_id": "security", "screen_face_alone": False}],
         "mini_reports": [{"app_id": "theirs", "user_id": uid, "reason": CONTACTS[2]}],
         "mini_domains": [{"app_id": "mine", "domain": "mine.example"}],
         "mini_slugs": [{"_id": "mine", "app_id": "mine"}],
@@ -710,9 +755,7 @@ def test_the_wait_is_kept_and_cancel_restores_the_account(state, student):
 def test_request_needs_a_recent_sign_in_and_the_nickname(state, student):
     wrong = student.browser.post("/api/me/deletion", json={"confirm": "peer"})
     assert wrong.json()["code"] == "confirmation_mismatch"
-    state.db.web_devices.update_many(
-        {}, {"$set": {"face_reauth.at": now() - timedelta(minutes=6)}}
-    )
+    set_proof(state.db, timedelta(minutes=6))
     assert ask(student.browser).status_code == 428
     assert student.browser.post("/api/me/export").status_code == 428
     assert not state.db.account_deletions.count_documents({})

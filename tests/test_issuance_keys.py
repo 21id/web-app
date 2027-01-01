@@ -26,10 +26,14 @@ def privilege(monkeypatch):
     monkeypatch.setattr(
         issuance_keys,
         "current",
-        lambda request: ({"_id": device_id}, {}, {"_id": actor}),
+        lambda request: (
+            state.db.web_devices.find_one({"_id": device_id}),
+            {},
+            {"_id": actor},
+        ),
     )
     state.db.web_devices.insert_one(
-        {"_id": device_id, "face_reauth": {"subject": actor, "at": now()}}
+        {"_id": device_id, "confirmed_at": {str(actor): now()}}
     )
     return request, state, actor, device_id
 
@@ -38,7 +42,7 @@ def test_recent_proof_is_same_subject(privilege):
     request, state, actor, device = privilege
     assert issuance_keys.recent_operator(request) == (state, actor)
     state.db.web_devices.update_one(
-        {"_id": device}, {"$set": {"face_reauth.subject": ObjectId()}}
+        {"_id": device}, {"$set": {"confirmed_at": {str(ObjectId()): now()}}}
     )
     with pytest.raises(HTTPException) as error:
         issuance_keys.recent_operator(request)
@@ -48,9 +52,9 @@ def test_recent_proof_is_same_subject(privilege):
 
 @pytest.mark.parametrize("age", [timedelta(minutes=6), timedelta(minutes=-1)])
 def test_expired_or_future_proof_denied(privilege, age):
-    request, state, _, device = privilege
+    request, state, actor, device = privilege
     state.db.web_devices.update_one(
-        {"_id": device}, {"$set": {"face_reauth.at": now() - age}}
+        {"_id": device}, {"$set": {f"confirmed_at.{actor}": now() - age}}
     )
     with pytest.raises(HTTPException) as error:
         issuance_keys.recent_operator(request)

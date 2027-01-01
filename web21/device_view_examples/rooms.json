@@ -1,0 +1,186 @@
+{
+ "type": "AdaptiveCard",
+ "version": "1.5",
+ "21id": {
+  "accent": "blue",
+  "mode": "dark"
+ },
+ "body": [
+  {
+   "type": "TextBlock",
+   "text": "Meeting rooms",
+   "wrap": true,
+   "size": "large",
+   "weight": "bolder"
+  },
+  {
+   "type": "TextBlock",
+   "text": "Tashkent, 2nd floor",
+   "wrap": true,
+   "isSubtle": true,
+   "spacing": "none"
+  },
+  {
+   "type": "Container",
+   "items": [
+    {
+     "type": "ColumnSet",
+     "columns": [
+      {
+       "type": "Column",
+       "width": "stretch",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Samarkand",
+         "wrap": true,
+         "size": "medium",
+         "weight": "bolder"
+        },
+        {
+         "type": "TextBlock",
+         "text": "6 seats · screen",
+         "wrap": true,
+         "size": "small",
+         "isSubtle": true,
+         "spacing": "none"
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "auto",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Free",
+         "wrap": true,
+         "color": "good",
+         "weight": "bolder"
+        }
+       ],
+       "verticalContentAlignment": "center"
+      }
+     ]
+    }
+   ],
+   "style": "emphasis",
+   "spacing": "default",
+   "selectAction": {
+    "type": "Action.Execute",
+    "verb": "room",
+    "data": {
+     "room": "Samarkand"
+    }
+   }
+  },
+  {
+   "type": "Container",
+   "items": [
+    {
+     "type": "ColumnSet",
+     "columns": [
+      {
+       "type": "Column",
+       "width": "stretch",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Bukhara",
+         "wrap": true,
+         "size": "medium",
+         "weight": "bolder"
+        },
+        {
+         "type": "TextBlock",
+         "text": "4 seats",
+         "wrap": true,
+         "size": "small",
+         "isSubtle": true,
+         "spacing": "none"
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "auto",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Until 15:30",
+         "wrap": true,
+         "color": "attention",
+         "weight": "bolder"
+        }
+       ],
+       "verticalContentAlignment": "center"
+      }
+     ]
+    }
+   ],
+   "style": "emphasis",
+   "spacing": "default",
+   "selectAction": {
+    "type": "Action.Execute",
+    "verb": "room",
+    "data": {
+     "room": "Bukhara"
+    }
+   }
+  },
+  {
+   "type": "Container",
+   "items": [
+    {
+     "type": "ColumnSet",
+     "columns": [
+      {
+       "type": "Column",
+       "width": "stretch",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Khiva",
+         "wrap": true,
+         "size": "medium",
+         "weight": "bolder"
+        },
+        {
+         "type": "TextBlock",
+         "text": "10 seats · screen",
+         "wrap": true,
+         "size": "small",
+         "isSubtle": true,
+         "spacing": "none"
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "auto",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Free",
+         "wrap": true,
+         "color": "good",
+         "weight": "bolder"
+        }
+       ],
+       "verticalContentAlignment": "center"
+      }
+     ]
+    }
+   ],
+   "style": "emphasis",
+   "spacing": "default",
+   "selectAction": {
+    "type": "Action.Execute",
+    "verb": "room",
+    "data": {
+     "room": "Khiva"
+    }
+   }
+  }
+ ]
+}

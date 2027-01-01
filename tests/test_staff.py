@@ -13,6 +13,7 @@ from web21 import onboarding
 from web21.cards import configure
 from web21.sessions import now
 
+from .proofs import set_proof
 from .test_api import client as client
 from .test_management import portal as portal
 
@@ -46,8 +47,7 @@ def admin(portal):
 
 
 def recent(db, uid, minutes=0):
-    proof = {"subject": uid, "at": now() - timedelta(minutes=minutes)}
-    db.web_devices.update_one({}, {"$set": {"face_reauth": proof}})
+    set_proof(db, timedelta(minutes=minutes))
 
 
 def token(answer):
@@ -325,7 +325,8 @@ def test_no_email_is_ever_sent_to_staff(admin, mailbox):
     assert not state.db.student_sync_jobs.count_documents({})
 
     become_staff(state, me)
-    assert c.get("/api/me/reauth").json()["methods"] == ["telegram"]
+    state.settings.confirm_portal_token = "t" * 32
+    assert c.get("/api/me/reauth").json()["methods"] == ["push", "code"]
     for path in ("/api/me/reauth/email/start", "/api/me/deletion/code"):
         response = c.post(path)
         assert response.status_code == 409, path

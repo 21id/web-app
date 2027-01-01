@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest'
-import { click, find, fire, held, page, refusal, reply, routes, sent, settle, setup, show, shows, submit, type, field, until, offline } from '../../test/harness'
+import { click, find, fire, held, page, refusal, reply, routes, sent, settle, setup, show, shows, until, offline } from '../../test/harness'
 import { FakeStream, fakeCamera, fakeCanvas } from '../../test/media'
 import { RequestError } from '../api'
 import { cameraProblem, faceProblem, FaceCapture, FaceIntro, FacePractice, keyFrames, RoomFaceSetting, setDeveloperMode, useTerminalChoice } from './face'
@@ -86,35 +86,25 @@ describe('the camera check under strain', () => {
 
   it.each([
     [{ status: 'confirm', id: 'f1', nickname: 'neo' }, 'Yes, sign in', '/face/confirm'],
-    [{ status: 'second_factor', id: 's1' }, 'Verify code', '/face/verify'],
   ])('says why the last step failed: %#', async (finish, action, path) => {
     passing(finish)
     routes[`POST ${path}`] = offline()
     const complete = vi.fn()
     await capture(<FaceCapture nickname="neo" complete={complete} cancel={vi.fn()} />)
     await until(() => [...document.querySelectorAll('button')].some(node => node.textContent === action), action)
-    if (path === '/face/verify') {
-      await type(field('Verification code'), '123456')
-      await submit(field('Verification code'))
-    } else await click(action)
+    await click(action)
     await shows('Failed to fetch')
     expect(complete).not.toHaveBeenCalled()
   })
 
-  it.each([
-    ['confirm', '/face/confirm'], ['verify', '/face/verify'],
-  ])('drops a late %s answer after closing', async (kind, path) => {
-    passing(kind === 'confirm' ? { status: 'confirm', id: 'f1', nickname: 'neo' } : { status: 'second_factor', id: 's1' })
+  it('drops a late confirm answer after closing', async () => {
+    passing({ status: 'confirm', id: 'f1', nickname: 'neo' })
     let fail!: () => void
-    routes[`POST ${path}`] = () => new Promise(resolve => { fail = () => resolve(reply(500, { message: 'late' })) })
+    routes['POST /face/confirm'] = () => new Promise(resolve => { fail = () => resolve(reply(500, { message: 'late' })) })
     const complete = vi.fn()
     await capture(<FaceCapture nickname="neo" complete={complete} />)
-    await shows(kind === 'confirm' ? 'Is this you?' : 'Enter the code sent to')
-    if (kind === 'confirm') await click('Yes, sign in')
-    else {
-      await type(field('Verification code'), '123456')
-      await submit(field('Verification code'))
-    }
+    await shows('Is this you?')
+    await click('Yes, sign in')
     await show(null)
     fail()
     await settle()

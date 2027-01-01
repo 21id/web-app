@@ -1,0 +1,70 @@
+{
+ "type": "AdaptiveCard",
+ "version": "1.5",
+ "21id": {
+  "accent": "blue",
+  "mode": "dark"
+ },
+ "body": [
+  {
+   "type": "TextBlock",
+   "text": "Bukhara",
+   "wrap": true,
+   "size": "large",
+   "weight": "bolder"
+  },
+  {
+   "type": "Container",
+   "items": [
+    {
+     "type": "TextBlock",
+     "text": "Busy until 15:30",
+     "wrap": true,
+     "size": "medium",
+     "weight": "bolder"
+    },
+    {
+     "type": "TextBlock",
+     "text": "alice, bob",
+     "wrap": true,
+     "spacing": "none"
+    }
+   ],
+   "style": "attention"
+  },
+  {
+   "type": "FactSet",
+   "spacing": "medium",
+   "facts": [
+    {
+     "title": "15:30–16:00",
+     "value": "Free"
+    },
+    {
+     "title": "16:00–17:00",
+     "value": "carol"
+    },
+    {
+     "title": "17:00–19:00",
+     "value": "Free"
+    }
+   ]
+  }
+ ],
+ "actions": [
+  {
+   "type": "Action.Execute",
+   "verb": "book",
+   "style": "positive",
+   "data": {
+    "room": "Bukhara"
+   },
+   "title": "Book"
+  },
+  {
+   "type": "Action.Execute",
+   "verb": "rooms",
+   "title": "Back"
+  }
+ ]
+}

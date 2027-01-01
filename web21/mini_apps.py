@@ -23,7 +23,7 @@ from pymongo.errors import DuplicateKeyError
 from . import api_schemas as shape
 from . import compatibility, developers, mini_launch, sync_clients
 from .administration import global_role, revision
-from .apps import Application, https_url
+from .apps import Application, https_url, in_zone
 from .developers import Problem
 from .mini_state import end_mini
 from .onboarding import limited
@@ -291,6 +291,9 @@ def claims_of(db, user, scopes):
     for scope, fields in extra.items():
         if scope in scopes:
             claims.update({k: v for k, v in fields.items() if v not in (None, "")})
+    # Campus and wave come without a question; `parallel` only once the student was asked.
+    if {"s21:campus", "profile"} <= set(scopes) and user.get("parallel"):
+        claims["parallel"] = user["parallel"]
     return claims
 
 
@@ -435,6 +438,12 @@ def application(settings, payload: NewApplication):
         host = f"{mini.slug}.{settings.mini_hosting_domain}"
         address = f"https://{host}/"
         data.update(url=address, domain=host, redirect_uri=address)
+    else:
+        zone = getattr(settings, "mini_hosting_domain", "21app.uz")
+        hosted = mini and mini.source == "hosted"
+        own_host = f"{mini.slug}.{zone}" if hosted else None
+        if data["domain"] != own_host and in_zone(data["domain"], zone):
+            raise Problem(422, "invalid_url", "This address is reserved")
     if not all(data[k] for k in addresses):
         raise Problem(422, "app_address_required", "Enter the addresses of the app")
     try:

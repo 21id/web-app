@@ -629,6 +629,7 @@ def request_change(key: UUID, payload: apps.Application, request: Request):
     state, actor = operator(request, required=False)
     row = app_row(state, actor, key)
     developers.check_scopes(state, payload.scopes)
+    developers.refuse_hosted_address(state, payload.domain, row)
     if row["status"] != "approved":
         raise HTTPException(409, "Edit pending applications on the student apps page")
     asked = developers.keep_login_url(payload, {**row, **(row.get("change") or {})})

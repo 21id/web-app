@@ -6,6 +6,7 @@ from uuid import uuid4
 from web21.main import app
 from web21.sessions import now
 
+from .proofs import set_proof
 from .test_admin_tools import draft
 from .test_admin_tools import world as world
 from .test_api import client as client
@@ -15,15 +16,11 @@ URL = "/api/admin/broadcasts"
 
 
 def recent(db, me):
-    db.web_devices.update_one(
-        {}, {"$set": {"face_reauth": {"subject": me, "at": now()}}}
-    )
+    set_proof(db)
 
 
 def stale(db):
-    db.web_devices.update_one(
-        {}, {"$set": {"face_reauth.at": now() - timedelta(hours=1)}}
-    )
+    set_proof(db, timedelta(hours=1))
 
 
 def link(**changes):

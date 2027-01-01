@@ -1,6 +1,5 @@
 """Server-only issuance vault bridge; key material is never persisted by the portal."""
 
-from datetime import timedelta
 from typing import Literal
 
 import httpx
@@ -11,7 +10,7 @@ from fastapi.routing import APIRoute
 from pydantic import Field
 
 from .administration import Input, audit, oid, operator
-from .sessions import current, now
+from .sessions import current, fresh
 
 PRIVATE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 
@@ -48,14 +47,7 @@ def recent_operator(request):
     except HTTPException as error:
         error.headers = {**(error.headers or {}), **PRIVATE}
         raise
-    stamp = now()
-    if user["_id"] != actor or not state.db.web_devices.find_one(
-        {
-            "_id": device["_id"],
-            "face_reauth.subject": actor,
-            "face_reauth.at": {"$gt": stamp - timedelta(minutes=5), "$lte": stamp},
-        }
-    ):
+    if user["_id"] != actor or not fresh(state.db, device, actor, "card_keys"):
         raise HTTPException(
             428, "Sign in again with school email or Telegram", headers=PRIVATE
         )

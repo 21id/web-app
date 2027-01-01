@@ -23,7 +23,7 @@ export type AdminAppRow = {
 export type AdminAppPage = CursorPage<AdminAppRow> & { total: number }
 
 /** Everything an administrator can be asked to approve about an app. */
-export const queueKinds = ['app', 'app_change', 'mini', 'mini_change', 'action', 'widget', 'template'] as const
+export const queueKinds = ['app', 'app_change', 'mini', 'mini_change', 'action', 'widget', 'template', 'device'] as const
 export type QueueKind = typeof queueKinds[number]
 export type QueueItem = {
   kind: QueueKind
@@ -38,26 +38,26 @@ export type QueueItem = {
 export type QueuePage = CursorPage<QueueItem> & { total: number }
 
 export const queueKindNames: Record<QueueKind, string> = {
-  app: 'New app', app_change: 'Change of an app', mini: 'New mini-app', mini_change: 'Change of a mini-app', action: 'Action for other apps', widget: 'Widget', template: 'Message text',
+  app: 'New app', app_change: 'Change of an app', mini: 'New mini-app', mini_change: 'Change of a mini-app', action: 'Action for other apps', widget: 'Widget', template: 'Message text', device: 'Screen release',
 }
 
 /** The number `/admin/counts` keeps for each kind. */
 export const queueCounts = {
   app: 'apps', app_change: 'app_changes', mini: 'mini_apps', mini_change: 'mini_changes',
-  action: 'app_actions', widget: 'widgets', template: 'notification_templates',
+  action: 'app_actions', widget: 'widgets', template: 'notification_templates', device: 'device_releases',
 } as const satisfies Record<QueueKind, string>
 export type AppCounts = Counts & Partial<Record<typeof queueCounts[QueueKind], number>>
 
 /** The one number for app reviews: tabs, overview and queue all show this. */
 export const waitingForReview = (counts: AppCounts) => queueKinds.reduce((total, kind) => total + (counts[queueCounts[kind]] ?? 0), 0)
 
-export const appTabs = ['overview', 'permissions', 'mini', 'messages', 'ai', 'reports', 'users', 'history'] as const
+export const appTabs = ['overview', 'permissions', 'mini', 'device', 'messages', 'ai', 'files', 'reports', 'users', 'history'] as const
 export type AppTab = typeof appTabs[number]
 export const appHref = (id: string, tab: AppTab = 'overview') => `/admin/apps/${encodeURIComponent(id)}${tab === 'overview' ? '' : `?tab=${tab}`}`
 
 /** The tab of the app page that holds the decision for each kind. */
 export const queueTab: Record<QueueKind, AppTab> = {
-  app: 'overview', app_change: 'overview', mini: 'mini', mini_change: 'mini', action: 'permissions', widget: 'mini', template: 'messages',
+  app: 'overview', app_change: 'overview', mini: 'mini', mini_change: 'mini', action: 'permissions', widget: 'mini', template: 'messages', device: 'device',
 }
 
 // Data of the app page.

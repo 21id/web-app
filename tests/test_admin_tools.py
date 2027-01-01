@@ -17,6 +17,7 @@ from web21 import admin_activity, admin_broadcasts, broadcast_rules, security_ev
 from web21.main import app
 from web21.sessions import now
 
+from .proofs import drop_proof
 from .test_api import client as client
 from .test_login import signed
 
@@ -225,7 +226,7 @@ def test_changes_notify_the_student_and_need_a_recent_sign_in(world):
     assert notice["subject"] == other and notice["changes"] == ["language", "name"]
     wave = client.patch(base + "/profile", json=change | {"wave_name": "Gamma"})
     assert wave.status_code == 422
-    db.web_devices.update_many({}, {"$unset": {"face_reauth": ""}})
+    drop_proof(db)
     stale = client.post(base + "/sessions/end-all", json={"reason": "stolen phone"})
     assert stale.status_code == 428
 

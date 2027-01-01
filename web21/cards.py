@@ -50,6 +50,17 @@ def indexes(db):
         db[name].create_index("expires_at", expireAfterSeconds=0)
     db.web_test_invites.create_index([("app_id", 1), ("subject", 1)], unique=True)
     db.web_devices.create_index("secret", unique=True)
+    # One index over members.<account id>, so one account's sessions are not a scan.
+    db.web_devices.create_index([("members.$**", 1)])
+    db.web_confirmed.create_index("expires_at", expireAfterSeconds=0)
+    db.web_confirmations.create_index("expires_at", expireAfterSeconds=0)
+    db.terminal_sessions.create_index("expires", expireAfterSeconds=0)
+    db.terminal_sessions.create_index("subject")
+    db.web_cli_logins.create_index("subject")
+    # Risk records carry no images and are kept 90 days.
+    db.web_face_risk.create_index("expires_at", expireAfterSeconds=0)
+    db.web_face_locks.create_index("expires_at", expireAfterSeconds=0)
+    db.web_terminal_faces.create_index("expires_at", expireAfterSeconds=0)
     for key in ("number", "code"):
         db.web_campuses.create_index(key, unique=True)
     db.web_waves.create_index([("campus", 1), ("number", 1)], unique=True)

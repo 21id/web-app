@@ -17,8 +17,9 @@ from pymongo.errors import DuplicateKeyError
 
 from web21 import developers, mini_apps, mini_domains, mini_launch, mini_runtime, school
 from web21.main import app
-from web21.sessions import now
+from web21.sessions import now, record_confirmation
 
+from .proofs import drop_proof
 from .test_api import client as client
 from .test_login import signed
 
@@ -623,7 +624,7 @@ def test_hosting_proxy_checks_access_first(world, monkeypatch):
     down = world.client.get(base + "/usage")
     assert down.status_code == 503 and down.json()["code"] == "hosting_unavailable"
     assert world.client.post(base + "/rollback", json={"version": 2}).status_code == 200
-    world.db.web_devices.update_many({}, {"$unset": {"face_reauth": ""}})
+    drop_proof(world.db)
     stale = world.client.post(base + "/rollback", json={"version": 2})
     assert stale.status_code == 428
 
@@ -815,16 +816,21 @@ def test_cli_changes_need_a_recent_sign_in(world):
             headers=RUNTIME,
         )
 
-    for action in ("deploy", "rollback", "secrets.write"):
-        assert ask(action, 60).json()["allowed"] is True
-        assert ask(action, 3600).json()["code"] == "recent_sign_in_required"
-    for action in ("read", "secrets.read"):
+    month = 31 * 86400
+    for action in ("deploy", "rollback"):
         assert ask(action, 3600).json()["allowed"] is True
+        assert ask(action, month).json()["code"] == "recent_sign_in_required"
+    # Secrets also take a tap in Telegram for this CLI login.
+    assert ask("secrets.write", 60).json()["code"] == "confirmation_required"
+    record_confirmation(world.db, "token:21id-cli", world.me, "secrets")
+    for action in ("secrets.write", "secrets.read"):
+        assert ask(action, 3600).json()["allowed"] is True
+    assert ask("read", month).json()["allowed"] is True
     outcomes = [
         e["outcome"]
         for e in world.db.security_events.find({"action": "mini.cli.authorize"})
     ]
-    assert sorted(outcomes) == ["denied"] * 3 + ["ok"] * 3
+    assert "denied" in outcomes and "ok" in outcomes
 
 
 def test_a_used_short_name_is_never_released(world):

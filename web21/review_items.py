@@ -7,7 +7,16 @@ from collections import Counter
 
 from .sessions import now
 
-KINDS = ("app", "app_change", "mini", "mini_change", "action", "widget", "template")
+KINDS = (
+    "app",
+    "app_change",
+    "mini",
+    "mini_change",
+    "action",
+    "widget",
+    "template",
+    "device",
+)
 # The name of each counter in GET /api/admin/counts.
 COUNTERS = {
     "app": "apps",
@@ -17,6 +26,7 @@ COUNTERS = {
     "action": "app_actions",
     "widget": "widgets",
     "template": "notification_templates",
+    "device": "device_releases",
 }
 
 
@@ -102,6 +112,14 @@ def pending(db, app_id=None):
             row["app_id"],
             row.get("created_at"),
             row.get("text", "")[:80],
+        )
+    for row in db.device_releases.find(waiting, {"config": 0}):
+        add(
+            "device",
+            row["_id"],
+            row["app_id"],
+            row.get("submitted_at"),
+            f"#{row['number']}",
         )
     # Items from before dates were kept have waited longest.
     items.sort(

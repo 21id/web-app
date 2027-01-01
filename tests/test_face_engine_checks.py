@@ -122,7 +122,11 @@ def live_nets():
 
 
 def face_row():
-    return np.array(BOX)
+    # A box, five landmarks inside it and a score, as the detector gives them.
+    x, y, w, h = BOX
+    marks = ((0.3, 0.4), (0.7, 0.4), (0.5, 0.6), (0.35, 0.8), (0.65, 0.8))
+    points = [v for fx, fy in marks for v in (x + fx * w, y + fy * h)]
+    return np.array([*BOX, *points, 0.9])
 
 
 def check(frames, nets=None):

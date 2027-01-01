@@ -1,0 +1,50 @@
+{
+ "type": "AdaptiveCard",
+ "version": "1.5",
+ "21id": {
+  "accent": "green",
+  "mode": "dark"
+ },
+ "body": [
+  {
+   "type": "TextBlock",
+   "text": "✓",
+   "wrap": true,
+   "size": "extraLarge",
+   "color": "good",
+   "horizontalAlignment": "center"
+  },
+  {
+   "type": "TextBlock",
+   "text": "Samarkand is yours",
+   "wrap": true,
+   "size": "large",
+   "weight": "bolder",
+   "horizontalAlignment": "center"
+  },
+  {
+   "type": "TextBlock",
+   "text": "Today, 15:00–16:00",
+   "wrap": true,
+   "size": "medium",
+   "horizontalAlignment": "center"
+  },
+  {
+   "type": "TextBlock",
+   "text": "The door opens for you at 15:00.",
+   "wrap": true,
+   "isSubtle": true,
+   "horizontalAlignment": "center",
+   "spacing": "medium"
+  }
+ ],
+ "verticalContentAlignment": "center",
+ "actions": [
+  {
+   "type": "Action.Execute",
+   "verb": "rooms",
+   "style": "positive",
+   "title": "Done"
+  }
+ ]
+}

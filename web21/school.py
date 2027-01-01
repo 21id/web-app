@@ -35,6 +35,9 @@ _login_lock = threading.Lock()
 LOGIN_PAUSE = 10
 # Some reads answer 200 with no body; that means "no data", unlike a refused token.
 _EMPTY = object()
+# The same for everybody and seldom changed: read once an hour, not once per caller.
+SHARED = ("/v1/campuses", "/v1/graph")
+SHARED_SECONDS = 3600
 
 
 def _grant(settings, form):
@@ -137,6 +140,14 @@ def fetch(state, path, params=None, *, throttle=None):
         raise HTTPException(400, "Invalid School 21 path")
     base = httpx.URL(settings.s21api_base_url.rstrip("/"))
     url = base.copy_with(path=base.path + "/" + "/".join(segments))
+    shared = path in SHARED and not params
+    if shared:
+        cache = getattr(state, "school_shared", None)
+        if cache is None:
+            cache = state.school_shared = {}
+        stamp, kept = cache.get(url, (0.0, None))
+        if stamp > time.monotonic():
+            return kept
     if throttle:
         limited(state, throttle, 1)
     try:
@@ -145,7 +156,10 @@ def fetch(state, path, params=None, *, throttle=None):
         if data is None:
             data = _fetch(url, params, session_token(state, expired=token))
         if data is not None:
-            return None if data is _EMPTY else data
+            data = None if data is _EMPTY else data
+            if shared and data is not None:
+                cache[url] = (time.monotonic() + SHARED_SECONDS, data)
+            return data
     except httpx.HTTPError, ValueError, KeyError:
         pass
     raise HTTPException(502, "School 21 API unavailable")
