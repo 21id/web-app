@@ -12,12 +12,12 @@ from typing import Any, Literal
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.requests import ClientDisconnect
 
-from . import ai_meter, developers, mini_apps, mini_runtime
+from . import ai_meter, app_keys, developers, mini_apps, mini_runtime
 from .administration import audit, operator
 from .ai_format import Answer, Refused
 from .ai_format import Request as Chat
@@ -39,6 +39,8 @@ PING = 10
 # Requests at once: of one app, of one student, and in this process.
 APP_SLOTS, STUDENT_SLOTS, ALL_SLOTS = 8, 2, 24
 PER_MINUTE = 120
+# Counted first, so one student cannot use up the app's share of the minute.
+STUDENT_PER_MINUTE = 10
 
 
 async def indexes(db):
@@ -107,11 +109,42 @@ def refusal(error):
 # Who asks
 
 
-def caller(state, header):
+def server_only():
+    return Problem(403, "server_only", "Call the AI API from the app's server")
+
+
+def from_browser(db, request):
+    """The public URL: the session, and for an app hosted elsewhere its server key.
+
+    The browser holds the session, so it alone proves nothing about who asks.
+    """
+    header = request.headers.get("Authorization", "")
+    raw = header.removeprefix("Bearer ") if header.startswith("Bearer ") else ""
+
+    def proof(row):
+        if row["mini"]["source"] == "hosted":
+            return False
+        key = request.headers.get("X-21ID-App-Key", "")
+        found = app_keys.lookup(db, key)
+        return bool(found) and found[0]["_id"] == row["_id"] and found[1] == "live"
+
+    return raw, proof
+
+
+def from_host(request):
+    """The host's channel, its token already checked: it says which app is asking."""
+    app_id = request.headers.get("X-21ID-App", "")
+
+    def proof(row):
+        return row["_id"] == app_id and row["mini"]["source"] == "hosted"
+
+    return request.headers.get("X-21ID-Session", ""), proof
+
+
+def caller(state, raw, proof):
     """(app, user, limits, settings) of a student who allowed this app to use AI."""
     db = state.db
-    raw = header.removeprefix("Bearer ")
-    if not header.startswith("Bearer ") or not raw:
+    if not raw:
         raise Problem(401, "unauthenticated", "The student has not signed in")
     ended = Problem(401, "invalid_session", "The session has ended")
     if not raw.startswith("21mini_") or len(raw) > 200:
@@ -120,9 +153,13 @@ def caller(state, header):
     row = mini_apps.mini_app(db, session["app_id"]) if session else None
     if not row:
         raise ended
+    if not proof(row):
+        raise server_only()
     if row["status"] in ("suspended", "rejected"):
         raise Problem(403, "app_inactive", "This app is not active")
     user, scopes = mini_runtime.resolve_session(state, row, raw)
+    if user.get("account_type"):
+        raise Problem(403, "not_a_student", "AI is for students only")
     if not mini_apps.listed(row):
         raise Problem(403, "sandbox", "AI works after the app is approved")
     if SCOPE not in scopes:
@@ -385,8 +422,8 @@ ERRORS: dict[int | str, dict[str, Any]] = {
     400: {"description": "`unsupported_parameter` or `invalid_request`"},
     401: {"description": "`unauthenticated` or `invalid_session`"},
     403: {
-        "description": "`insufficient_scope`, `model_not_allowed`, `ai_disabled`, "
-        "`sandbox` or `app_inactive`"
+        "description": "`server_only`, `not_a_student`, `insufficient_scope`, "
+        "`model_not_allowed`, `ai_disabled`, `sandbox` or `app_inactive`"
     },
     413: {"description": "`request_too_large`"},
     429: {
@@ -407,9 +444,24 @@ ERRORS: dict[int | str, dict[str, Any]] = {
     ),
 )
 async def completions(request: Request):
-    """OpenAI's chat completions for the signed-in student of a mini-app."""
+    """OpenAI's chat completions, for the server of an app hosted elsewhere."""
+    return await answered(request, from_browser(request.app.state.db, request))
+
+
+@router.post(
+    "/api/internal/mini/ai/chat/completions",
+    dependencies=[Depends(mini_runtime.runtime)],
+    openapi_extra=CHAT_BODY,
+    responses=answers("As `/api/v1/ai/chat/completions`", ANSWER),
+)
+async def hosted_completions(request: Request):
+    """The same for a hosted app, asked by the host on its behalf."""
+    return await answered(request, from_host(request))
+
+
+async def answered(request, asking):
     try:
-        return await complete(request)
+        return await complete(request, *asking)
     except (HTTPException, Refused, ai_meter.Limit) as error:
         return refusal(error)
     except RecursionError:
@@ -418,19 +470,20 @@ async def completions(request: Request):
         return JSONResponse(None, status_code=400)
 
 
-async def complete(request):
+async def complete(request, raw, proof):
     state = request.app.state
-    header = request.headers.get("Authorization", "")
-    row, user, limits, settings = await asyncio.to_thread(caller, state, header)
+    row, user, limits, settings = await asyncio.to_thread(caller, state, raw, proof)
     allowed = {
         name: model
         for name, model in settings["models"].items()
         if name in limits["models"]
     }
-    if not await asyncio.to_thread(
-        mini_runtime.spend, state.redis, "ai:" + row["_id"], PER_MINUTE
+    for key, limit in (
+        (f"ai:{row['_id']}:{user['_id']}", STUDENT_PER_MINUTE),
+        ("ai:" + row["_id"], PER_MINUTE),
     ):
-        raise mini_runtime.too_many(60)
+        if not await asyncio.to_thread(mini_runtime.spend, state.redis, key, limit):
+            raise mini_runtime.too_many(60)
     leave = slots.enter(row["_id"], str(user["_id"]))
     queue: asyncio.Queue = asyncio.Queue()
     try:
@@ -481,9 +534,22 @@ async def complete(request):
 @router.get("/api/v1/ai/models", responses=answers("Models this app may use", LISTED))
 def models(request: Request):
     """The models this app may use."""
+    return listing(request, from_browser(request.app.state.db, request))
+
+
+@router.get(
+    "/api/internal/mini/ai/models",
+    dependencies=[Depends(mini_runtime.runtime)],
+    responses=answers("Models this app may use", LISTED),
+)
+def hosted_models(request: Request):
+    """The same for a hosted app, asked by the host on its behalf."""
+    return listing(request, from_host(request))
+
+
+def listing(request, asking):
     try:
-        header = request.headers.get("Authorization", "")
-        limits = caller(request.app.state, header)[2]
+        limits = caller(request.app.state, *asking)[2]
     except HTTPException as error:
         return refusal(error)
     return {

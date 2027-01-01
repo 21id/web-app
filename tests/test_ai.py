@@ -34,6 +34,8 @@ from .test_mini_apps import client as client
 from .test_mini_apps import world as world
 
 SECRET = "the-secret-words-of-a-student"
+# What the host of the apps calls, on a path the proxy never serves.
+HOSTED = "/api/internal/mini/ai"
 PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 64).decode()
 USAGE = {"input_tokens": 100, "output_tokens": 1}
 
@@ -127,12 +129,20 @@ class Ai:
             **body,
         }
         return httpx.post(
-            self.url + "/api/v1/ai/chat/completions",
+            self.url + HOSTED + "/chat/completions",
             # Escaped, so that broken characters can be sent too.
             content=json.dumps(body),
-            headers={"Authorization": "Bearer " + (session or self.session)},
+            headers=self.host(session),
             timeout=20,
         )
+
+    def host(self, session=None, key=None):
+        """The headers of the host, asking for one of its apps."""
+        session = session or self.session
+        if key is None:
+            row = self.db.mini_sessions.find_one({"_id": ai.digest(session)})
+            key = row["app_id"] if row else self.key
+        return {**RUNTIME, "X-21ID-App": key, "X-21ID-Session": session}
 
     def limits(self, **values):
         self.db.web_apps.update_one({"_id": self.key}, {"$set": {"ai": values}})
@@ -258,13 +268,13 @@ def test_a_stream_arrives_in_parts(chat):
     began, times, text = time.monotonic(), [], ""
     with httpx.stream(
         "POST",
-        chat.url + "/api/v1/ai/chat/completions",
+        chat.url + HOSTED + "/chat/completions",
         json={
             "model": "21id-fast",
             "stream": True,
             "messages": [{"role": "user", "content": "x"}],
         },
-        headers={"Authorization": "Bearer " + chat.session},
+        headers=chat.host(),
     ) as response:
         assert response.headers["content-type"].startswith("text/event-stream")
         for part in response.iter_text():
@@ -534,8 +544,8 @@ def test_capabilities_follow_the_settings(chat):
 
 
 def test_who_is_refused(chat):
-    url = chat.url + "/api/v1/ai/chat/completions"
-    visitor = httpx.post(url, json={})
+    url = chat.url + HOSTED + "/chat/completions"
+    visitor = httpx.post(url, json={}, headers=RUNTIME)
     assert code(visitor) == (401, "unauthenticated")
     assert code(chat.post(session="21mini_nope")) == (401, "invalid_session")
     assert code(chat.post(session="oauth-token")) == (401, "invalid_session")
@@ -579,9 +589,9 @@ def test_turned_off_by_an_administrator(chat):
 
 
 def test_models(chat):
-    url = chat.url + "/api/v1/ai/models"
-    assert httpx.get(url).status_code == 401
-    listed = httpx.get(url, headers={"Authorization": "Bearer " + chat.session})
+    url = chat.url + HOSTED + "/models"
+    assert httpx.get(url, headers=RUNTIME).status_code == 401
+    listed = httpx.get(url, headers=chat.host())
     assert [m["id"] for m in listed.json()["data"]] == ["21id-fast"]
 
 
@@ -624,9 +634,23 @@ def reserve(db, app_id="a", user=None, cost=10, budget=0.000095, day=1000, cap=1
         return limit.code
 
 
+def one_at_a_time(monkeypatch, collection):
+    """mongomock copies documents without a lock; a server changes one at a time."""
+    lock = threading.RLock()
+    for name in ("find", "find_one", "update_one", "update_many", "insert_one"):
+        real = getattr(collection, name)
+
+        def locked(self, *args, real=real, **kwargs):
+            with lock:
+                return real(self, *args, **kwargs)
+
+        monkeypatch.setattr(collection, name, locked)
+
+
 @pytest.fixture(params=["memory", "mongo"])
-def meter_db(request, world):
+def meter_db(request, world, monkeypatch):
     if request.param == "memory":
+        one_at_a_time(monkeypatch, type(world.db.ai_totals))
         ai_meter.indexes(world.db)
         yield world.db
         return
@@ -720,13 +744,13 @@ def test_leaving_in_the_middle_settles_the_real_use(chat):
     chat.provider.delay = 0.05
     with httpx.stream(
         "POST",
-        chat.url + "/api/v1/ai/chat/completions",
+        chat.url + HOSTED + "/chat/completions",
         json={
             "model": "21id-fast",
             "stream": True,
             "messages": [{"role": "user", "content": "x"}],
         },
-        headers={"Authorization": "Bearer " + chat.session},
+        headers=chat.host(),
     ) as response:
         next(response.iter_text())
     until(lambda: chat.db.ai_usage.find_one()["status"] != "open")
@@ -868,8 +892,107 @@ def test_the_account_holds_what_was_used(chat):
     assert chat.total()["spent"] == 20
 
 
-def test_the_runtime_header_of_the_host_opens_nothing(chat):
-    answer = httpx.post(
-        chat.url + "/api/v1/ai/chat/completions", json={}, headers=RUNTIME
+# Only the app's server
+
+
+def public(chat, path="/chat/completions", **headers):
+    """What anyone can send from outside with the session of their browser."""
+    body = {"model": "21id-fast", "messages": [{"role": "user", "content": SECRET}]}
+    return httpx.post(
+        chat.url + "/api/v1/ai" + path,
+        json=body,
+        headers={"Authorization": "Bearer " + chat.session, **headers},
     )
-    assert code(answer) == (401, "invalid_session")
+
+
+def test_a_session_from_the_browser_opens_nothing_for_a_hosted_app(chat):
+    assert code(public(chat)) == (403, "server_only")
+    models = httpx.get(
+        chat.url + "/api/v1/ai/models",
+        headers={"Authorization": "Bearer " + chat.session},
+    )
+    assert code(models) == (403, "server_only")
+    key = "21key_live_" + uuid4().hex
+    chat.db.app_api_keys.insert_one(
+        {"_id": "k", "app_id": chat.key, "hash": ai.digest(key), "revoked_at": None}
+    )
+    assert code(public(chat, **{"X-21ID-App-Key": key})) == (403, "server_only")
+    assert chat.provider.seen == []
+
+
+def test_a_forged_host_header_is_refused(chat):
+    forged = {"X-21ID-App": chat.key, "X-21ID-Session": chat.session}
+    assert code(public(chat, **forged)) == (403, "server_only")
+    for token in ({}, {"Authorization": "Bearer guess"}):
+        answer = httpx.post(
+            chat.url + HOSTED + "/chat/completions",
+            json={},
+            headers={**forged, **token},
+        )
+        assert answer.status_code == 401
+    # The host cannot spend a session of one app in the name of another.
+    other = chat.world.app("ai:use")
+    refused = httpx.post(
+        chat.url + HOSTED + "/chat/completions",
+        json={},
+        headers=chat.host(key=other),
+    )
+    assert code(refused) == (403, "server_only")
+    assert chat.provider.seen == []
+
+
+def test_an_app_hosted_elsewhere_sends_its_server_key(chat):
+    chat.db.web_apps.update_one(
+        {"_id": chat.key}, {"$set": {"mini.source": "external"}}
+    )
+    keys = {name: "21key_live_" + uuid4().hex for name in ("own", "other", "old")}
+    for name, key in keys.items():
+        chat.db.app_api_keys.insert_one(
+            {
+                "_id": name,
+                "app_id": chat.world.app() if name == "other" else chat.key,
+                "mode": "live",
+                "hash": ai.digest(key),
+                "revoked_at": now() if name == "old" else None,
+            }
+        )
+    for sent in ({}, *({"X-21ID-App-Key": keys[name]} for name in ("other", "old"))):
+        assert code(public(chat, **sent)) == (403, "server_only")
+    assert public(chat, **{"X-21ID-App-Key": keys["own"]}).status_code == 200
+
+
+def test_staff_are_not_students(chat):
+    chat.db.user.update_one({"_id": chat.world.me}, {"$set": {"account_type": "sup"}})
+    session = chat.world.session(chat.key)
+    assert code(chat.post(session=session)) == (403, "not_a_student")
+    assert chat.provider.seen == []
+
+
+def test_one_student_cannot_use_up_the_minute_of_an_app(chat, monkeypatch):
+    monkeypatch.setattr(ai, "PER_MINUTE", 11)
+    other = chat.student()
+    assert [chat.post().status_code for _ in range(10)] == [200] * 10
+    assert [code(chat.post()) for _ in range(3)] == [(429, "rate_limited")] * 3
+    assert chat.post(session=other).status_code == 200
+
+
+@pytest.mark.parametrize("full", ["ai_totals", "ai_days"])
+def test_a_lost_race_for_the_first_row_is_not_a_used_up_limit(chat, monkeypatch, full):
+    from pymongo.errors import DuplicateKeyError
+
+    kind = type(chat.db.ai_totals)
+    real, lost = kind.update_one, []
+
+    def racing(self, query, change, *args, **kwargs):
+        if self.name == full and kwargs.get("upsert") and query["_id"] not in lost:
+            # The other request makes the row between our look and our insert.
+            lost.append(query["_id"])
+            start = {"held": 0} if full == "ai_totals" else {"count": 0}
+            self.insert_one({"_id": query["_id"], **start})
+            raise DuplicateKeyError("raced")
+        return real(self, query, change, *args, **kwargs)
+
+    monkeypatch.setattr(kind, "update_one", racing)
+    answer = chat.post()
+    assert answer.status_code == 200, answer.text
+    assert lost

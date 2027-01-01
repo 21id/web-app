@@ -281,7 +281,9 @@ async def guard(request: Request, call_next):
         return JSONResponse({"detail": "Missing request header"}, status_code=403)
     path = request.url.path
     version = request.headers.get(compatibility.HEADER)
-    versioned = version is not None and path.startswith("/api/v1/")
+    versioned = version is not None and path.startswith(
+        ("/api/v1/", "/api/internal/mini/ai/")
+    )
     if versioned and not compatibility.known_date(version):
         message = f"{compatibility.HEADER} is a date up to {compatibility.NEWEST_DATE}"
         return JSONResponse(

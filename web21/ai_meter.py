@@ -9,7 +9,6 @@ import math
 from datetime import datetime, timedelta
 from uuid import uuid4
 
-from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from .sessions import now
@@ -117,15 +116,13 @@ def take(db, key, cost, cap, part):
     """Hold `cost` of a monthly total. False when `cap` would be passed."""
     if cost > cap:
         return False
+    query = {"_id": key, "held": {"$lte": cap - cost}}
+    change = {"$inc": {"held": cost}, "$set": {"open." + part["rid"]: part["entry"]}}
     try:
-        db.ai_totals.update_one(
-            {"_id": key, "held": {"$lte": cap - cost}},
-            {"$inc": {"held": cost}, "$set": {"open." + part["rid"]: part["entry"]}},
-            upsert=True,
-        )
+        db.ai_totals.update_one(query, change, upsert=True)
     except DuplicateKeyError:
-        # The total exists and does not match: nothing is left.
-        return False
+        # Nothing is left, or a parallel first request made the total just now.
+        return db.ai_totals.update_one(query, change).matched_count == 1
     return True
 
 
@@ -214,22 +211,21 @@ class Reservation:
         )
         if limit < 1:
             raise reached
+        query = {"_id": self.day_key, "count": {"$lt": limit}}
+        change = {
+            "$inc": {"count": 1},
+            "$set": {
+                "app_id": app_id,
+                "user_id": user_id,
+                "expires_at": tomorrow + timedelta(days=1),
+            },
+        }
         try:
-            self.db.ai_days.find_one_and_update(
-                {"_id": self.day_key, "count": {"$lt": limit}},
-                {
-                    "$inc": {"count": 1},
-                    "$set": {
-                        "app_id": app_id,
-                        "user_id": user_id,
-                        "expires_at": tomorrow + timedelta(days=1),
-                    },
-                },
-                upsert=True,
-                return_document=ReturnDocument.AFTER,
-            )
+            self.db.ai_days.update_one(query, change, upsert=True)
         except DuplicateKeyError:
-            raise reached from None
+            # Reached, or a parallel first request made the day just now.
+            if not self.db.ai_days.update_one(query, change).matched_count:
+                raise reached from None
 
     def _give_back_day(self):
         self.db.ai_days.update_one(
