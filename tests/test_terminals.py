@@ -262,12 +262,8 @@ class Screen:
         )
         picture = self.http.get(url, headers=self.headers())
         pixels = cv2.imdecode(np.frombuffer(picture.content, np.uint8), 0)
-        # OpenCV's reader misses some codes at one size and reads them at another.
-        for scale in (1, 2, 0.75, 1.5, 3):
-            sized = cv2.resize(pixels, None, fx=scale, fy=scale, interpolation=0)
-            text = cv2.QRCodeDetector().detectAndDecode(sized)[0]
-            if text:
-                break
+        # OpenCV's older QRCodeDetector cannot read a few codes that phones and jsQR can.
+        text = cv2.QRCodeDetectorAruco().detectAndDecode(pixels)[0]
         parts = urlsplit(text)
         assert parts.path == "/terminal-login"
         return parts.fragment
