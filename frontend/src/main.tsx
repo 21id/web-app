@@ -46,6 +46,7 @@ const WidgetMarket = lazy(() => import('./widgets/market').then(module => ({ def
 const VisitorApp = lazy(() => import('./mini/visitor').then(module => ({ default: module.VisitorApp })))
 const TerminalScreen = lazy(() => import('./pages/terminal').then(module => ({ default: module.TerminalScreen })))
 const TerminalLogin = lazy(() => import('./pages/terminal-login').then(module => ({ default: module.TerminalLogin })))
+const ScreenVisitor = lazy(() => import('./pages/terminal-login').then(module => ({ default: module.ScreenVisitor })))
 const MiniApps = lazy(() => import('./mini/apps').then(module => ({ default: module.MiniApps })))
 
 // Before any rewrite: the address a saved page is compared with.
@@ -238,7 +239,9 @@ function AccountApp() {
   useEffect(() => {
     if (nobody && visited) void visitorApp(visited).then(setVisiting, () => setVisiting('none'))
   }, [nobody, visited])
-  const signedOut = nobody && visiting === 'none'
+  // The QR of a screen, opened by somebody who may be a guest without an account.
+  const atScreen = nobody && route === '/terminal-login'
+  const signedOut = nobody && visiting === 'none' && !atScreen
   const methodList = appReady && challenge && !student && !requestedMethod
   const ownSignIn = appReady && app?.first_party && student && !choosingMethod
   const ready = Boolean(student) && !challenge
@@ -267,6 +270,7 @@ function AccountApp() {
   useEffect(() => { if (toProfile) location.replace(settingsHref('profile')) }, [toProfile])
 
   if (nobody && typeof visiting === 'object') return <Suspense fallback={<Skeleton label={t('Loading…')} />}><VisitorApp app={visiting} /></Suspense>
+  if (atScreen) return <Suspense fallback={<Skeleton label={t('Loading…')} />}><ScreenVisitor /></Suspense>
   if (nobody || methodList || ownSignIn || starting || !config || (challenge && !app && !loginInfoError)) return challenge || route === '/signin' || signedOut
     ? <main className="standalone"><div className="standalone-card"><Brand /><p role="status">{t('Loading your account…')}</p></div></main>
     : <div className="shell"><div className="sidebar"><span className="home-link"><Brand /></span></div>

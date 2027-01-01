@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { api, RequestError } from '../api'
-import { Button, ErrorMessage, Heading, Panel } from '../components/ui'
+import { Brand, Button, ErrorMessage, Heading, Panel } from '../components/ui'
 import { Skeleton } from '../components/skeleton'
 import { useT } from '../i18n'
+import { rememberPage, startSignIn } from '../signin-return'
 
 /** The phone side of a screen's QR code. The code stays in the fragment and in this tab. */
 const key = '21id:terminal-login'
@@ -62,4 +63,14 @@ export function TerminalLogin({ account }: { account: string }) {
       </>}
     </Panel>}
   </>
+}
+
+/** The same address opened by a phone's own camera where nobody is signed in. */
+export function ScreenVisitor() {
+  const t = useT()
+  return <main className="standalone"><div className="standalone-card"><Brand />
+    <h1>{t('Sign in on a screen')}</h1>
+    <p><strong>{t('Guest?')}</strong> {t('Open the link from your invitation and scan there.')}</p>
+    <a className="button primary" href={startSignIn} onClick={() => rememberPage()}>{t('Sign in with 21ID')}</a>
+  </div></main>
 }

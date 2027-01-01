@@ -69,6 +69,19 @@ describe('a visitor without a session', () => {
     expect(sessionStorage.getItem('21id:return')).toBe('/mini/demo')
   })
 
+  it('scans the QR of a screen as a guest or signs in and comes back to it', async () => {
+    const address = `/terminal-login#${'a'.repeat(43)}.K7QM3XRA`
+    await boot(address, null)
+    await shows('Open the link from your invitation and scan there.')
+    expect(replace).not.toHaveBeenCalled()
+    expect(sent('POST')).toHaveLength(0)
+    const link = find('Sign in with 21ID')!
+    expect(link.getAttribute('href')).toBe('/api/signin/start')
+    link.addEventListener('click', event => event.preventDefault())
+    await click(link)
+    expect(sessionStorage.getItem('21id:return')).toBe(address)
+  })
+
   it('is told when hosted sign-in failed, without looping back to it', async () => {
     await boot('/?signin=failed', null)
     await shows('Sign-in failed. Try again.')

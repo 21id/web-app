@@ -64,7 +64,7 @@ describe('the form made from a configuration schema', () => {
 })
 
 describe('what an administrator gives a hosted app', () => {
-  const row = { hosted: true, db_mb: null, containers: null, reserved: false, global_admin: false }
+  const row = { hosted: true, db_mb: null, containers: null, reserved: false, global_admin: false, mail: false }
 
   it('sends numbers, and null for the platform default', async () => {
     routes['GET /admin/apps/a1/hosting'] = row
@@ -72,8 +72,9 @@ describe('what an administrator gives a hosted app', () => {
     await show(<HostingLimits id="a1" account="boss" />)
     await type('Database size, MB', '200')
     await click(field('Keep a place for this app'))
+    await click(field('Let this app send invitations by e-mail from 21ID'))
     await submit(field('Database size, MB'))
-    expect(sent('PUT')[0].body).toEqual({ db_mb: 200, containers: null, reserved: true, global_admin: false })
+    expect(sent('PUT')[0].body).toEqual({ db_mb: 200, containers: null, reserved: true, global_admin: false, mail: true })
     expect(sent('GET')).toHaveLength(2)
   })
 
