@@ -13,6 +13,7 @@ import { ownAppAi } from '../api-ai'
 import type { AiAppData } from '../api-ai'
 import { AiUsage } from '../components/ai-usage'
 import { Hosting } from './hosting'
+import { OwnFiles } from '../pages/admin/app-files'
 import './mini.css'
 
 const statusNames = { draft: 'Draft', pending: 'Pending review', approved: 'Approved', rejected: 'Rejected' }
@@ -200,7 +201,7 @@ export function MiniOwner({ id, account }: { id: string; account: string }) {
   if (!data) return <Panel><LoadState error={settings.error} loading={t('Loading…')} retry={settings.reload} /></Panel>
   return <>
     <SettingsForm id={id} account={account} settings={data} saved={settings.setData} />
-    {data.mini?.source === 'hosted' && <><QuickStart appId={id} /><Hosting id={id} account={account} /><Domains id={id} account={account} /></>}
+    {data.mini?.source === 'hosted' && <><QuickStart appId={id} /><Hosting id={id} account={account} /><OwnFiles id={id} account={account} /><Domains id={id} account={account} /></>}
     {data.mini && <><WidgetOwner id={id} account={account} />{data.mini.scopes.includes('ai:use') && <AiUse id={id} account={account} />}<ApiLogs id={id} account={account} /></>}
   </>
 }

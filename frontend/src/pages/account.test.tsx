@@ -601,3 +601,19 @@ describe('first sign-in', () => {
     expect(done).toHaveBeenCalled()
   })
 })
+
+describe('a later page of the security history', () => {
+  it('keeps what was shown when it fails and asks for the same page again', async () => {
+    const event = { id: 'e1', at: '2026-01-01T00:00:00Z', action: 'login', outcome: 'success', method: 'unlisted-way', ip: null, user_agent: null }
+    routes['GET /me/security-events'] = { items: [event], next: 'n1' }
+    await show(<SecurityHistory account="me" />)
+    await shows('unlisted-way')
+    routes['GET /me/security-events'] = offline()
+    await click('Show more')
+    expect(page()).toContain('unlisted-way')
+    routes['GET /me/security-events'] = { items: [{ ...event, id: 'e2', method: null }], next: null }
+    await click('Try again')
+    expect(sent('GET', '/me/security-events').at(-1)!.query.get('after')).toBe('n1')
+    expect(find('Show more')).toBeUndefined()
+  })
+})

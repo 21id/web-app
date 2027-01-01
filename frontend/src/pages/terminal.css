@@ -1,0 +1,15 @@
+.terminal { display: grid; place-items: center; min-height: 100dvh; background: #000; }
+.terminal-glass { position: relative; display: flex; flex-direction: column; width: min(480px, 100vw); height: min(480px, 100dvh); overflow: hidden; background: #161616; color: #f5f6f5; }
+.terminal header { display: flex; align-items: center; gap: 12px; flex: 0 0 48px; padding: 0 8px 0 16px; border-bottom: 1px solid #343736; }
+.terminal header strong { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.terminal header button { display: grid; place-items: center; width: 44px; height: 44px; border: 0; background: none; color: inherit; cursor: pointer; }
+.terminal-view { position: relative; flex: 1; overflow-y: auto; }
+.terminal-view video { position: absolute; top: 8px; right: 8px; width: 96px; border-radius: 12px; transform: scaleX(-1); }
+.terminal-note { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; height: 100%; padding: 16px; text-align: center; }
+.terminal-note output { font-family: var(--id21-font-mono); font-size: 44px; font-weight: 700; letter-spacing: 2px; }
+.terminal-toast { position: absolute; left: 16px; right: 16px; bottom: 12px; margin: 0; padding: 12px 16px; border-radius: 12px; background: #252727; text-align: center; animation: terminal-toast 4s forwards; pointer-events: none; }
+@keyframes terminal-toast { 80% { opacity: 1; } to { opacity: 0; visibility: hidden; } }
+.terminal-warning { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: rgb(22 22 22 / 96%); font-size: 24px; }
+
+/* The page theme paints buttons for a light page; the glass is always dark. */
+.terminal-warning .button:not(.primary) { background: #2a2c2c; color: #fff; border-color: #4a4d4d; }

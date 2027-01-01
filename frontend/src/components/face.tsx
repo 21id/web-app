@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
 import { Camera, ScanFace, ShieldCheck, LockKeyhole } from 'lucide-react'
 import { api, RequestError, waitForSignIn } from '../api'
 import type { AuthStatus } from '../api'
 import { Avatar, Button, Dialog, ErrorMessage, Row, Switch } from './ui'
 import { useT } from '../i18n'
+import { ApproveNumber } from './approve-number'
 import './face.css'
 
 /** Screen-reader and fallback text; on screen the ring segment shows the direction. */
@@ -12,18 +12,6 @@ const poses = {
   left: 'Turn your head a little to the left',
   right: 'Turn your head a little to the right',
 }
-/** A matched face signs in directly. Only when the server requires a second factor does this return the email-code challenge. */
-export function secondFactorChallenge(result: AuthStatus, enroll: boolean) {
-  if (result.status !== 'second_factor') return undefined
-  if (enroll || !result.id) throw new Error('Face verification failed. Try again.')
-  return { id: result.id, demo_code: result.demo_code }
-}
-
-export async function submitFaceCode(second: { id: string }, code: string, signal: AbortSignal, account?: string) {
-  const result = await api<AuthStatus>('/face/verify', 'POST', { id: second.id, code: code.trim() }, account)
-  await waitForSignIn(second.id, result, signal)
-}
-
 type Pose = keyof typeof poses
 type Challenge = { id: string; directions: Pose[]; expires_at: string }
 export type LiveFrame = { face: 'ok' | 'none' | 'many' | 'small' | 'busy'; centered: boolean; step: number; progress: number; done: boolean; failed: boolean; debug?: FaceDebug }
@@ -368,7 +356,7 @@ export function keyFrames<T>(shots: { image: T; frame: LiveFrame }[]): T[] {
 async function guide(challenge: Challenge, video: HTMLVideoElement, account: string | undefined, signal: AbortSignal, show: (frame: LiveFrame, sent: number) => void) {
   const canvas = document.createElement('canvas')
   const deadline = Date.now() + 20_000
-  const shots: { image: Blob; frame: LiveFrame }[] = []
+  const shots: { image: { photo: Blob; at: number }; frame: LiveFrame }[] = []
   let failures = 0
   while (!signal.aborted && Date.now() < deadline) {
     const sent = Date.now()
@@ -381,7 +369,7 @@ async function guide(challenge: Challenge, video: HTMLVideoElement, account: str
       try {
         const frame = await api<LiveFrame>('/face/frame', 'POST', data, account)
         failures = 0
-        if (frame.face !== 'busy') shots.push({ image, frame })
+        if (frame.face !== 'busy') shots.push({ image: { photo: image, at: sent }, frame })
         show(frame, shots.length)
         if (frame.done || frame.failed) break
       } catch (error) {
@@ -415,8 +403,7 @@ export function FaceCapture({ nickname, enroll = false, room, account, complete,
   const [found, setFound] = useState<Found>()
   const [problem, setProblem] = useState<FaceProblem>()
   const [wait, setWait] = useState(0)
-  const [second, setSecond] = useState<{ id: string; demo_code?: string }>()
-  const [code, setCode] = useState('')
+  const [approval, setApproval] = useState<number>()
   const [verifying, setVerifying] = useState(false)
   const camera = useFaceCamera(video)
   useEffect(() => () => operation.current?.abort(), [])
@@ -459,7 +446,9 @@ export function FaceCapture({ nickname, enroll = false, room, account, complete,
       setPhase('checking')
       const data = new FormData()
       data.append('id', challenge.id)
-      photos.forEach((photo, index) => data.append('frames', photo, `${index}.jpg`))
+      photos.forEach(({ photo }, index) => data.append('frames', photo, `${index}.jpg`))
+      // When each photo was taken: the server refuses a capture with holes or out of order.
+      data.append('times', photos.map(shot => shot.at).join(','))
       const result = await api<AuthStatus & { nickname?: string }>('/face/finish', 'POST', data, account)
       if (result.status === 'confirm') {
         stopCamera()
@@ -480,16 +469,20 @@ export function FaceCapture({ nickname, enroll = false, room, account, complete,
     if (video.current?.srcObject instanceof MediaStream) video.current.srcObject.getTracks().forEach(track => track.stop())
   }
 
+  /** A face alone signs in on a known browser; elsewhere the student also taps in Telegram. */
   async function proceed(result: AuthStatus, id: string, signal: AbortSignal) {
-      const challengeStep = secondFactorChallenge(result, enroll)
-      if (challengeStep) {
-        // Optional server setting: the same student also enters a school-email code.
-        stopCamera()
-        if (!signal.aborted) setSecond(challengeStep)
-        return
-      }
-      await waitForSignIn(id, result, signal)
-      if (!signal.aborted) await complete()
+    let next = result
+    if (next.status === 'approve') {
+      stopCamera()
+      setApproval(next.number)
+      do {
+        await pause(2000)
+        if (signal.aborted) return
+        next = await api<AuthStatus>('/face/approve', 'POST', { id }, account)
+      } while (next.status === 'waiting')
+    }
+    await waitForSignIn(id, next, signal)
+    if (!signal.aborted) await complete()
   }
 
   async function answer(accept: boolean) {
@@ -502,24 +495,6 @@ export function FaceCapture({ nickname, enroll = false, room, account, complete,
       const result = await api<AuthStatus>('/face/confirm', 'POST', { id: found.id, accept }, account)
       if (!accept) typeNickname?.()
       else await proceed(result, found.id, controller.signal)
-    } catch (error) {
-      if (!controller.signal.aborted) setProblem(faceProblem(error))
-    } finally {
-      operation.current = null
-      setVerifying(false)
-    }
-  }
-
-  async function verifyCode(event: FormEvent) {
-    event.preventDefault()
-    if (!second || operation.current) return
-    const controller = new AbortController()
-    operation.current = controller
-    setProblem(undefined)
-    setVerifying(true)
-    try {
-      await submitFaceCode(second, code, controller.signal, account)
-      if (!controller.signal.aborted) await complete()
     } catch (error) {
       if (!controller.signal.aborted) setProblem(faceProblem(error))
     } finally {
@@ -541,15 +516,21 @@ export function FaceCapture({ nickname, enroll = false, room, account, complete,
   }
 
   function restart() {
-    setSecond(undefined)
+    setApproval(undefined)
     setFound(undefined)
     setProblem(undefined)
-    setCode('')
     reopenCamera()
   }
 
-  const who = found?.nickname ?? nickname ?? ''
-  if (found && !second) return <div className="form face-capture face-confirm">
+  if (approval !== undefined) return <div className="form face-capture face-confirm">
+    {problem ? <FaceHelp problem={problem} /> : <ApproveNumber number={approval} />}
+    <div className="dialog-actions">
+      {cancel && <Button onClick={() => { operation.current?.abort(); cancel() }}>{t('Cancel')}</Button>}
+      {problem && <Button onClick={restart}>{t('Start again')}</Button>}
+    </div>
+  </div>
+
+  if (found) return <div className="form face-capture face-confirm">
     <Avatar nickname={found.nickname} />
     <h2>{t('Is this you?')}</h2>
     <p><strong>{found.nickname}</strong></p>
@@ -560,14 +541,6 @@ export function FaceCapture({ nickname, enroll = false, room, account, complete,
     </div>
   </div>
 
-  if (second) return <form className="form face-capture" onSubmit={e => { void verifyCode(e) }}>
-    <p>{t('Enter the code sent to')} <strong>{who}@student.21-school.ru</strong>.</p>
-    {second.demo_code && <p>{t('Local demo code')} <strong>{second.demo_code}</strong></p>}
-    <label>{t('Verification code')}<input value={code} onChange={e => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required maxLength={6} spellCheck={false} autoFocus /></label>
-    {problem && <FaceHelp problem={problem} />}
-    <div className="dialog-actions"><Button onClick={restart} disabled={verifying}>{t('Start again')}</Button><Button variant="primary" type="submit" disabled={verifying}>{verifying ? t('Please wait…') : t('Verify code')}</Button></div>
-  </form>
-
   const { directions, frame, sent } = turns
   const live = phase === 'looking'
   const want = live && frame?.centered ? directions[frame.step] : undefined
@@ -575,7 +548,7 @@ export function FaceCapture({ nickname, enroll = false, room, account, complete,
     ? frame?.face === 'none' ? 'We couldn’t see your face.' : frame?.face === 'many' ? 'Make sure nobody else is in the picture.' : frame?.face === 'small' ? 'Move closer, about half an arm away.' : 'Look straight ahead'
     : want ? poses[want] : 'Look straight ahead'
   return <div className="form face-capture">
-    <p className="muted face-guidance" hidden={Boolean(camera.problem)}>{live ? t(guidance) : !camera.ready ? t('Allow the camera if your browser asks.') : phase === 'checking' ? t('Checking your photos…') : enroll ? t('Put your face in the circle, then turn your head a little to each side.') : t('Put your face in the circle, then turn your head a little.')}</p>
+    <p className="muted face-guidance" hidden={Boolean(camera.problem)}>{live ? t(guidance) : !camera.ready ? t('Allow the camera if your browser asks.') : phase === 'checking' ? t('Checking your photos…') : t('Put your face in the circle, then follow the head movements.')}</p>
     <p className="visually-hidden" aria-live="assertive" aria-atomic="true">{want && t(poses[want])}</p>
     {live && <progress className="visually-hidden" max={directions.length} value={frame?.step ?? 0} aria-label={t('Camera check progress')} />}
     {camera.problem ? <CameraHelp problem={camera.problem} retry={reopenCamera} /> : <div className="face-preview">

@@ -47,7 +47,7 @@ export interface Student {
   public_profile: { enabled: boolean; url: string | null }
   card: null | { student_id: string; document: string; spic: string; issued_at?: string }
   accounts: { id: string; nickname: string; main: boolean }[]
-  devices: { id: string; label: string; current: boolean; last_seen: string }[]
+  devices: { id: string; label: string; current: boolean; last_seen: string; place?: string }[]
   grants_available: boolean
   grants: Grant[]
   signed_in?: Grant[]
@@ -73,9 +73,11 @@ export interface WebConfig {
 }
 
 export interface AuthStatus {
-  status: 'pending' | 'ready' | 'second_factor' | 'confirm' | 'rejected'
+  status: 'pending' | 'ready' | 'second_factor' | 'confirm' | 'rejected' | 'approve' | 'waiting'
   id?: string
   demo_code?: string
+  /** The number to tap in Telegram. */
+  number?: number
   /** After a sign-in that began in Telegram: whether that Telegram is now connected. */
   telegram?: 'offer' | 'linked' | 'other_linked' | 'not_linked'
   telegram_username?: string | null
@@ -99,7 +101,7 @@ export class RequestError extends Error {
 export type Method = 'POST' | 'PATCH' | 'DELETE' | 'PUT'
 export type Save = (path: string, method: Method, body?: unknown) => Promise<boolean>
 
-type ConfirmIdentity = () => Promise<boolean>
+type ConfirmIdentity = (action?: string) => Promise<boolean>
 let confirmIdentity: ConfirmIdentity | undefined
 
 /** Sets who asks the student for a fresh proof; returns how to take it back. */
@@ -125,7 +127,7 @@ async function confirmed<T>(send: () => Promise<T>): Promise<T> {
   try {
     return await send()
   } catch (error) {
-    if (!(error instanceof RequestError && error.status === 428) || !await confirmIdentity?.()) throw error
+    if (!(error instanceof RequestError && error.status === 428) || !await confirmIdentity?.(error.body?.action as string | undefined)) throw error
     try {
       return await send()
     } catch (repeated) {

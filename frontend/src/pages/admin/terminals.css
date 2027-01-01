@@ -1,0 +1,16 @@
+.screens .panel-heading { flex-wrap: wrap; gap: 12px; }
+.screens .panel-heading h2 { flex: 1 1 12rem; }
+.screen-list { list-style: none; margin: 12px 0 0; padding: 0; }
+.screen-list li { padding: 12px 0; border-top: 1px solid var(--id21-line); }
+.screen-list p { margin: 4px 0 0; }
+.screen-list .text-button { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin-right: 8px; }
+
+.screen-list form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 12px 0; }
+.screen-list form label { display: grid; gap: 6px; }
+
+.screen-check { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.screen-check input { width: 20px; height: 20px; flex: none; margin: 0; }
+.screen-config { display: grid; gap: 14px; }
+.screen-config label:not(.screen-check) { display: grid; gap: 6px; }
+.screen-config select, .screen-config input:not([type=checkbox]), .screen-config textarea { width: 100%; min-width: 0; }
+.screen-config fieldset { min-width: 0; }

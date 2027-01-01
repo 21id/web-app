@@ -34,6 +34,8 @@ export type ManagedApp = Application & {
   created_at?: string | null
   change_submitted_at?: string | null
   directory_hidden?: boolean
+  // The mini-app's settings; absent or null for an app without one.
+  mini?: object | null
   // Only for global administrators.
   owner_name?: string
   special_scopes?: string[]

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AppWindow, BarChart3, BellOff, History as HistoryIcon, KeyRound, LayoutDashboard, MessageSquareText, Sparkles, Users } from 'lucide-react'
+import { AppWindow, Folder, BarChart3, BellOff, History as HistoryIcon, KeyRound, LayoutDashboard, MessageSquareText, Sparkles, Users } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { api, type Method } from '../../api'
 import type { Student } from '../../api'
@@ -12,18 +12,21 @@ import { Button, Empty, Panel, Switch } from '../../components/ui'
 import { useConfirm } from '../../components/use-confirm'
 import { useLocale, useT } from '../../i18n'
 import { MiniReview } from '../../mini/admin'
+import { HostingLimits } from './hosting-limits'
 import { AppAi } from './ai'
+import { AppFiles } from './app-files'
 import { ActionReview, AppChanges, EditRequest, Permissions, readable, ReviewActions } from './apps'
 import type { ManagedApp } from './apps'
 import { Managers } from './managers'
 import { Loaded, Log, Pager, ReasonDialog, Tabs, useAction, useRefreshCounts, useResource, when, words } from './shared'
 import { AppTemplates } from './templates'
 import { WidgetReview } from './widgets'
+import { DeviceReview } from './device-review'
 import './app-page.css'
 
 const tabNames: Record<AppTab, [string, LucideIcon]> = {
-  overview: ['Overview', LayoutDashboard], permissions: ['Permissions', KeyRound], mini: ['Mini-app and widgets', AppWindow], messages: ['Messages', MessageSquareText],
-  ai: ['AI', Sparkles], reports: ['Reports', BellOff], users: ['Users', Users], history: ['History', HistoryIcon],
+  overview: ['Overview', LayoutDashboard], permissions: ['Permissions', KeyRound], mini: ['Mini-app and widgets', AppWindow], device: ['Screens', AppWindow], messages: ['Messages', MessageSquareText],
+  ai: ['AI', Sparkles], files: ['Files', Folder], reports: ['Reports', BellOff], users: ['Users', Users], history: ['History', HistoryIcon],
 }
 const specialTexts: Record<SpecialScope, [title: string, detail: string]> = {
   'school:students:read': ['Read School 21 data of every student', 'The app can look up any student, not only the one who opened it. Only for a mini-app.'],
@@ -33,6 +36,14 @@ const specialTexts: Record<SpecialScope, [title: string, detail: string]> = {
 const statusChip = (status: string) => `chip cap ${status === 'approved' ? 'verified' : status === 'suspended' || status === 'rejected' ? 'danger-chip' : 'sensitive'}`
 
 type TabProps = { id: string; account: string; done: () => void }
+
+/** Read only when asked for: most apps have no screen release. */
+function OwnerScreens({ account, app, done }: { account: string; app: string; done: () => void }) {
+  const t = useT()
+  const [shown, setShown] = useState(false)
+  return shown ? <DeviceReview account={account} app={app} admin={false} done={done} />
+    : <button type="button" className="text-button" onClick={() => setShown(true)}>{t('Screen releases')}</button>
+}
 
 /** Everything about one app. Owners and managers get the part that is theirs; the tabs are for administrators. */
 export function AppPage({ id, tab, student, admin }: { id: string; tab: AppTab; student: Student; admin: boolean }) {
@@ -51,10 +62,14 @@ export function AppPage({ id, tab, student, admin }: { id: string; tab: AppTab; 
         count: value === 'reports' ? app.reports_open : app.waiting_kinds?.filter(kind => queueTab[kind] === value).length,
       }))} />}
       {(!admin || tab === 'overview') && <Overview {...props} app={app} admin={admin} developer={app.owner || student.apps.some(item => item.id === app.id)} reload={resource.reload} />}
+      {admin && tab === 'overview' && app.mini && <HostingLimits id={id} account={account} />}
       {admin && tab === 'permissions' && <><PermissionTable {...props} name={app.name} /><h3>{t('Actions this app offers to other apps')}</h3><ActionReview account={account} app={id} done={done} /></>}
       {admin && tab === 'mini' && <><MiniReview account={account} app={id} done={done} /><h3>{t('Widgets')}</h3><WidgetReview account={account} app={id} done={done} /></>}
+      {admin && tab === 'device' && <DeviceReview account={account} app={id} admin done={done} />}
+      {!admin && <OwnerScreens account={account} app={id} done={done} />}
       {admin && tab === 'messages' && <><MessageUse {...props} /><AppTemplates account={account} app={id} approved={app.status === 'approved'} done={done} /></>}
       {admin && tab === 'ai' && <AppAi id={id} account={account} name={app.name} />}
+      {admin && tab === 'files' && <AppFiles id={id} account={account} />}
       {admin && tab === 'reports' && <OpenReports {...props} name={app.name} />}
       {admin && tab === 'users' && <UserNumbers {...props} />}
       {admin && tab === 'history' && <AppHistory {...props} />}

@@ -32,7 +32,7 @@ describe('the page of an app', () => {
     await open('overview')
     const tabs = [...document.querySelectorAll('.manage-tabs a')]
     expect(tabs.map(tab => tab.getAttribute('href'))).toEqual(appTabs.map(tab => `/admin/apps/a1${tab === 'overview' ? '' : `?tab=${tab}`}`))
-    expect(tabs.map(tab => tab.querySelector('.manage-badge')?.textContent ?? '')).toEqual(['', '', '1', '1', '', '2', '', ''])
+    expect(tabs.map(tab => tab.querySelector('.manage-badge')?.textContent ?? '')).toEqual(['', '', '1', '', '1', '', '', '2', '', ''])
     expect(tabs[0].getAttribute('aria-current')).toBe('page')
   })
 
