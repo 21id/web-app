@@ -1699,7 +1699,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Place"
+                "$ref": "#/components/schemas/web21__issuance__Place"
               }
             }
           },
@@ -2444,16 +2444,16 @@
         }
       }
     },
-    "/api/face/verify": {
+    "/api/face/approve": {
       "post": {
-        "summary": "Verify",
-        "description": "Optional school-email code for the subject the face matched.",
-        "operationId": "verify_api_face_verify_post",
+        "summary": "Approve",
+        "description": "Has the student approved this face sign-in in Telegram?",
+        "operationId": "approve_api_face_approve_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Code"
+                "$ref": "#/components/schemas/Approval"
               }
             }
           },
@@ -2586,7 +2586,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Code"
+                "$ref": "#/components/schemas/web21__onboarding__Code"
               }
             }
           },
@@ -2811,7 +2811,8 @@
                     "mini_change",
                     "action",
                     "widget",
-                    "template"
+                    "template",
+                    "device"
                   ],
                   "type": "string"
                 },
@@ -3172,6 +3173,1391 @@
                 "schema": {}
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/apps/{key}/device/releases": {
+      "post": {
+        "summary": "Submit",
+        "operationId": "submit_api_v1_apps__key__device_releases_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Declaration"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceSubmitted"
+                },
+                "example": {
+                  "number": 2,
+                  "status": "pending"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "invalid_token",
+                      "message": "A valid access token is required",
+                      "detail": "A valid access token is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "client_not_allowed": {
+                    "value": {
+                      "code": "client_not_allowed",
+                      "message": "This client may not manage apps",
+                      "detail": "This client may not manage apps"
+                    }
+                  },
+                  "insufficient_scope": {
+                    "value": {
+                      "code": "insufficient_scope",
+                      "message": "Permission apps:manage is required",
+                      "detail": "Permission apps:manage is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "Application not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_hosted": {
+                    "value": {
+                      "code": "not_hosted",
+                      "message": "Device apps need 21ID hosting",
+                      "detail": "Device apps need 21ID hosting"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "name: Field required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "Versions",
+        "operationId": "versions_api_v1_apps__key__device_releases_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceReleases"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "number": 1,
+                      "entry": "/api/device",
+                      "kinds": [
+                        "panel-480"
+                      ],
+                      "public": true,
+                      "doors": false,
+                      "config": {
+                        "type": "object"
+                      },
+                      "note": "",
+                      "status": "approved",
+                      "reason": "",
+                      "submitted_at": "2026-01-15T10:00:00Z",
+                      "decided_at": "2026-01-15T11:00:00Z",
+                      "hosting_version": 3
+                    }
+                  ],
+                  "assigned": [
+                    {
+                      "terminal_id": "00000000-0000-4000-8000-000000000003",
+                      "name": "Hall",
+                      "release": 1,
+                      "config": {}
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "invalid_token",
+                      "message": "A valid access token is required",
+                      "detail": "A valid access token is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "client_not_allowed": {
+                    "value": {
+                      "code": "client_not_allowed",
+                      "message": "This client may not manage apps",
+                      "detail": "This client may not manage apps"
+                    }
+                  },
+                  "insufficient_scope": {
+                    "value": {
+                      "code": "insufficient_scope",
+                      "message": "Permission apps:manage is required",
+                      "detail": "Permission apps:manage is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "Application not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_hosted": {
+                    "value": {
+                      "code": "not_hosted",
+                      "message": "Device apps need 21ID hosting",
+                      "detail": "Device apps need 21ID hosting"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "name: Field required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/apps/{key}/device/rollback": {
+      "post": {
+        "summary": "Rollback",
+        "description": "Move every terminal on a newer release back to an approved earlier one.",
+        "operationId": "rollback_api_v1_apps__key__device_rollback_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Rollback"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceRolledBack"
+                },
+                "example": {
+                  "number": 1,
+                  "moved": 2
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "invalid_token",
+                      "message": "A valid access token is required",
+                      "detail": "A valid access token is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "client_not_allowed": {
+                    "value": {
+                      "code": "client_not_allowed",
+                      "message": "This client may not manage apps",
+                      "detail": "This client may not manage apps"
+                    }
+                  },
+                  "insufficient_scope": {
+                    "value": {
+                      "code": "insufficient_scope",
+                      "message": "Permission apps:manage is required",
+                      "detail": "Permission apps:manage is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "Application not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "release_not_approved": {
+                    "value": {
+                      "code": "release_not_approved",
+                      "message": "Roll back to an approved release",
+                      "detail": "Roll back to an approved release"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "name: Field required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/{key}/device": {
+      "get": {
+        "summary": "App Page",
+        "description": "Releases, where they run and what happened; for the owner and administrators.",
+        "operationId": "app_page_api_apps__key__device_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/device-releases/{key}/{number}/decision": {
+      "post": {
+        "summary": "Decide",
+        "operationId": "decide_api_admin_device_releases__key___number__decision_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Number"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/web21__device_apps__Decision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/device-assignments": {
+      "put": {
+        "summary": "Assign",
+        "operationId": "assign_api_admin_device_assignments_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Assignment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/device-assignments/remove": {
+      "post": {
+        "summary": "Unassign",
+        "operationId": "unassign_api_admin_device_assignments_remove_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Target"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/device-apps": {
+      "get": {
+        "summary": "Device Apps",
+        "description": "Apps with an approved release, for the assignment form.",
+        "operationId": "device_apps_api_admin_device_apps_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/device-apps/{key}/{number}/options": {
+      "get": {
+        "summary": "Config Options",
+        "description": "Names to choose from in the configuration form, asked from the app itself.",
+        "operationId": "config_options_api_admin_device_apps__key___number__options_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Number"
+            }
+          },
+          {
+            "name": "campus",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Campus"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/security": {
+      "get": {
+        "summary": "Security Settings",
+        "operationId": "security_settings_api_admin_security_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Save Security Settings",
+        "operationId": "save_security_settings_api_admin_security_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenSecurity"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/terminal/pair": {
+      "post": {
+        "summary": "Pair",
+        "operationId": "pair_api_terminal_pair_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Pair"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/terminal/pair/poll": {
+      "post": {
+        "summary": "Pair Poll",
+        "operationId": "pair_poll_api_terminal_pair_poll_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/web21__terminals__Poll"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/terminal/heartbeat": {
+      "post": {
+        "summary": "Heartbeat",
+        "description": "Each beat answers the next one. Two holders of a token cannot both keep up.",
+        "operationId": "heartbeat_api_terminal_heartbeat_post",
+        "parameters": [
+          {
+            "name": "x-terminal-session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "default": "",
+              "title": "X-Terminal-Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Beat"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/terminal/session/touch": {
+      "post": {
+        "summary": "Touch",
+        "operationId": "touch_api_terminal_session_touch_post",
+        "parameters": [
+          {
+            "name": "x-terminal-session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "default": "",
+              "title": "X-Terminal-Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/terminal/session": {
+      "delete": {
+        "summary": "Sign Out",
+        "operationId": "sign_out_api_terminal_session_delete",
+        "parameters": [
+          {
+            "name": "x-terminal-session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "default": "",
+              "title": "X-Terminal-Session"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/terminal/images/{key}": {
+      "get": {
+        "summary": "Image",
+        "operationId": "image_api_terminal_images__key__get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "w",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 480,
+              "minimum": 16,
+              "default": 480,
+              "title": "W"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "png",
+                "rgb565"
+              ],
+              "type": "string",
+              "default": "png",
+              "title": "Format"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/terminal/frame": {
+      "get": {
+        "summary": "Frame Wanted",
+        "description": "A camera asks, without a picture, whether one is wanted: at most every 2 s.",
+        "operationId": "frame_wanted_api_terminal_frame_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Frame",
+        "operationId": "frame_api_terminal_frame_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/terminal/door": {
+      "post": {
+        "summary": "Door",
+        "operationId": "door_api_terminal_door_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/terminal/view": {
+      "post": {
+        "summary": "View",
+        "operationId": "view_api_terminal_view_post",
+        "parameters": [
+          {
+            "name": "x-terminal-session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "default": "",
+              "title": "X-Terminal-Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/View"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/terminal-login/preview": {
+      "post": {
+        "summary": "Preview",
+        "operationId": "preview_api_terminal_login_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/web21__terminals__Code"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/terminal-login/approve": {
+      "post": {
+        "summary": "Approve",
+        "operationId": "approve_api_terminal_login_approve_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/web21__terminals__Code"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/terminals": {
+      "get": {
+        "summary": "Listing",
+        "operationId": "listing_api_admin_terminals_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create",
+        "operationId": "create_api_admin_terminals_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Terminal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/terminals/{key}": {
+      "patch": {
+        "summary": "Change",
+        "operationId": "change_api_admin_terminals__key__patch",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/web21__terminals__Place"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/terminals/{key}/pair": {
+      "post": {
+        "summary": "Confirm",
+        "operationId": "confirm_api_admin_terminals__key__pair_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairCode"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/terminals/{key}/revoke": {
+      "post": {
+        "summary": "Revoke",
+        "operationId": "revoke_api_admin_terminals__key__revoke_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/terminals/{key}/cameras": {
+      "post": {
+        "summary": "Add Camera",
+        "description": "A camera of its own, with a token that can only send frames.",
+        "operationId": "add_camera_api_admin_terminals__key__cameras_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/terminals/{key}/cameras/{camera}": {
+      "delete": {
+        "summary": "Remove Camera",
+        "operationId": "remove_camera_api_admin_terminals__key__cameras__camera__delete",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "camera",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Camera"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -5468,14 +6854,144 @@
     "/api/me/reauth": {
       "get": {
         "summary": "Options",
-        "description": "Ways this account can confirm, and until when the last proof counts.",
+        "description": "Ways this account can confirm, and whether ``action`` still needs it.",
         "operationId": "options_api_me_reauth_get",
+        "parameters": [
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "account",
+              "title": "Action"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/reauth/telegram/start": {
+      "post": {
+        "summary": "Telegram Start",
+        "operationId": "telegram_start_api_me_reauth_telegram_start_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/web21__reauth__Send"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/reauth/telegram/status": {
+      "post": {
+        "summary": "Telegram Status",
+        "operationId": "telegram_status_api_me_reauth_telegram_status_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/web21__reauth__Poll"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/reauth/telegram/code": {
+      "post": {
+        "summary": "Telegram Code",
+        "operationId": "telegram_code_api_me_reauth_telegram_code_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Typed"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
               }
             }
           }
@@ -5506,7 +7022,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Code"
+                "$ref": "#/components/schemas/web21__onboarding__Code"
               }
             }
           },
@@ -5558,7 +7074,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Signed"
+                "$ref": "#/components/schemas/Signed-Input"
               }
             }
           },
@@ -5586,15 +7102,47 @@
         }
       }
     },
-    "/api/me/reauth/telegram": {
+    "/api/me/reauth/cli/register": {
       "post": {
-        "summary": "Telegram",
-        "operationId": "telegram_api_me_reauth_telegram_post",
+        "summary": "Cli Register",
+        "description": "The computer's name, so that the student can tell their logins apart.",
+        "operationId": "cli_register_api_me_reauth_cli_register_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Telegram"
+                "$ref": "#/components/schemas/Computer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/reauth/cli/telegram/start": {
+      "post": {
+        "summary": "Cli Start",
+        "operationId": "cli_start_api_me_reauth_cli_telegram_start_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Input"
               }
             }
           },
@@ -5608,6 +7156,139 @@
                 "schema": {}
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/reauth/cli/telegram/status": {
+      "post": {
+        "summary": "Cli Status",
+        "operationId": "cli_status_api_me_reauth_cli_telegram_status_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/web21__reauth__Poll"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/reauth/known": {
+      "get": {
+        "summary": "Known Browsers",
+        "description": "Browsers where a face alone signs this account in.",
+        "operationId": "known_browsers_api_me_reauth_known_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/reauth/known/{key}": {
+      "delete": {
+        "summary": "Forget Browser",
+        "operationId": "forget_browser_api_me_reauth_known__key__delete",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/reauth/cli": {
+      "get": {
+        "summary": "Cli Logins",
+        "operationId": "cli_logins_api_me_reauth_cli_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/reauth/cli/{key}": {
+      "delete": {
+        "summary": "Cli End",
+        "operationId": "cli_end_api_me_reauth_cli__key__delete",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -14551,6 +16232,38 @@
         }
       }
     },
+    "/api/internal/mini/quota": {
+      "post": {
+        "summary": "Quota",
+        "description": "The app host saw a database nearly full: the owner is told, once a week at most.",
+        "operationId": "quota_api_internal_mini_quota_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Quota"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/internal/mini/people": {
       "post": {
         "summary": "People",
@@ -15102,6 +16815,90 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/apps/{key}/hosting": {
+      "get": {
+        "summary": "Read",
+        "operationId": "read_api_admin_apps__key__hosting_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Save",
+        "operationId": "save_api_admin_apps__key__hosting_put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/web21__hosting_limits__Limits"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -18624,6 +20421,1023 @@
         }
       }
     },
+    "/api/v1/apps/{key}/files": {
+      "get": {
+        "summary": "V1 List",
+        "operationId": "v1_list_api_v1_apps__key__files_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "prefix",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 512,
+              "default": "",
+              "title": "Prefix"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 512
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Files"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "path": "tracks/song.mp3",
+                      "size": 7340032,
+                      "type": "audio/mpeg",
+                      "updated_at": "2027-01-01T10:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "invalid_token",
+                      "message": "A valid access token is required",
+                      "detail": "A valid access token is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "client_not_allowed": {
+                    "value": {
+                      "code": "client_not_allowed",
+                      "message": "This client may not manage apps",
+                      "detail": "This client may not manage apps"
+                    }
+                  },
+                  "insufficient_scope": {
+                    "value": {
+                      "code": "insufficient_scope",
+                      "message": "Permission apps:manage is required",
+                      "detail": "Permission apps:manage is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "Application not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_hosted": {
+                    "value": {
+                      "code": "not_hosted",
+                      "message": "Files need 21ID hosting",
+                      "detail": "Files need 21ID hosting"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "name: Field required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "V1 Remove",
+        "operationId": "v1_remove_api_v1_apps__key__files_delete",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 1024,
+              "title": "Path"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Removed"
+                },
+                "example": {
+                  "removed": "tracks/song.mp3"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "invalid_token",
+                      "message": "A valid access token is required",
+                      "detail": "A valid access token is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "client_not_allowed": {
+                    "value": {
+                      "code": "client_not_allowed",
+                      "message": "This client may not manage apps",
+                      "detail": "This client may not manage apps"
+                    }
+                  },
+                  "insufficient_scope": {
+                    "value": {
+                      "code": "insufficient_scope",
+                      "message": "Permission apps:manage is required",
+                      "detail": "Permission apps:manage is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "Application not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_hosted": {
+                    "value": {
+                      "code": "not_hosted",
+                      "message": "Files need 21ID hosting",
+                      "detail": "Files need 21ID hosting"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "name: Field required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/apps/{key}/files/usage": {
+      "get": {
+        "summary": "V1 Usage",
+        "operationId": "v1_usage_api_v1_apps__key__files_usage_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Usage"
+                },
+                "example": {
+                  "enabled": true,
+                  "bytes": 7340032,
+                  "files": 1,
+                  "downloaded_bytes": 0,
+                  "month": "2027-01",
+                  "limits": {
+                    "total_bytes": 209715200,
+                    "file_bytes": 104857600,
+                    "download_bytes": 5368709120,
+                    "files": 10000
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "invalid_token",
+                      "message": "A valid access token is required",
+                      "detail": "A valid access token is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "client_not_allowed": {
+                    "value": {
+                      "code": "client_not_allowed",
+                      "message": "This client may not manage apps",
+                      "detail": "This client may not manage apps"
+                    }
+                  },
+                  "insufficient_scope": {
+                    "value": {
+                      "code": "insufficient_scope",
+                      "message": "Permission apps:manage is required",
+                      "detail": "Permission apps:manage is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "Application not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_hosted": {
+                    "value": {
+                      "code": "not_hosted",
+                      "message": "Files need 21ID hosting",
+                      "detail": "Files need 21ID hosting"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "name: Field required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/apps/{key}/files/links": {
+      "post": {
+        "summary": "V1 Link",
+        "operationId": "v1_link_api_v1_apps__key__files_links_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/web21__app_files__Link"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed-Output"
+                },
+                "example": {
+                  "url": "https://storage.example/signed",
+                  "expires_at": "2027-01-01T10:05:00Z"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "invalid_token",
+                      "message": "A valid access token is required",
+                      "detail": "A valid access token is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "client_not_allowed": {
+                    "value": {
+                      "code": "client_not_allowed",
+                      "message": "This client may not manage apps",
+                      "detail": "This client may not manage apps"
+                    }
+                  },
+                  "insufficient_scope": {
+                    "value": {
+                      "code": "insufficient_scope",
+                      "message": "Permission apps:manage is required",
+                      "detail": "Permission apps:manage is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "Application not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_hosted": {
+                    "value": {
+                      "code": "not_hosted",
+                      "message": "Files need 21ID hosting",
+                      "detail": "Files need 21ID hosting"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "name: Field required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/apps/{key}/files/uploads": {
+      "post": {
+        "summary": "V1 Upload",
+        "operationId": "v1_upload_api_v1_apps__key__files_uploads_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Upload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Started"
+                },
+                "example": {
+                  "upload_id": "3f0c1b8e-7a0d-4f55-9a4e-2f6f3c1f9d10",
+                  "expires_at": "2027-01-01T10:15:00Z",
+                  "method": "PUT",
+                  "url": "https://storage.example/signed",
+                  "headers": {
+                    "Content-Type": "audio/mpeg"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "invalid_token",
+                      "message": "A valid access token is required",
+                      "detail": "A valid access token is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "client_not_allowed": {
+                    "value": {
+                      "code": "client_not_allowed",
+                      "message": "This client may not manage apps",
+                      "detail": "This client may not manage apps"
+                    }
+                  },
+                  "insufficient_scope": {
+                    "value": {
+                      "code": "insufficient_scope",
+                      "message": "Permission apps:manage is required",
+                      "detail": "Permission apps:manage is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "Application not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_hosted": {
+                    "value": {
+                      "code": "not_hosted",
+                      "message": "Files need 21ID hosting",
+                      "detail": "Files need 21ID hosting"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "name: Field required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/apps/{key}/files/complete": {
+      "post": {
+        "summary": "V1 Complete",
+        "operationId": "v1_complete_api_v1_apps__key__files_complete_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Complete"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/File"
+                },
+                "example": {
+                  "path": "tracks/song.mp3",
+                  "size": 7340032,
+                  "type": "audio/mpeg",
+                  "updated_at": "2027-01-01T10:00:00Z"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "invalid_token",
+                      "message": "A valid access token is required",
+                      "detail": "A valid access token is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "client_not_allowed": {
+                    "value": {
+                      "code": "client_not_allowed",
+                      "message": "This client may not manage apps",
+                      "detail": "This client may not manage apps"
+                    }
+                  },
+                  "insufficient_scope": {
+                    "value": {
+                      "code": "insufficient_scope",
+                      "message": "Permission apps:manage is required",
+                      "detail": "Permission apps:manage is required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "Application not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_hosted": {
+                    "value": {
+                      "code": "not_hosted",
+                      "message": "Files need 21ID hosting",
+                      "detail": "Files need 21ID hosting"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "detail_1": {
+                    "value": {
+                      "detail": "name: Field required"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/{key}/files": {
+      "get": {
+        "summary": "Owner View",
+        "operationId": "owner_view_api_apps__key__files_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/apps/{key}/files": {
+      "get": {
+        "summary": "Admin View",
+        "operationId": "admin_view_api_admin_apps__key__files_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Admin Save",
+        "operationId": "admin_save_api_admin_apps__key__files_put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/web21__app_files__Change"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/files": {
+      "get": {
+        "summary": "Admin Total",
+        "operationId": "admin_total_api_admin_files_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/me/export": {
       "post": {
         "summary": "Export",
@@ -21337,6 +24151,20 @@
         ],
         "title": "Apply"
       },
+      "Approval": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 36,
+            "title": "Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "Approval"
+      },
       "Ask": {
         "properties": {
           "refresh": {
@@ -21348,6 +24176,69 @@
         "additionalProperties": false,
         "type": "object",
         "title": "Ask"
+      },
+      "Assignment": {
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "App Id"
+          },
+          "terminal_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminal Id"
+          },
+          "campus": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Campus"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "release": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Release"
+          },
+          "config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "app_id",
+          "release"
+        ],
+        "title": "Assignment"
       },
       "Audience-Input": {
         "properties": {
@@ -21469,6 +24360,25 @@
         ],
         "title": "BackupRequest"
       },
+      "Beat": {
+        "properties": {
+          "beat": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Beat",
+            "default": ""
+          },
+          "firmware": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "Firmware",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Beat"
+      },
       "Block": {
         "properties": {
           "id": {
@@ -21580,6 +24490,12 @@
             "type": "string",
             "maxLength": 36,
             "title": "Id"
+          },
+          "times": {
+            "type": "string",
+            "maxLength": 1024,
+            "title": "Times",
+            "default": ""
           }
         },
         "type": "object",
@@ -21890,7 +24806,8 @@
             "type": "string",
             "enum": [
               "21id",
-              "school21"
+              "school21",
+              "files"
             ],
             "title": "Api"
           },
@@ -22364,26 +25281,6 @@
         ],
         "title": "ClientSecret"
       },
-      "Code": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "pattern": "^[a-f0-9-]{36}$",
-            "title": "Id"
-          },
-          "code": {
-            "type": "string",
-            "pattern": "^[0-9]{6}$",
-            "title": "Code"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "code"
-        ],
-        "title": "Code"
-      },
       "CodeSent": {
         "properties": {
           "id": {
@@ -22524,6 +25421,37 @@
           "campuses"
         ],
         "title": "Community"
+      },
+      "Complete": {
+        "properties": {
+          "upload_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Upload Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "upload_id"
+        ],
+        "title": "Complete"
+      },
+      "Computer": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "Computer"
       },
       "Config": {
         "properties": {
@@ -22860,6 +25788,56 @@
         ],
         "title": "Credential"
       },
+      "Declaration": {
+        "properties": {
+          "entry": {
+            "type": "string",
+            "pattern": "^/api/[A-Za-z0-9/_.-]{0,200}$",
+            "title": "Entry"
+          },
+          "kinds": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "panel-480",
+                "browser"
+              ]
+            },
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 1,
+            "title": "Kinds"
+          },
+          "public": {
+            "type": "boolean",
+            "title": "Public",
+            "default": false
+          },
+          "doors": {
+            "type": "boolean",
+            "title": "Doors",
+            "default": false
+          },
+          "config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "entry",
+          "kinds"
+        ],
+        "title": "Declaration"
+      },
       "Default": {
         "properties": {
           "is_default": {
@@ -23016,6 +25994,209 @@
           "id"
         ],
         "title": "Device"
+      },
+      "DeviceAssigned": {
+        "properties": {
+          "terminal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminal Id",
+            "description": "Null for a campus or location"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "release": {
+            "type": "integer",
+            "title": "Release"
+          },
+          "config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "terminal_id",
+          "name",
+          "release",
+          "config"
+        ],
+        "title": "DeviceAssigned"
+      },
+      "DeviceRelease": {
+        "properties": {
+          "number": {
+            "type": "integer",
+            "title": "Number"
+          },
+          "entry": {
+            "type": "string",
+            "title": "Entry",
+            "description": "Path of the app that answers terminals"
+          },
+          "kinds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Kinds"
+          },
+          "public": {
+            "type": "boolean",
+            "title": "Public",
+            "description": "Opens without sign-in"
+          },
+          "doors": {
+            "type": "boolean",
+            "title": "Doors",
+            "description": "Asks for face recognition at doors"
+          },
+          "config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config",
+            "description": "JSON Schema of the configuration"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "pending, approved, rejected or withdrawn"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "submitted_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Submitted At"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "hosting_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hosting Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "number",
+          "entry",
+          "kinds",
+          "public",
+          "doors",
+          "config",
+          "note",
+          "status",
+          "submitted_at"
+        ],
+        "title": "DeviceRelease"
+      },
+      "DeviceReleases": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceRelease"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "assigned": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceAssigned"
+            },
+            "type": "array",
+            "title": "Assigned"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "assigned"
+        ],
+        "title": "DeviceReleases"
+      },
+      "DeviceRolledBack": {
+        "properties": {
+          "number": {
+            "type": "integer",
+            "title": "Number",
+            "description": "Release the terminals now use"
+          },
+          "moved": {
+            "type": "integer",
+            "title": "Moved",
+            "description": "Assignments that changed"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "number",
+          "moved"
+        ],
+        "title": "DeviceRolledBack"
+      },
+      "DeviceSubmitted": {
+        "properties": {
+          "number": {
+            "type": "integer",
+            "title": "Number",
+            "description": "Number of the device release"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "`pending` until an administrator decides"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "number",
+          "status"
+        ],
+        "title": "DeviceSubmitted"
       },
       "Directory": {
         "properties": {
@@ -23279,6 +26460,77 @@
         ],
         "title": "Facets"
       },
+      "File": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path",
+          "size",
+          "type",
+          "updated_at",
+          "user_id"
+        ],
+        "title": "File"
+      },
+      "Files": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/File"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next",
+            "description": "Pass it as `cursor` for the next page"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "next"
+        ],
+        "title": "Files"
+      },
       "Fulfillment": {
         "properties": {
           "status": {
@@ -23370,6 +26622,19 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "Input": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Action",
+            "default": "account"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Input"
       },
       "Introspection": {
         "properties": {
@@ -23829,56 +27094,6 @@
         ],
         "title": "Layout"
       },
-      "Limits": {
-        "properties": {
-          "per_sender": {
-            "type": "integer",
-            "title": "Per Sender",
-            "description": "Messages a student may send a day"
-          },
-          "per_app": {
-            "type": "integer",
-            "title": "Per App",
-            "description": "Messages of the whole app a day"
-          },
-          "per_recipient": {
-            "type": "integer",
-            "title": "Per Recipient",
-            "description": "Messages one student may get a day"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "per_sender",
-          "per_app",
-          "per_recipient"
-        ],
-        "title": "Limits"
-      },
-      "Link-Input": {
-        "properties": {
-          "title": {
-            "type": "string",
-            "maxLength": 80,
-            "title": "Title"
-          },
-          "url": {
-            "type": "string",
-            "maxLength": 2083,
-            "minLength": 1,
-            "format": "uri",
-            "title": "Url"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "title",
-          "url"
-        ],
-        "title": "Link"
-      },
       "Localized": {
         "properties": {
           "en": {
@@ -24135,7 +27350,7 @@
       "MessageLimits": {
         "properties": {
           "limits": {
-            "$ref": "#/components/schemas/Limits",
+            "$ref": "#/components/schemas/web21__api_schemas__Limits",
             "description": "Daily limits"
           },
           "used_today": {
@@ -25600,6 +28815,64 @@
         ],
         "title": "OtherContactView"
       },
+      "Pair": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "panel-480",
+              "browser"
+            ],
+            "title": "Kind"
+          },
+          "firmware": {
+            "type": "string",
+            "pattern": "^[\\w.+-]{1,32}$",
+            "title": "Firmware"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "firmware"
+        ],
+        "title": "Pair"
+      },
+      "PairCode": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 16,
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "PairCode"
+      },
+      "Part": {
+        "properties": {
+          "number": {
+            "type": "integer",
+            "title": "Number"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "number",
+          "url"
+        ],
+        "title": "Part"
+      },
       "Pause": {
         "properties": {
           "reason": {
@@ -25706,61 +28979,6 @@
           "revision"
         ],
         "title": "PhotoDecision"
-      },
-      "Place": {
-        "properties": {
-          "series_id": {
-            "type": "string",
-            "maxLength": 64,
-            "title": "Series Id"
-          },
-          "pickup_campus": {
-            "type": "string",
-            "maxLength": 80,
-            "title": "Pickup Campus"
-          },
-          "offer_version": {
-            "type": "string",
-            "maxLength": 80,
-            "title": "Offer Version"
-          },
-          "details_version": {
-            "type": "string",
-            "maxLength": 64,
-            "title": "Details Version",
-            "description": "`version` of the details the student looked at"
-          },
-          "agree_offer": {
-            "type": "boolean",
-            "const": true,
-            "title": "Agree Offer"
-          },
-          "agree_print": {
-            "type": "boolean",
-            "const": true,
-            "title": "Agree Print"
-          },
-          "method": {
-            "type": "string",
-            "enum": [
-              "uzum",
-              "payme"
-            ],
-            "title": "Method",
-            "default": "uzum"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "series_id",
-          "pickup_campus",
-          "offer_version",
-          "details_version",
-          "agree_offer",
-          "agree_print"
-        ],
-        "title": "Place"
       },
       "Policy": {
         "properties": {
@@ -26180,13 +29398,13 @@
             "items": {
               "oneOf": [
                 {
-                  "$ref": "#/components/schemas/SocialLinks-Output"
+                  "$ref": "#/components/schemas/SocialLinks"
                 },
                 {
                   "$ref": "#/components/schemas/Portfolio"
                 },
                 {
-                  "$ref": "#/components/schemas/Resume-Output"
+                  "$ref": "#/components/schemas/Resume"
                 },
                 {
                   "$ref": "#/components/schemas/Stats"
@@ -26196,8 +29414,8 @@
                 "propertyName": "type",
                 "mapping": {
                   "portfolio": "#/components/schemas/Portfolio",
-                  "resume": "#/components/schemas/Resume-Output",
-                  "social": "#/components/schemas/SocialLinks-Output",
+                  "resume": "#/components/schemas/Resume",
+                  "social": "#/components/schemas/SocialLinks",
                   "stats": "#/components/schemas/Stats"
                 }
               }
@@ -26531,13 +29749,13 @@
             "items": {
               "oneOf": [
                 {
-                  "$ref": "#/components/schemas/SocialLinks-Input"
+                  "$ref": "#/components/schemas/SocialLinks"
                 },
                 {
                   "$ref": "#/components/schemas/Portfolio"
                 },
                 {
-                  "$ref": "#/components/schemas/Resume-Input"
+                  "$ref": "#/components/schemas/Resume"
                 },
                 {
                   "$ref": "#/components/schemas/Stats"
@@ -26547,8 +29765,8 @@
                 "propertyName": "type",
                 "mapping": {
                   "portfolio": "#/components/schemas/Portfolio",
-                  "resume": "#/components/schemas/Resume-Input",
-                  "social": "#/components/schemas/SocialLinks-Input",
+                  "resume": "#/components/schemas/Resume",
+                  "social": "#/components/schemas/SocialLinks",
                   "stats": "#/components/schemas/Stats"
                 }
               }
@@ -26741,6 +29959,33 @@
           "items"
         ],
         "title": "PublicWidgets"
+      },
+      "Quota": {
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "App Id"
+          },
+          "used_bytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Used Bytes"
+          },
+          "limit_bytes": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Limit Bytes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "app_id",
+          "used_bytes",
+          "limit_bytes"
+        ],
+        "title": "Quota"
       },
       "Reason": {
         "properties": {
@@ -27143,6 +30388,20 @@
         ],
         "title": "Release"
       },
+      "Removed": {
+        "properties": {
+          "removed": {
+            "type": "string",
+            "title": "Removed"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "removed"
+        ],
+        "title": "Removed"
+      },
       "Report": {
         "properties": {
           "reason": {
@@ -27209,38 +30468,7 @@
         ],
         "title": "Resolve"
       },
-      "Resume-Input": {
-        "properties": {
-          "type": {
-            "type": "string",
-            "const": "resume",
-            "title": "Type"
-          },
-          "summary": {
-            "type": "string",
-            "maxLength": 500,
-            "title": "Summary",
-            "default": ""
-          },
-          "link": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Link-Input"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "type"
-        ],
-        "title": "Resume"
-      },
-      "Resume-Output": {
+      "Resume": {
         "properties": {
           "type": {
             "type": "string",
@@ -27632,6 +30860,20 @@
           "locked"
         ],
         "title": "ScopeChoice"
+      },
+      "ScreenSecurity": {
+        "properties": {
+          "screen_face_alone": {
+            "type": "boolean",
+            "title": "Screen Face Alone"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "screen_face_alone"
+        ],
+        "title": "ScreenSecurity"
       },
       "SecretRequest": {
         "properties": {
@@ -28122,7 +31364,7 @@
         ],
         "title": "SignScan"
       },
-      "Signed": {
+      "Signed-Input": {
         "properties": {
           "ceremony": {
             "type": "string",
@@ -28144,30 +31386,26 @@
         ],
         "title": "Signed"
       },
-      "SocialLinks-Input": {
+      "Signed-Output": {
         "properties": {
-          "type": {
+          "url": {
             "type": "string",
-            "const": "social",
-            "title": "Type"
+            "title": "Url"
           },
-          "entries": {
-            "items": {
-              "$ref": "#/components/schemas/Link-Input"
-            },
-            "type": "array",
-            "maxItems": 12,
-            "title": "Entries"
+          "expires_at": {
+            "type": "string",
+            "title": "Expires At"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "type"
+          "url",
+          "expires_at"
         ],
-        "title": "SocialLinks"
+        "title": "Signed"
       },
-      "SocialLinks-Output": {
+      "SocialLinks": {
         "properties": {
           "type": {
             "type": "string",
@@ -28219,6 +31457,81 @@
           "scopes"
         ],
         "title": "Special"
+      },
+      "Started": {
+        "properties": {
+          "upload_id": {
+            "type": "string",
+            "title": "Upload Id"
+          },
+          "expires_at": {
+            "type": "string",
+            "title": "Expires At"
+          },
+          "method": {
+            "type": "string",
+            "const": "PUT",
+            "title": "Method"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "headers": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headers"
+          },
+          "part_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Part Size"
+          },
+          "parts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Part"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "upload_id",
+          "expires_at",
+          "method"
+        ],
+        "title": "Started"
       },
       "Stats": {
         "properties": {
@@ -28335,31 +31648,57 @@
         ],
         "title": "Suggestion"
       },
-      "Telegram": {
+      "Target": {
         "properties": {
-          "telegram": {
-            "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "integer"
-                }
-              ]
-            },
-            "type": "object",
-            "minProperties": 1,
-            "title": "Telegram"
+          "app_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "App Id"
+          },
+          "terminal_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminal Id"
+          },
+          "campus": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Campus"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "telegram"
+          "app_id"
         ],
-        "title": "Telegram",
-        "description": "A new widget login. Mini App launch data is single-use and no new proof."
+        "title": "Target"
       },
       "TelegramLink": {
         "properties": {
@@ -28536,6 +31875,44 @@
         "title": "TemplateView",
         "description": "What a developer sees. Who reviewed it is not part of it."
       },
+      "Terminal": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "campus": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Campus"
+          },
+          "location": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Location",
+            "default": ""
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "panel-480",
+              "browser"
+            ],
+            "title": "Kind"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "campus",
+          "kind"
+        ],
+        "title": "Terminal"
+      },
       "TestToken": {
         "properties": {
           "token": {
@@ -28681,6 +32058,137 @@
         ],
         "title": "Transition"
       },
+      "Typed": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Action",
+            "default": "account"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Id"
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^\\d{6}$",
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "code"
+        ],
+        "title": "Typed"
+      },
+      "Upload": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Path"
+          },
+          "type": {
+            "type": "string",
+            "maxLength": 192,
+            "title": "Type",
+            "description": "MIME type without parameters"
+          },
+          "size": {
+            "type": "integer",
+            "maximum": 5368709120.0,
+            "minimum": 0.0,
+            "title": "Size",
+            "description": "Exact size in bytes"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "max_age": {
+            "type": "integer",
+            "maximum": 3600.0,
+            "minimum": 1.0,
+            "title": "Max Age",
+            "description": "Seconds the address works",
+            "default": 900
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 24
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id",
+            "description": "`sub` of the student the file belongs to; their deletion removes it"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path",
+          "type",
+          "size"
+        ],
+        "title": "Upload"
+      },
+      "Usage": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes",
+            "description": "Stored and reserved"
+          },
+          "files": {
+            "type": "integer",
+            "title": "Files"
+          },
+          "downloaded_bytes": {
+            "type": "integer",
+            "title": "Downloaded Bytes",
+            "description": "Links issued this month times size"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/web21__app_files__Limits"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "enabled",
+          "bytes",
+          "files",
+          "downloaded_bytes",
+          "month",
+          "limits"
+        ],
+        "title": "Usage"
+      },
       "ValidationError": {
         "properties": {
           "loc": {
@@ -28720,6 +32228,70 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "View": {
+        "properties": {
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "event": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_./:-]{1,60}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event"
+          },
+          "values": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "type": "object",
+            "maxProperties": 24,
+            "title": "Values"
+          },
+          "lang": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 8
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lang"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "View"
       },
       "Visibility": {
         "properties": {
@@ -29257,6 +32829,33 @@
         ],
         "title": "Decision"
       },
+      "web21__api_schemas__Limits": {
+        "properties": {
+          "per_sender": {
+            "type": "integer",
+            "title": "Per Sender",
+            "description": "Messages a student may send a day"
+          },
+          "per_app": {
+            "type": "integer",
+            "title": "Per App",
+            "description": "Messages of the whole app a day"
+          },
+          "per_recipient": {
+            "type": "integer",
+            "title": "Per Recipient",
+            "description": "Messages one student may get a day"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "per_sender",
+          "per_app",
+          "per_recipient"
+        ],
+        "title": "Limits"
+      },
       "web21__app_actions__Change": {
         "properties": {
           "titles": {
@@ -29339,6 +32938,100 @@
           "descriptions"
         ],
         "title": "Create"
+      },
+      "web21__app_files__Change": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/web21__app_files__Limits"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "enabled",
+          "limits"
+        ],
+        "title": "Change"
+      },
+      "web21__app_files__Limits": {
+        "properties": {
+          "total_bytes": {
+            "type": "integer",
+            "maximum": 107374182400.0,
+            "minimum": 0.0,
+            "title": "Total Bytes"
+          },
+          "file_bytes": {
+            "type": "integer",
+            "maximum": 5368709120.0,
+            "minimum": 0.0,
+            "title": "File Bytes"
+          },
+          "download_bytes": {
+            "type": "integer",
+            "maximum": 1099511627776.0,
+            "minimum": 0.0,
+            "title": "Download Bytes"
+          },
+          "files": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 0.0,
+            "title": "Files"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "total_bytes",
+          "file_bytes",
+          "download_bytes",
+          "files"
+        ],
+        "title": "Limits"
+      },
+      "web21__app_files__Link": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Path"
+          },
+          "expires": {
+            "type": "integer",
+            "maximum": 3600.0,
+            "minimum": 1.0,
+            "title": "Expires",
+            "description": "Seconds the link works",
+            "default": 300
+          },
+          "download": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Download",
+            "description": "true or a file name: the browser saves the file"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "title": "Link"
       },
       "web21__app_notifications__Decision": {
         "properties": {
@@ -29738,6 +33431,30 @@
         ],
         "title": "Send"
       },
+      "web21__device_apps__Decision": {
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "title": "Decision"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Reason",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "title": "Decision"
+      },
       "web21__directory__Page": {
         "properties": {
           "items": {
@@ -29909,6 +33626,50 @@
         ],
         "title": "Scan"
       },
+      "web21__hosting_limits__Limits": {
+        "properties": {
+          "db_mb": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1024.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Db Mb"
+          },
+          "containers": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 5.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Containers"
+          },
+          "reserved": {
+            "type": "boolean",
+            "title": "Reserved",
+            "default": false
+          },
+          "global_admin": {
+            "type": "boolean",
+            "title": "Global Admin",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Limits",
+        "description": "Null keeps the platform's default (50 MB; two containers per owner)."
+      },
       "web21__issuance__Announcement": {
         "properties": {
           "expected": {
@@ -29975,6 +33736,61 @@
         "additionalProperties": false,
         "type": "object",
         "title": "Counts"
+      },
+      "web21__issuance__Place": {
+        "properties": {
+          "series_id": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Series Id"
+          },
+          "pickup_campus": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Pickup Campus"
+          },
+          "offer_version": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Offer Version"
+          },
+          "details_version": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Details Version",
+            "description": "`version` of the details the student looked at"
+          },
+          "agree_offer": {
+            "type": "boolean",
+            "const": true,
+            "title": "Agree Offer"
+          },
+          "agree_print": {
+            "type": "boolean",
+            "const": true,
+            "title": "Agree Print"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "uzum",
+              "payme"
+            ],
+            "title": "Method",
+            "default": "uzum"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "series_id",
+          "pickup_campus",
+          "offer_version",
+          "details_version",
+          "agree_offer",
+          "agree_print"
+        ],
+        "title": "Place"
       },
       "web21__issuance__Step": {
         "properties": {
@@ -30216,6 +34032,26 @@
         ],
         "title": "Attempt"
       },
+      "web21__onboarding__Code": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9-]{36}$",
+            "title": "Id"
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^[0-9]{6}$",
+            "title": "Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "code"
+        ],
+        "title": "Code"
+      },
       "web21__onboarding_steps__Step": {
         "properties": {
           "id": {
@@ -30294,6 +34130,49 @@
           "token"
         ],
         "title": "Scan"
+      },
+      "web21__reauth__Poll": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Action",
+            "default": "account"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "Poll"
+      },
+      "web21__reauth__Send": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Action",
+            "default": "account"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "push",
+              "code"
+            ],
+            "title": "Method",
+            "default": "push"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Send"
       },
       "web21__staff__Change": {
         "properties": {
@@ -30583,6 +34462,65 @@
         },
         "type": "object",
         "title": "Start"
+      },
+      "web21__terminals__Code": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "Code"
+      },
+      "web21__terminals__Place": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "campus": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Campus"
+          },
+          "location": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Location",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "campus"
+        ],
+        "title": "Place"
+      },
+      "web21__terminals__Poll": {
+        "properties": {
+          "pairing": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "title": "Pairing"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pairing"
+        ],
+        "title": "Poll"
       },
       "web21__widgets__Decision": {
         "properties": {
