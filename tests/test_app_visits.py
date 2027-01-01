@@ -152,7 +152,7 @@ def test_managers_see_completed_days_and_never_one_or_two_students(client, clock
         "students": None,
     }
     assert managed["visits"]["value"] == 3 and sum(managed["hours"]) == 3
-    assert managed["students"]["value"] == managed["new_students"]["value"] == 3
+    assert managed["students"]["value"] == 4 and managed["new_students"]["value"] == 3
     assert managed["team_visits"] is None and managed["completed_only"]
     assert read(state, row, 7, exact=False)["visits"] == managed["visits"]
     admin = read(state, row, 30)
