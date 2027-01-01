@@ -25,6 +25,7 @@ from . import (
     admin_reviews,
     admin_students,
     administration,
+    ai,
     app_actions,
     app_keys,
     app_logins,
@@ -35,6 +36,7 @@ from . import (
     community_groups,
     community_page,
     community_search,
+    compatibility,
     dashboard,
     data_export,
     delegated_messages,
@@ -134,6 +136,7 @@ async def lifespan(app: FastAPI):
             telegram_signin,
             disown,
             staff,
+            ai,
         ):
             if hasattr(module, "indexes"):
                 await module.indexes(state.db)
@@ -141,6 +144,7 @@ async def lifespan(app: FastAPI):
         if not config.face_enabled:
             end_face_sessions(state.db)
         state.hydra = hydra
+        state.ai_http = ai.client()
         state.s3 = boto3.client(
             "s3", endpoint_url=config.s3_endpoint, region_name=config.s3_region
         )
@@ -184,6 +188,7 @@ async def lifespan(app: FastAPI):
             await client_sync
             await deletion
             await disowning
+            await ai.close(state)
             if reconciliation is not None:
                 await reconciliation
             state.s3.close()
@@ -248,6 +253,7 @@ for module in (
     telegram_signin,
     account_deletion,
     data_export,
+    ai,
 ):
     app.include_router(module.router)
 app.include_router(widgets.internal)
@@ -273,8 +279,20 @@ async def guard(request: Request, call_next):
         and request.headers.get("X-21ID") != "1"
     ):
         return JSONResponse({"detail": "Missing request header"}, status_code=403)
-    response = await call_next(request)
     path = request.url.path
+    version = request.headers.get(compatibility.HEADER)
+    versioned = version is not None and path.startswith("/api/v1/")
+    if versioned and not compatibility.known_date(version):
+        message = f"{compatibility.HEADER} is a date up to {compatibility.NEWEST_DATE}"
+        return JSONResponse(
+            {"code": "invalid_version", "message": message, "detail": message},
+            status_code=400,
+        )
+    # Read by `compatibility.has(app, flag, version)`; without it the app's date counts.
+    request.state.version = version if versioned else None
+    response = await call_next(request)
+    if versioned:
+        response.headers[compatibility.HEADER] = version
     public = path in (
         "/api/public/mini-apps",
         mini_apps.PUBLIC_APPS,

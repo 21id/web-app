@@ -25,6 +25,7 @@ from pydantic import (
 from redis.exceptions import RedisError
 
 from . import (
+    compatibility,
     delegated_messages,
     directory,
     mini_apps,
@@ -204,8 +205,8 @@ def open_session(state, row, payload: SessionRequest):
     mode = mini_apps.availability(state.db, row, user["_id"])
     if not mode:
         raise Problem(403, "app_inactive", "This app is not active")
-    if via == "launch" and not mini_apps.answered(
-        row["mini"],
+    if via == "launch" and not mini_apps.agreed(
+        row,
         state.db.mini_consents.find_one({"app_id": row["_id"], "user_id": user["_id"]}),
     ):
         raise Problem(403, "consent_required", "The student has not allowed access")
@@ -313,6 +314,46 @@ def authorize(payload: Authorize, request: Request):
     }
 
 
+class Release(Strict):
+    app_id: UUID
+    version: int = Field(ge=1)
+    compatibility_date: str = Field(max_length=10)
+    compatibility_flags: list[str] = Field(max_length=64)
+
+
+@router.post("/release", status_code=204)
+def set_release(payload: Release, request: Request):
+    """Which release is live, with the date and flags it was deployed with."""
+    if not compatibility.known_date(
+        payload.compatibility_date
+    ) or not compatibility.known_flags(payload.compatibility_flags):
+        raise Problem(422, "invalid_params", "Unknown compatibility date or flag")
+    if not request.app.state.db.web_apps.update_one(
+        {"_id": str(payload.app_id), "mini": {"$exists": True}},
+        {"$set": {"release": payload.model_dump(exclude={"app_id"})}},
+    ).matched_count:
+        raise Problem(404, "app_not_found", "Application not found")
+
+
+class People(Strict):
+    app_id: UUID
+    user_ids: list[str] = Field(max_length=100)
+
+
+@router.post("/people")
+def people(payload: People, request: Request):
+    """Nicknames of those who deployed; an erased account has none."""
+    ids = [ObjectId(u) for u in payload.user_ids if ObjectId.is_valid(u)]
+    return {
+        "items": {
+            str(u["_id"]): u["nickname"]
+            for u in request.app.state.db.user.find(
+                {"_id": {"$in": ids}, "is_verified": True}, {"nickname": 1}
+            )
+        }
+    }
+
+
 def origin_of(url):
     """The only place a widget of an external app may get its data from."""
     parts = urlsplit(url or "")
@@ -344,6 +385,8 @@ def hosted_apps(request: Request):
                 else None,
                 "pinned_deployments": pinned.get(row["_id"], []),
                 "widget_deployments": served.get(row["_id"], []),
+                # The host compares it with what is live and corrects it.
+                "release": row.get("release"),
             }
             for row in db.web_apps.find({"mini": {"$exists": True}})
         ]
@@ -608,6 +651,13 @@ def parsed(model, params):
         raise Problem(422, "invalid_params", f"Check {where or 'params'}") from None
 
 
+def no_session(app):
+    """A visitor, which is normal for an app that opens without sign-in."""
+    if compatibility.has(app, "optional_sign_in"):
+        return Problem(401, "unauthenticated", "The student has not signed in")
+    return Problem(401, "invalid_session", "A student session is required")
+
+
 def insufficient(scope):
     return Problem(403, "insufficient_scope", f"Permission {scope} is required")
 
@@ -638,7 +688,7 @@ def school21(ctx, method, params):
                 path = path.replace("{" + name + "}", value.lower())
     elif method in OWN:
         if not ctx.user:
-            raise Problem(401, "invalid_session", "A student session is required")
+            raise no_session(ctx.app)
         scope = OWN_SCOPES.get(method, "school:read")
         if scope not in ctx.scopes:
             raise insufficient(scope)
@@ -684,7 +734,7 @@ def identity(ctx, method, params):
         raise Problem(404, "unknown_method", "Unknown method")
     scope, model, handler = ID_METHODS[method]
     if not ctx.user:
-        raise Problem(401, "invalid_session", "A student session is required")
+        raise no_session(ctx.app)
     # A session alone never proves a grant: the app must hold it now, and be listed.
     revoked = scope in mini_apps.SPECIAL_SCOPES and not (
         scope in ctx.app.get("special_scopes", []) and ctx.mode == "listed"

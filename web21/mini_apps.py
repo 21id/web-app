@@ -21,7 +21,7 @@ from pydantic import (
 from pymongo.errors import DuplicateKeyError
 
 from . import api_schemas as shape
-from . import developers, mini_launch, sync_clients
+from . import compatibility, developers, mini_launch, sync_clients
 from .administration import global_role, revision
 from .apps import Application, https_url
 from .developers import Problem
@@ -193,6 +193,16 @@ def answered(mini, row):
     return required_scopes(mini) <= allowed and consent_scopes(mini) <= asked
 
 
+def agreed(app, row):
+    """The app may learn who the student is.
+
+    One that opens without sign-in must have asked, also when it declares no permission.
+    """
+    return answered(app["mini"], row) and (
+        bool(row) or not compatibility.has(app, "optional_sign_in")
+    )
+
+
 def consented(db, app_id, user_id):
     """What the student has answered for: allowed, or declined as optional."""
     row = db.mini_consents.find_one({"app_id": app_id, "user_id": user_id})
@@ -220,19 +230,26 @@ def describe(rows, scope, lang, reason=None):
     return result
 
 
-def consent_problem(state, mini, lang):
+def asked_scopes(state, mini, lang):
+    """The permissions as the consent screen shows them."""
     rows = developers.catalog(state, lang)
     reasons = mini.get("scope_reasons", {})
     required = required_scopes(mini)
-    scopes = [
+    return [
         {
             **describe(rows, scope, lang, reasons.get(scope, "")),
             "locked": scope in required,
         }
         for scope in sorted(consent_scopes(mini))
     ]
+
+
+def consent_problem(state, mini, lang):
     return Problem(
-        409, "consent_required", "Allow access to open this app", scopes=scopes
+        409,
+        "consent_required",
+        "Allow access to open this app",
+        scopes=asked_scopes(state, mini, lang),
     )
 
 
@@ -699,8 +716,9 @@ def catalogue(request: Request):
         consent = (
             "none"
             if not consent_scopes(row["mini"])
+            and not compatibility.has(row, "optional_sign_in")
             else "granted"
-            if answered(row["mini"], grants.get(row["_id"]))
+            if agreed(row, grants.get(row["_id"]))
             else "required"
         )
         items.append(
@@ -814,6 +832,25 @@ def public_catalogue(request: Request):
     return {"items": items}
 
 
+@router.get("/public/mini-apps/{slug}", responses=shape.ok(shape.VisitorMiniApp))
+def public_mini_app(slug: str, request: Request):
+    """An app anyone may open in the portal. One that needs a sign-in to open is not named."""
+    state = request.app.state
+    row = state.db.web_apps.find_one({"mini.slug": slug})
+    if (
+        not row
+        or not listed(row)
+        or not compatibility.has(row, "optional_sign_in")
+        or len(slug) > 40
+    ):
+        raise Problem(404, "app_not_found", "Application not found")
+    return {
+        k: v
+        for k, v in item(state.settings, row).items()
+        if k in shape.VisitorMiniApp.model_fields
+    }
+
+
 # Launch and consent
 
 
@@ -822,6 +859,8 @@ class Launch(BaseModel):
     lang: Lang | None = None
     # A page of the app, asked for by its widget.
     path: str | None = Field(None, max_length=200)
+    # The open app asked to sign the student in. Others get the data when they open.
+    sign_in: bool = False
 
     @field_validator("path")
     @classmethod
@@ -841,11 +880,25 @@ def launch(key: UUID, request: Request, payload: Launch | None = None):
     state = request.app.state
     mini = row["mini"]
     lang = (payload and payload.lang) or user.get("language") or "en"
-    limited(state, f"mini-launch:{user['_id']}:{row['_id']}", 1)
+    later = compatibility.has(row, "optional_sign_in")
+    asked = bool(payload and payload.sign_in)
+    step = "mini-signin" if later and asked else "mini-launch"
+    limited(state, f"{step}:{user['_id']}:{row['_id']}", 1)
     grant = state.db.mini_consents.find_one(
         {"app_id": row["_id"], "user_id": user["_id"]}
     )
-    if not answered(mini, grant):
+    if later and not asked:
+        # Nothing about the student: the app learns nothing until they agree.
+        known = agreed(row, grant)
+        return {
+            "url": address(state, row, mode, payload and payload.path),
+            "protocol": 2,
+            "consent": "granted" if known else "required",
+            # Ready for the consent sheet: fetched later, the wait would tell the app that
+            # somebody is signed in.
+            "scopes": [] if known else asked_scopes(state, mini, lang),
+        }
+    if not agreed(row, grant):
         raise consent_problem(state, mini, lang)
     allowed = allowed_scopes(state.db, row["_id"], user["_id"])
     declined = set(mini["scopes"]) - allowed
@@ -873,17 +926,23 @@ def launch(key: UUID, request: Request, payload: Launch | None = None):
             "expires_at": now() + timedelta(seconds=mini_launch.LIFETIME),
         }
     )
+    return {"url": address(state, row, mode, payload and payload.path), "data": data}
+
+
+def address(state, row, mode, path=None):
+    """Where the portal opens the app, with the key an unlisted one needs."""
     from . import mini_runtime
 
+    mini = row["mini"]
     url = app_url(state.settings, mini)
-    if payload and payload.path:
-        url = urljoin(url, payload.path)
+    if path:
+        url = urljoin(url, path)
     secret = state.settings.mini_runtime_token
     if mode == "test" and mini["source"] == "hosted" and secret:
-        expires = issued + mini_runtime.PREVIEW_LIFETIME
+        expires = int(now().timestamp()) + mini_runtime.PREVIEW_LIFETIME
         url += "&" if "?" in url else "?"
         url += "21id_preview=" + mini_runtime.preview_token(secret, row["_id"], expires)
-    return {"url": url, "data": data}
+    return url
 
 
 class Consent(BaseModel):
