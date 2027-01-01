@@ -22,7 +22,7 @@ from web21.sessions import now
 
 from .test_api import client as client
 from .test_login import signed
-from .test_mini_apps import FakeRedis, seed
+from .test_mini_apps import RUNTIME, FakeRedis, seed
 
 
 def test_a_revoked_screen_cannot_fetch_the_token_it_was_promised(client):
@@ -520,7 +520,17 @@ def test_qr_sign_in_opens_the_app_and_the_app_sees_the_student(world):
     assert data["title"] == "Rooms"
     body = json.loads(world.calls[-1]["body"])
     assert body["user"]["nickname"] == "student"
-    assert world.calls[-1]["headers"]["authorization"].startswith("Bearer 21mini_")
+    token = world.calls[-1]["headers"]["authorization"].removeprefix("Bearer ")
+    assert token.startswith("21mini_")
+    # The app learns that the token is a screen's, even when it arrives without the
+    # screen's signature.
+    app.state.settings.mini_runtime_token = "runtime-secret"
+    me = world.client.post(
+        "/api/internal/mini/call",
+        json={"app_id": app_id, "session": token, "api": "21id", "method": "me"},
+        headers=RUNTIME,
+    )
+    assert me.json().get("screen") is True, me.text
 
 
 def test_a_registration_code_works_once_and_for_one_person(world):

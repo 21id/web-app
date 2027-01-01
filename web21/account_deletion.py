@@ -263,7 +263,6 @@ INVENTORY = {
     "app_files": entry("delete", "Files apps keep for the student", ids=("user_id",)),
     "app_file_uploads": entry("delete", "Unfinished app uploads", ids=("user_id",)),
     "app_file_apps": entry("delete", "File limits and usage of apps"),
-    "app_file_garbage": entry("delete", "Stored objects waiting to be removed"),
     "app_file_retired": entry("delete", "Folders of deleted apps, kept 30 days"),
     "ai_usage": entry(
         "delete",

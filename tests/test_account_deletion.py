@@ -404,7 +404,6 @@ def seed(state, uid, other):
             },
         ],
         "app_file_apps": [{"_id": "theirs", "bytes": 2, "count": 2}],
-        "app_file_garbage": [{"_id": "apps/theirs/old", "app_id": "theirs", "at": t}],
         "app_file_retired": [{"_id": "gone", "delete_at": t}],
         "ai_usage": [{"app_id": "theirs", "user_id": uid, "model": "21id-fast"}],
         "ai_days": [{"_id": f"theirs:{uid}:2026-01-01", "user_id": uid, "count": 1}],

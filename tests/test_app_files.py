@@ -15,6 +15,7 @@ from botocore.exceptions import ClientError
 from bson import ObjectId
 
 from web21 import account_deletion, app_files, data_export
+from web21.config import Settings
 from web21.main import app
 from web21.sessions import now
 
@@ -71,8 +72,14 @@ class FakeS3:
             "body": data,
             "type": params["ContentType"],
             "disposition": params.get("ContentDisposition"),
+            "modified": now(),
         }
         return 200, b"", {}
+
+    def copy_object(self, *, Bucket, Key, CopySource):
+        if CopySource["Key"] not in self.objects:
+            raise missing("NoSuchKey")
+        self.objects[Key] = {**self.objects[CopySource["Key"]], "modified": now()}
 
     def head_object(self, *, Bucket, Key):
         if Key not in self.objects:
@@ -84,14 +91,23 @@ class FakeS3:
         return {"Body": io.BytesIO(self.objects[Key]["body"])}
 
     def put_object(self, *, Bucket, Key, Body, ContentType="", **_):
-        self.objects[Key] = {"body": bytes(Body), "type": ContentType}
+        self.objects[Key] = {
+            "body": bytes(Body),
+            "type": ContentType,
+            "modified": now(),
+        }
 
     def delete_object(self, *, Bucket, Key):
         self.objects.pop(Key, None)
 
     def create_multipart_upload(self, *, Bucket, Key, ContentType, **extra):
         upload_id = uuid4().hex
-        self.uploads[upload_id] = {"key": Key, "type": ContentType, "parts": {}}
+        self.uploads[upload_id] = {
+            "key": Key,
+            "type": ContentType,
+            "parts": {},
+            "started": now(),
+        }
         return {"UploadId": upload_id}
 
     def list_parts(self, *, Bucket, Key, UploadId):
@@ -108,16 +124,29 @@ class FakeS3:
         body = b"".join(
             upload["parts"][p["PartNumber"]] for p in MultipartUpload["Parts"]
         )
-        self.objects[Key] = {"body": body, "type": upload["type"]}
+        self.objects[Key] = {"body": body, "type": upload["type"], "modified": now()}
 
     def abort_multipart_upload(self, *, Bucket, Key, UploadId):
         self.uploads.pop(UploadId, None)
 
-    def get_paginator(self, _):
+    def get_paginator(self, operation):
         def paginate(*, Bucket, Prefix):
-            yield {
-                "Contents": [{"Key": k} for k in self.objects if k.startswith(Prefix)]
-            }
+            if operation == "list_multipart_uploads":
+                yield {
+                    "Uploads": [
+                        {"Key": u["key"], "UploadId": i, "Initiated": u["started"]}
+                        for i, u in self.uploads.items()
+                        if u["key"].startswith(Prefix)
+                    ]
+                }
+            else:
+                yield {
+                    "Contents": [
+                        {"Key": k, "LastModified": o["modified"]}
+                        for k, o in self.objects.items()
+                        if k.startswith(Prefix)
+                    ]
+                }
 
         return SimpleNamespace(paginate=paginate)
 
@@ -439,3 +468,36 @@ def test_the_real_client_signs_length_and_type(monkeypatch):
         query["X-Amz-SignedHeaders"][0].split(";")
     )
     assert not [name for name in query if "checksum" in name.lower()]
+
+
+def test_an_upload_address_cannot_change_a_completed_file(world):
+    files = Files(world)
+    started = files.ok("upload", path="a.mp3", type="audio/mpeg", size=5)
+    assert files.send(started, b"first") == 200
+    files.ok("complete", upload_id=started["upload_id"])
+    assert files.send(started, b"other") == 200
+    assert files.get("a.mp3")[1] == b"first"
+
+
+def test_the_sweep_removes_old_temporary_objects_and_unfinished_parts(world):
+    files = Files(world)
+    files.put("keep.mp3", b"kept")
+    started = files.ok("upload", path="a.mp3", type="audio/mpeg", size=5)
+    files.send(started, b"12345")
+    files.ok("upload", path="long.mp3", type="audio/mpeg", size=60 * MB)
+    # Nothing in the database knows them any more.
+    world.db.app_file_uploads.delete_many({})
+    app_files.cleanup(app.state)
+    assert len(files.s3.objects) == 2 and len(files.s3.uploads) == 1
+    old = now() - timedelta(days=1)
+    for stored in files.s3.objects.values():
+        stored["modified"] = old
+    for unfinished in files.s3.uploads.values():
+        unfinished["started"] = old
+    app_files.cleanup(app.state)
+    assert not files.s3.uploads
+    assert [o["body"] for o in files.s3.objects.values()] == [b"kept"]
+
+
+def test_the_default_bucket():
+    assert Settings.model_fields["app_files_bucket"].default == "miniapp-files"
