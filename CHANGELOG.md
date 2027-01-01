@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Mini-apps can open without sign-in and ask for it when needed: consent appears over the running app, and a visitor of `/mini/<slug>` needs no account to look at it. Only apps whose release has the compatibility date 2027-01-01 or later change; all others work as before. `21ID-Version` picks a date for a request to `/api/v1`.
+- Mini-apps with the new permission `ai:use` can use AI for signed-in students (`/api/v1/ai`, OpenAI format, Anthropic models). Administrators set the models, prices, one monthly cap and the limits of each app; developers see their usage. No text is stored. Needs `ANTHROPIC_API_KEY`, auth-api first, and rights on `ai_usage`, `ai_days`, `ai_totals` and `ai_settings`.
 - Apps and mini-apps have one place in administration: one list with filters, one review queue (oldest first) and one page per app with its permissions, mini-app, widgets, messages, reports, numbers and history. Old addresses redirect. New: `GET /api/admin/review-queue` and `GET /api/admin/apps/{id}/history|permissions|templates|usage|reports`; the API role needs rights on the new collection `app_message_stats`.
 - Rejecting or revoking a notification template needs a reason (`422 reason_required`). Developers see it with the dates and can send a corrected text (`replaces`). An administrator can write a text for an app (`POST /api/admin/apps/{id}/templates`).
 - Administrators can allow an app to attach pictures to messages (`messages:images`).

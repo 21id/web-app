@@ -6980,7 +6980,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Settings"
+                  "$ref": "#/components/schemas/Settings-Output"
                 }
               }
             }
@@ -7029,7 +7029,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Settings"
+                  "$ref": "#/components/schemas/Settings-Output"
                 }
               }
             }
@@ -7078,7 +7078,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Settings"
+                  "$ref": "#/components/schemas/Settings-Output"
                 }
               }
             }
@@ -7115,7 +7115,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Settings"
+                  "$ref": "#/components/schemas/Settings-Output"
                 }
               }
             }
@@ -13915,6 +13915,54 @@
         }
       }
     },
+    "/api/public/mini-apps/{slug}": {
+      "get": {
+        "summary": "Public Mini App",
+        "description": "An app anyone may open in the portal. One that needs a sign-in to open is not named.",
+        "operationId": "public_mini_app_api_public_mini_apps__slug__get",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VisitorMiniApp"
+                },
+                "example": {
+                  "id": "6f1c2b7e-3a4d-4c55-9f0a-2b8d1e7c9a01",
+                  "slug": "planner",
+                  "name": "Planner",
+                  "icon_url": "",
+                  "description": "Plans your week",
+                  "url": "https://planner.21app.uz/"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/mini-apps/{key}/launch": {
       "post": {
         "summary": "Launch",
@@ -14444,6 +14492,75 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Authorize"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/internal/mini/release": {
+      "post": {
+        "summary": "Set Release",
+        "description": "Which release is live, with the date and flags it was deployed with.",
+        "operationId": "set_release_api_internal_mini_release_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Release"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/internal/mini/people": {
+      "post": {
+        "summary": "People",
+        "description": "Nicknames of those who deployed; an erased account has none.",
+        "operationId": "people_api_internal_mini_people_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/People"
               }
             }
           },
@@ -18525,6 +18642,404 @@
         }
       }
     },
+    "/api/v1/ai/chat/completions": {
+      "post": {
+        "summary": "Completions",
+        "description": "OpenAI's chat completions for the signed-in student of a mini-app.",
+        "operationId": "completions_api_v1_ai_chat_completions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "model": {
+                    "type": "string",
+                    "enum": [
+                      "21id-fast",
+                      "21id-smart"
+                    ]
+                  },
+                  "messages": {
+                    "items": {
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "stream": {
+                    "type": "boolean"
+                  },
+                  "max_tokens": {
+                    "type": "integer",
+                    "maximum": 4096.0,
+                    "minimum": 1.0,
+                    "default": 1024
+                  },
+                  "temperature": {
+                    "type": "number"
+                  },
+                  "stop": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    ]
+                  },
+                  "tools": {
+                    "items": {
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "tool_choice": {},
+                  "response_format": {
+                    "type": "object"
+                  }
+                },
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "model",
+                  "messages"
+                ]
+              },
+              "example": {
+                "model": "21id-fast",
+                "messages": [
+                  {
+                    "role": "user",
+                    "content": "Say hello"
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The answer. With `stream`, server-sent events of `chat.completion.chunk` instead, ended by `[DONE]`; the last chunk holds `usage`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "object": {
+                      "type": "string"
+                    },
+                    "created": {
+                      "type": "integer"
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "choices": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "usage": {
+                      "type": "object"
+                    }
+                  },
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "object",
+                    "created",
+                    "model",
+                    "choices",
+                    "usage"
+                  ]
+                },
+                "example": {
+                  "id": "chatcmpl-5f0c",
+                  "object": "chat.completion",
+                  "created": 1798761600,
+                  "model": "21id-fast",
+                  "choices": [
+                    {
+                      "index": 0,
+                      "message": {
+                        "role": "assistant",
+                        "content": "Hello!"
+                      },
+                      "finish_reason": "stop"
+                    }
+                  ],
+                  "usage": {
+                    "prompt_tokens": 9,
+                    "completion_tokens": 3,
+                    "total_tokens": 12
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`unsupported_parameter` or `invalid_request`"
+          },
+          "401": {
+            "description": "`unauthenticated` or `invalid_session`"
+          },
+          "403": {
+            "description": "`insufficient_scope`, `model_not_allowed`, `ai_disabled`, `sandbox` or `app_inactive`"
+          },
+          "413": {
+            "description": "`request_too_large`"
+          },
+          "429": {
+            "description": "`student_limit`, `app_budget`, `ai_budget` or `rate_limited`, with Retry-After"
+          },
+          "503": {
+            "description": "`ai_unavailable`"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/models": {
+      "get": {
+        "summary": "Models",
+        "description": "The models this app may use.",
+        "operationId": "models_api_v1_ai_models_get",
+        "responses": {
+          "200": {
+            "description": "Models this app may use",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "object": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object",
+                  "required": [
+                    "object",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "object": "list",
+                  "data": [
+                    {
+                      "id": "21id-fast",
+                      "object": "model",
+                      "created": 0,
+                      "owned_by": "21id"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`unsupported_parameter` or `invalid_request`"
+          },
+          "401": {
+            "description": "`unauthenticated` or `invalid_session`"
+          },
+          "403": {
+            "description": "`insufficient_scope`, `model_not_allowed`, `ai_disabled`, `sandbox` or `app_inactive`"
+          },
+          "413": {
+            "description": "`request_too_large`"
+          },
+          "429": {
+            "description": "`student_limit`, `app_budget`, `ai_budget` or `rate_limited`, with Retry-After"
+          },
+          "503": {
+            "description": "`ai_unavailable`"
+          }
+        }
+      }
+    },
+    "/api/admin/ai": {
+      "get": {
+        "summary": "Get Settings",
+        "operationId": "get_settings_api_admin_ai_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Save Settings",
+        "operationId": "save_settings_api_admin_ai_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Settings-Input"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/apps/{key}/ai": {
+      "get": {
+        "summary": "Get App",
+        "operationId": "get_app_api_admin_apps__key__ai_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Save App",
+        "operationId": "save_app_api_admin_apps__key__ai_put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppLimits"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/{key}/ai": {
+      "get": {
+        "summary": "Own App",
+        "operationId": "own_app_api_apps__key__ai_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/internal/mini/widgets": {
       "post": {
         "summary": "Register",
@@ -20106,6 +20621,69 @@
           "testers"
         ],
         "title": "App"
+      },
+      "AppLimits": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "budget_usd": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 10000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget Usd"
+          },
+          "student_day": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Student Day"
+          },
+          "models": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "21id-fast",
+                "21id-smart"
+              ]
+            },
+            "type": "array",
+            "maxItems": 2,
+            "title": "Models"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 240,
+            "minLength": 4,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "enabled",
+          "budget_usd",
+          "student_day",
+          "models",
+          "reason"
+        ],
+        "title": "AppLimits",
+        "description": "Null keeps what is set for all apps."
       },
       "Application-Input": {
         "properties": {
@@ -22990,6 +23568,11 @@
               }
             ],
             "title": "Path"
+          },
+          "sign_in": {
+            "type": "boolean",
+            "title": "Sign In",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -23667,6 +24250,55 @@
           "hosts_on"
         ],
         "title": "MiniSettings"
+      },
+      "Model": {
+        "properties": {
+          "provider_id": {
+            "type": "string",
+            "pattern": "^claude-[a-z0-9.-]{1,80}$",
+            "title": "Provider Id"
+          },
+          "input_usd": {
+            "type": "number",
+            "maximum": 1000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Input Usd"
+          },
+          "output_usd": {
+            "type": "number",
+            "maximum": 1000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Output Usd"
+          },
+          "sampling": {
+            "type": "boolean",
+            "title": "Sampling"
+          },
+          "forced_tools": {
+            "type": "boolean",
+            "title": "Forced Tools"
+          },
+          "thinking": {
+            "type": "string",
+            "enum": [
+              "off",
+              "low",
+              "default"
+            ],
+            "title": "Thinking"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "provider_id",
+          "input_usd",
+          "output_usd",
+          "sampling",
+          "forced_tools",
+          "thinking"
+        ],
+        "title": "Model"
       },
       "Moderation": {
         "properties": {
@@ -24779,6 +25411,30 @@
           "until"
         ],
         "title": "Pause"
+      },
+      "People": {
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "App Id"
+          },
+          "user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "User Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "app_id",
+          "user_ids"
+        ],
+        "title": "People"
       },
       "PhonePoll": {
         "properties": {
@@ -26225,6 +26881,42 @@
         ],
         "title": "RegistryRow"
       },
+      "Release": {
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "App Id"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          },
+          "compatibility_date": {
+            "type": "string",
+            "maxLength": 10,
+            "title": "Compatibility Date"
+          },
+          "compatibility_flags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "title": "Compatibility Flags"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "app_id",
+          "version",
+          "compatibility_date",
+          "compatibility_flags"
+        ],
+        "title": "Release"
+      },
       "Report": {
         "properties": {
           "reason": {
@@ -26976,7 +27668,64 @@
         ],
         "title": "SessionRequest"
       },
-      "Settings": {
+      "Settings-Input": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "cap_usd": {
+            "type": "number",
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Cap Usd"
+          },
+          "app_budget_usd": {
+            "type": "number",
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "App Budget Usd"
+          },
+          "student_day": {
+            "type": "integer",
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Student Day"
+          },
+          "models": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Model"
+            },
+            "propertyNames": {
+              "enum": [
+                "21id-fast",
+                "21id-smart"
+              ]
+            },
+            "type": "object",
+            "minProperties": 2,
+            "title": "Models"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 240,
+            "minLength": 4,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "enabled",
+          "cap_usd",
+          "app_budget_usd",
+          "student_day",
+          "models",
+          "reason"
+        ],
+        "title": "Settings"
+      },
+      "Settings-Output": {
         "properties": {
           "visibility": {
             "type": "string",
@@ -27805,6 +28554,51 @@
         },
         "type": "object",
         "title": "VisibleContacts"
+      },
+      "VisitorMiniApp": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "App id"
+          },
+          "slug": {
+            "type": "string",
+            "title": "Slug",
+            "description": "Short name"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "App name"
+          },
+          "icon_url": {
+            "type": "string",
+            "title": "Icon Url",
+            "description": "Icon path, empty without an icon"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "description": "What the app does"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "Where the app is served"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "icon_url",
+          "description",
+          "url"
+        ],
+        "title": "VisitorMiniApp"
       },
       "WaveConfiguration": {
         "properties": {
