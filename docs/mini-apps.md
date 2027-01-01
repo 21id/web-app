@@ -100,6 +100,26 @@ values are in `DEFAULTS` of `web21/ai_meter.py`. Before changing a model read it
 [temperature](https://platform.claude.com/docs/en/api/migration-2026-10-21#sampling-parameters),
 [reasoning](https://platform.claude.com/docs/en/build-with-claude/thinking/turn-off).
 
+## Mail
+
+`mail.invite` of a hosted app files an invitation, change, cancellation or reminder; 21ID writes and sends
+it. An administrator allows it per app (app page, Hosting; recorded in the history) and the app must be
+listed. `APP_MAIL_KEY` and the SMTP settings are needed, otherwise it answers `503 mail_unavailable`.
+
+- Limits a day, all in settings: `APP_MAIL_STUDENT_DAILY` (20 new addresses of one student),
+  `APP_MAIL_ADDRESS_DAILY` (5 mails to one mailbox), `APP_MAIL_APP_DAILY` (500 of one app).
+- Stored: `app_mail_invites` (one per app, event and person; an outside address until 30 days after the
+  event), `app_mail_queue` (words and link only until the mail is sent) and `app_mail_blocks` (keyed hashes of
+  addresses that stopped these mails). Addresses are never logged.
+- A failed mail is tried 8 times, from a minute to an hour apart. Each mail has one `Message-ID`, so a mail
+  that was accepted just before the process died can be recognised when it comes twice.
+
+## Presence at a screen
+
+The sign-in QR of a screen ends with a second code, `#<sign-in code>.<guest code>`, also shown in words.
+`screens.redeem` uses it up for an app assigned to that screen. It lives 90 seconds, changes every minute,
+ends when the screen leaves the page, and neither signs anybody in nor touches the sign-in of a student.
+
 ## Signing keys
 
 Rotate the signing key by putting the old public key (`x` in the JWKS) into

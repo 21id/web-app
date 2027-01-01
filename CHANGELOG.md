@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Hosted apps an administrator allows (app page, Hosting) can send invitations, changes, cancellations and reminders by e-mail with a calendar entry (`mail.invite`). Off by default; needs `APP_MAIL_KEY`, SMTP and rights on `app_mail_invites`, `app_mail_queue` and `app_mail_blocks`.
+- The QR of a 21ID screen also proves to its app that a person without an account stands there (`screens.redeem`); the code is shown beside it. A visitor who opens the QR with the phone's camera sees what to do instead of the sign-in page.
 - Mini-apps can open without sign-in and ask for it when needed: consent appears over the running app, and a visitor of `/mini/<slug>` needs no account to look at it. Only apps whose release has the compatibility date 2027-01-01 or later change; all others work as before. `21ID-Version` picks a date for a request to `/api/v1`.
 - Mini-apps with the new permission `ai:use` can use AI for signed-in students (`/api/v1/ai`, OpenAI format, Anthropic models, called from the app's server only). Administrators set the models, prices, one monthly cap and the limits of each app; developers see their usage. No text is stored. Needs `ANTHROPIC_API_KEY`, auth-api first, and rights on `ai_usage`, `ai_days`, `ai_totals` and `ai_settings`.
 - Apps and mini-apps have one place in administration: one list with filters, one review queue (oldest first) and one page per app with its permissions, mini-app, widgets, messages, reports, numbers and history. Old addresses redirect. New: `GET /api/admin/review-queue` and `GET /api/admin/apps/{id}/history|permissions|templates|usage|reports`; the API role needs rights on the new collection `app_message_stats`.
