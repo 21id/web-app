@@ -11,7 +11,8 @@ const origin = 'https://demo.21app.uz'
 const app = { id: 'a1', slug: 'demo', name: 'Demo app', description: 'x', url: `${origin}/`, position: 0, test: false, consent: 'none' } as MiniApp
 const launch = { url: app.url, data: 'signed' }
 const close = vi.fn()
-const window_ = (extra: { from?: DOMRect; closing?: boolean; closed?: () => void } = {}) => show(<MiniWindow app={app} account="me" student={{ nickname: 'neo' }} close={close} {...extra} />)
+const viewer = { account: 'me', student: { nickname: 'neo' } }
+const window_ = (extra: { from?: DOMRect; closing?: boolean; closed?: () => void } = {}) => show(<MiniWindow app={app} viewer={viewer} close={close} {...extra} />)
 const frame = () => document.querySelector('iframe')!
 const post = () => vi.spyOn(frame().contentWindow!, 'postMessage').mockImplementation(() => undefined)
 const say = async (data: object) => {

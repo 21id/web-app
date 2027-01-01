@@ -13,6 +13,9 @@ import { ErrorBoundary } from './components/error-boundary'
 import { CardPage } from './pages/card'
 import { SeriesLanding } from './pages/card-landing'
 import { PublicProfile } from './pages/public-profile'
+import { visitorApp } from './mini/api'
+import type { MiniApp } from './mini/api'
+import { miniSlug } from './mini/protocol'
 import { managementRoute } from './management-routes'
 import { VerifyStudent } from './pages/verify'
 import { ProfilePage, PublicProfilePage } from './pages/profile'
@@ -40,6 +43,7 @@ const Applications = lazy(() => import('./pages/apps').then(module => ({ default
 const PrivacySettings = lazy(() => import('./pages/privacy-settings').then(module => ({ default: module.PrivacySettings })))
 const Management = lazy(() => import('./pages/management').then(module => ({ default: module.Management })))
 const WidgetMarket = lazy(() => import('./widgets/market').then(module => ({ default: module.WidgetMarket })))
+const VisitorApp = lazy(() => import('./mini/visitor').then(module => ({ default: module.VisitorApp })))
 const MiniApps = lazy(() => import('./mini/apps').then(module => ({ default: module.MiniApps })))
 
 // Before any rewrite: the address a saved page is compared with.
@@ -225,7 +229,14 @@ function AccountApp() {
   // Where to go without a click: the hosted sign-in, or back to the page that needed it.
   // The shared link of a card series is readable without signing in.
   const sharedSeries = route === '/physical' && params.has('series')
-  const signedOut = appReady && !student && !sharedSeries && !challenge && !miniApp && !signInFailed && !error
+  const nobody = appReady && !student && !sharedSeries && !challenge && !miniApp && !signInFailed && !error
+  // Some apps open without sign-in; the address of any other leads to the sign-in page.
+  const visited = miniSlug(route)
+  const [visiting, setVisiting] = useState<MiniApp | 'asking' | 'none'>(visited ? 'asking' : 'none')
+  useEffect(() => {
+    if (nobody && visited) void visitorApp(visited).then(setVisiting, () => setVisiting('none'))
+  }, [nobody, visited])
+  const signedOut = nobody && visiting === 'none'
   const methodList = appReady && challenge && !student && !requestedMethod
   const ownSignIn = appReady && app?.first_party && student && !choosingMethod
   const ready = Boolean(student) && !challenge
@@ -253,7 +264,8 @@ function AccountApp() {
   const toProfile = welcomeOver || (studentsOnly && !welcome)
   useEffect(() => { if (toProfile) location.replace(settingsHref('profile')) }, [toProfile])
 
-  if (signedOut || methodList || ownSignIn || starting || !config || (challenge && !app && !loginInfoError)) return challenge || route === '/signin' || signedOut
+  if (nobody && typeof visiting === 'object') return <Suspense fallback={<Skeleton label={t('Loading…')} />}><VisitorApp app={visiting} /></Suspense>
+  if (nobody || methodList || ownSignIn || starting || !config || (challenge && !app && !loginInfoError)) return challenge || route === '/signin' || signedOut
     ? <main className="standalone"><div className="standalone-card"><Brand /><p role="status">{t('Loading your account…')}</p></div></main>
     : <div className="shell"><div className="sidebar"><span className="home-link"><Brand /></span></div>
       <main className="main-content"><Skeleton shape="panels" count={3} label={t('Loading your account…')} /></main></div>

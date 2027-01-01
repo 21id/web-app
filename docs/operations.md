@@ -25,6 +25,8 @@ Give the portal rights on named collections, not on `web_*`. The bot and auth-ap
 | Read, write, and `createIndex` | `web_widgets`, `web_widget_data` (expires after 24 hours), `web_dashboards`, `web_welcomes` |
 | `find`, `insert`, `update`, `remove` | `web_community_groups` |
 | Read, write, and `createIndex` | `app_message_stats` (daily message counts per app, expires after 180 days) |
+| Read, write, and `createIndex` | `ai_usage` (expires after 90 days), `ai_days`, `ai_totals` |
+| `find`, `insert`, `update` | `ai_settings` |
 | `find`, `insert`, `update` | `web_school_tribe_memberships`, `community_suggestions` |
 | `find`, `insert`, `remove`, and `createIndex` | `user_blocks` |
 | `find`, `insert`, and `createIndex` | `peer_actions` |
@@ -70,6 +72,10 @@ python -m web21.sync_clients [--app APP_ID] --apply
 ```
 
 Deploy web-app first, then run it, then redeploy hosted apps with the new SDK.
+
+## AI for mini-apps
+
+Set `ANTHROPIC_API_KEY` on web-api only; without it the AI API answers `503 ai_unavailable`. web-api needs HTTPS access to `api.anthropic.com`. Set a spending limit in the Claude Console too. nginx must pass `/api/v1/ai/` on without buffering and wait 130 seconds (`nginx.conf` does). Limits, models and prices: Administration, Settings, AI. [How it counts](mini-apps.md#ai-api).
 
 ## App directory
 

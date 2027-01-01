@@ -1,0 +1,8 @@
+.ai-days { margin-top: 16px; }
+@media (max-width: 640px) {
+  .ai-days .data-table thead { display: none; }
+  .ai-days .data-table tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 8px 0; }
+  .ai-days .data-table td:not(:first-child):not(:last-child), .ai-days .data-table td { display: block; width: auto; height: auto; border: 0; }
+  .ai-days .data-table td:first-child { grid-column: 1 / -1; }
+  .ai-days .data-table td:not(:first-child)::before { content: attr(data-label); display: block; color: var(--muted); font-size: .76rem; text-transform: none; }
+}

@@ -90,6 +90,8 @@ class Settings(BaseSettings):
     # For the host's owner API; 32+ characters, different from the runtime token.
     host_internal_token: str = ""
     cli_client_id: str = "21id-cli"
+    # The AI API of mini-apps; empty keeps it closed.
+    anthropic_api_key: str = Field(default="", repr=False)
     mini_public_origin: str = "https://21id.uz"
 
     @field_validator("campus_networks")

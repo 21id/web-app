@@ -218,6 +218,16 @@ INVENTORY = {
     "mini_launches": entry("delete", "Mini-app launches", ids=("user_id",)),
     "mini_sessions": entry("delete", "Mini-app sessions", ids=("user_id",)),
     "mini_api_logs": entry("delete", "Mini-app API calls", ids=("user_id",)),
+    "ai_usage": entry(
+        "delete",
+        "AI requests: model, tokens and cost, no text; 90 days",
+        ids=("user_id",),
+    ),
+    "ai_days": entry(
+        "delete", "AI requests of the day, for the limit", ids=("user_id",)
+    ),
+    "ai_totals": entry("delete", "Monthly AI totals of owned apps, no student"),
+    "ai_settings": entry("keep", "AI settings; no identity"),
     "mini_reports": entry(
         "delete",
         "Reports about apps",
@@ -1289,6 +1299,9 @@ APP_DATA = (
     "moderated_messages",
     "message_images",
     "app_message_stats",
+    "ai_usage",
+    "ai_totals",
+    "ai_days",
 )
 
 

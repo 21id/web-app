@@ -5,8 +5,10 @@ import './slide-confirm.css'
 
 /** The same control as auth-api's consent page (static/slide.js): a full drag, a tap,
     Enter or Space confirms; an incomplete drag never produces a click. */
-export function SlideConfirm({ children, label, disabled, onConfirm }: {
-  children: ReactNode; label: string; disabled?: boolean; onConfirm: () => void
+export function SlideConfirm({ children, label, disabled, slideOnly, onConfirm }: {
+  children: ReactNode; label: string; disabled?: boolean
+  /** A tap or a mouse click does nothing: only a full drag, or the keyboard. */
+  slideOnly?: boolean; onConfirm: () => void
 }) {
   const rail = useRef<HTMLDivElement>(null)
   const knob = useRef<HTMLButtonElement>(null)
@@ -66,7 +68,8 @@ export function SlideConfirm({ children, label, disabled, onConfirm }: {
       onPointerCancel={event => lost(event.pointerId)}
       onLostPointerCapture={event => lost(event.pointerId)}
       onClick={event => {
-        if ((suppress.current && event.detail !== 0) || rail.current!.classList.contains('done')) return
+        // A click made by Enter, Space or assistive technology has no click count.
+        if (((slideOnly || suppress.current) && event.detail !== 0) || rail.current!.classList.contains('done')) return
         onConfirm()
       }}>
       <ChevronsRight size={24} aria-hidden />

@@ -9,6 +9,9 @@ import { useAction, useResource as useLoaded, when } from '../pages/admin/shared
 import { useLocale, useT } from '../i18n'
 import type { MiniDomain, MiniSettings } from './api'
 import { WidgetOwner } from '../widgets/owner'
+import { ownAppAi } from '../api-ai'
+import type { AiAppData } from '../api-ai'
+import { AiUsage } from '../components/ai-usage'
 import { Hosting } from './hosting'
 import './mini.css'
 
@@ -173,6 +176,21 @@ function QuickStart({ appId }: { appId: string }) {
   </Panel>
 }
 
+/** Shown once the app asks for AI: what it used and what it may use. */
+function AiUse({ id, account }: { id: string; account: string }) {
+  const t = useT()
+  const resource = useLoaded<AiAppData>(ownAppAi(id), account)
+  const { data } = resource
+  return <Panel title={t('AI')} action={<Button onClick={resource.reload}>{t('Refresh')}</Button>}>
+    {!data ? <LoadState error={resource.error ? 'Request failed. Please try again.' : ''} loading={t('Loading…')} retry={resource.reload} /> : <>
+      {!data.enabled ? <p className="notice">{t('An administrator turned AI off for this app.')}</p>
+        : !data.available && <p className="notice">{t('AI is unavailable now. The app gets the answer ai_unavailable.')}</p>}
+      <p className="muted">{t('An administrator sets these limits. After one is reached the app gets error 429 until the next day or month.')}</p>
+      <AiUsage data={data} />
+    </>}
+  </Panel>
+}
+
 /** The mini-app tab of an app. */
 export function MiniOwner({ id, account }: { id: string; account: string }) {
   const t = useT()
@@ -183,6 +201,6 @@ export function MiniOwner({ id, account }: { id: string; account: string }) {
   return <>
     <SettingsForm id={id} account={account} settings={data} saved={settings.setData} />
     {data.mini?.source === 'hosted' && <><QuickStart appId={id} /><Hosting id={id} account={account} /><Domains id={id} account={account} /></>}
-    {data.mini && <><WidgetOwner id={id} account={account} /><ApiLogs id={id} account={account} /></>}
+    {data.mini && <><WidgetOwner id={id} account={account} />{data.mini.scopes.includes('ai:use') && <AiUse id={id} account={account} />}<ApiLogs id={id} account={account} /></>}
   </>
 }

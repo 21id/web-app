@@ -114,6 +114,21 @@
 /* The fade shows there is more below; at the end of the scroll it lies over the margin only. */
 .mini-consent .consent-foot { position: sticky; bottom: 0; z-index: 1; display: grid; gap: 8px; width: 100%; margin-top: 16px; padding: 10px 0 max(16px, env(safe-area-inset-bottom)); background: var(--consent-surface, var(--background)); border-top: 1px solid var(--line); }
 .consent-foot::before { content: ''; position: absolute; inset: auto 0 calc(100% + 1px); height: 28px; background: linear-gradient(transparent, var(--consent-surface, var(--background))); pointer-events: none; }
+.consent-words { display: grid; gap: 4px; width: 100%; padding: 12px 16px; text-align: start; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: var(--id21-radius-card); }
+.consent-words small { color: var(--muted); font-size: .82rem; }
+/* Over the running app, which stays visible above it. */
+.mini-sheet { position: absolute; inset: 0; z-index: 2; display: flex; align-items: flex-end; justify-content: center; background: rgb(0 0 0 / 50%); }
+.mini-sheet-body { --consent-surface: var(--surface); width: min(100%, 500px); max-height: 92%; overflow: auto; scroll-padding-bottom: 210px; background: var(--surface); border-radius: 20px 20px 0 0; animation: mini-rise var(--id21-base) var(--id21-ease); }
+.mini-sheet-body > .mini-consent:not(:has(.consent-foot)) { padding-bottom: max(24px, env(safe-area-inset-bottom)); }
+.mini-sheet-body:focus { outline: none; }
+/* The app is open above the sheet: its picture and description would only push the permissions down. */
+.mini-sheet-body .app-glyph, .mini-sheet-body .mini-consent:has(.consent-box) .consent-about { display: none; }
+.mini-sheet-body .mini-consent { gap: 10px; padding-top: 18px; }
+.mini-sheet-body .avatar { width: 40px; height: 40px; font-size: .9rem; }
+.mini-sheet-body .consent-foot { margin-top: 6px; }
+@keyframes mini-rise { from { transform: translateY(24px); opacity: 0; } }
+@media (min-width: 720px) { .mini-sheet { align-items: center; } .mini-sheet-body { border-radius: 20px; } }
+@media (prefers-reduced-motion: reduce) { .mini-sheet-body { animation: none; } }
 .mini-body:has(.mini-consent) { scroll-padding-bottom: 210px; }
 
 .mini-choice { display: grid; gap: 8px; }

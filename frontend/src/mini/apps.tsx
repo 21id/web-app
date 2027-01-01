@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { AppWindow, Code2, Search } from 'lucide-react'
 import { Dialog, Heading, Panel } from '../components/ui'
@@ -68,6 +68,7 @@ export function MiniApps({ account, student, path }: { account: string; student:
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [recent, setRecent] = useState(() => recentApps(account))
+  const viewer = useMemo(() => ({ account, student }), [account, student])
   const from = useRef<DOMRect>(undefined)
   const current = open ? apps.data?.find(app => app.slug === open) : undefined
   const shown = useRef(false)
@@ -151,7 +152,7 @@ export function MiniApps({ account, student, path }: { account: string; student:
         <ol>{steps.map(([command, label]) => <li key={command}><code>{command}</code><span>{t(label)}</span></li>)}</ol>
       </aside>}
     </>}
-    {current && <MiniWindow key={current.id} app={current} account={account} student={student} close={close} from={from.current} closing={closing} closed={closed} />}
+    {current && <MiniWindow key={current.id} app={current} viewer={viewer} close={close} from={from.current} closing={closing} closed={closed} />}
     {open && apps.data && !current && <Dialog title={t('App unavailable')} close={() => { close(); closed() }}><p className="muted">{t('This app does not exist, is hidden, or is not approved yet.')}</p></Dialog>}
   </>
 }

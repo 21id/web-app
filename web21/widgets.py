@@ -19,6 +19,7 @@ from pymongo.errors import DuplicateKeyError
 from redis.exceptions import RedisError
 
 from . import (
+    compatibility,
     developers,
     mini_apps,
     mini_launch,
@@ -640,10 +641,12 @@ def consent_state(db, app, content, user_id):
     needed = set(content["scopes"]) - mini_apps.NO_CONSENT
     if not content.get("data"):
         return "none"
-    if not mini_apps.consent_scopes(app["mini"]):
+    if not mini_apps.consent_scopes(app["mini"]) and not compatibility.has(
+        app, "optional_sign_in"
+    ):
         return "none"
-    answered = mini_apps.answered(
-        app["mini"],
+    answered = mini_apps.agreed(
+        app,
         db.mini_consents.find_one({"app_id": app["_id"], "user_id": user_id}),
     )
     allowed = needed <= mini_apps.allowed_scopes(db, app["_id"], user_id)

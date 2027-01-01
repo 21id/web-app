@@ -362,6 +362,9 @@ def seed(state, uid, other):
         "mini_launches": [{"app_id": "theirs", "user_id": uid}],
         "mini_sessions": [{"app_id": "theirs", "user_id": uid}],
         "mini_api_logs": [{"app_id": "theirs", "user_id": uid}],
+        "ai_usage": [{"app_id": "theirs", "user_id": uid, "model": "21id-fast"}],
+        "ai_days": [{"_id": f"theirs:{uid}:2026-01-01", "user_id": uid, "count": 1}],
+        "ai_settings": [{"_id": "ai", "cap_usd": 50}],
         "mini_reports": [{"app_id": "theirs", "user_id": uid, "reason": CONTACTS[2]}],
         "mini_domains": [{"app_id": "mine", "domain": "mine.example"}],
         "mini_slugs": [{"_id": "mine", "app_id": "mine"}],
@@ -502,6 +505,7 @@ def seed(state, uid, other):
         # Erased with the message of the student that carries it.
         "message_images": [{"_id": "mm-own", "app_id": "a", "data": b"jpeg"}],
         "app_message_stats": [{"_id": "mine:2026-01-01", "app_id": "mine"}],
+        "ai_totals": [{"_id": "app:mine:2026-01", "app_id": "mine", "spent": 1}],
         "invitation_requests": [
             {"_id": "ir", "user_id": uid, "nickname": NICK, "requested_by": other}
         ],

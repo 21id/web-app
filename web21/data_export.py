@@ -172,6 +172,18 @@ def apps(state, uid):
         "mini_app_permissions": rows(
             db, "mini_consents", {"user_id": uid}, "app_id", "scopes", "granted_at"
         ),
+        "ai_use": rows(
+            db,
+            "ai_usage",
+            {"user_id": uid},
+            "app_id",
+            "model",
+            "input_tokens",
+            "output_tokens",
+            "cost_usd_micros",
+            "status",
+            "created_at",
+        ),
         "owned": [
             {
                 k: a.get(k)

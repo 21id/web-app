@@ -31,9 +31,19 @@ const appPath = (id: string) => `/mini-apps/${encodeURIComponent(id)}`
 
 export const listMiniApps = (lang: string, account: string) =>
   api<{ items: MiniApp[] }>(`/mini-apps?lang=${lang}`, 'GET', undefined, account).then(result => result.items)
+/** An app that opens without sign-in, for a visitor of the portal who is not signed in. */
+export const visitorApp = (slug: string) =>
+  api<Pick<MiniApp, 'id' | 'slug' | 'name' | 'icon_url' | 'description' | 'url'>>(`/public/mini-apps/${encodeURIComponent(slug)}`)
+    .then((app): MiniApp => ({ ...app, position: 0, test: false, consent: 'required' }))
+
+/** `data` signs the student in. An app of protocol 2 opens without it and asks later. */
+export type MiniLaunch = { url: string; data: string; protocol?: undefined } | { url: string; protocol: 2; consent: 'granted' | 'required'; scopes: MiniScope[]; data?: undefined }
 /** `path`: a page of the app instead of its start page; the server builds the address. */
 export const launchMiniApp = (id: string, lang: string, account: string, path?: string) =>
-  api<{ url: string; data: string }>(`${appPath(id)}/launch`, 'POST', { lang, ...(path && { path }) }, account)
+  api<MiniLaunch>(`${appPath(id)}/launch`, 'POST', { lang, ...(path && { path }) }, account)
+/** Launch data for an open app that asked for the student; 409 consent_required until they agree. */
+export const signInMiniApp = (id: string, lang: string, account: string) =>
+  api<{ url: string; data: string }>(`${appPath(id)}/launch`, 'POST', { lang, sign_in: true }, account)
 export const grantConsent = (id: string, scopes: string[], asked: string[], account: string) =>
   api(`${appPath(id)}/consent`, 'POST', { scopes, asked }, account)
 export const revokeConsent = (id: string, account: string) => api(`${appPath(id)}/consent`, 'DELETE', undefined, account)

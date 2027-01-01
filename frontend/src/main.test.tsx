@@ -52,6 +52,23 @@ describe('a visitor without a session', () => {
     expect(sessionStorage.getItem('21id:return')).toBe('/card?tab=physical')
   })
 
+  it('opens an app that needs no sign-in, and signs in from there', async () => {
+    routes['GET /public/mini-apps/demo'] = { id: 'a1', slug: 'demo', name: 'Demo app', icon_url: '', description: 'x', url: 'https://demo.21app.uz/' }
+    await boot('/mini/demo', null)
+    await until(() => document.querySelector('iframe'), 'frame')
+    expect(document.querySelector('iframe')?.getAttribute('src')).toBe('https://demo.21app.uz/')
+    expect(find('Report app')).toBeFalsy()
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('leaves for sign-in when the app is not open to visitors', async () => {
+    routes['GET /public/mini-apps/demo'] = refusal(404, 'Application not found')
+    await boot('/mini/demo', null)
+    await until(() => replace.mock.calls.length, 'leaves')
+    expect(replace).toHaveBeenCalledWith('/api/signin/start')
+    expect(sessionStorage.getItem('21id:return')).toBe('/mini/demo')
+  })
+
   it('is told when hosted sign-in failed, without looping back to it', async () => {
     await boot('/?signin=failed', null)
     await shows('Sign-in failed. Try again.')

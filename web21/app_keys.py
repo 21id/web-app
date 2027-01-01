@@ -38,11 +38,9 @@ def present(row):
     }
 
 
-def authenticate(db, request: Request):
-    """(app, mode) behind `Authorization: Bearer <API key>`."""
-    header = request.headers.get("Authorization", "")
-    key = header.removeprefix("Bearer ")
-    if key != header and key.startswith(PREFIX) and len(key) <= 200:
+def lookup(db, key):
+    """(app, mode) behind a live API key, else None."""
+    if key.startswith(PREFIX) and len(key) <= 200:
         row = db.app_api_keys.find_one_and_update(
             {"hash": digest(key), "revoked_at": None},
             {"$set": {"last_used_at": now()}},
@@ -58,6 +56,16 @@ def authenticate(db, request: Request):
             )
         ):
             return app, row.get("mode", "live")
+    return None
+
+
+def authenticate(db, request: Request):
+    """(app, mode) behind `Authorization: Bearer <API key>`."""
+    header = request.headers.get("Authorization", "")
+    key = header.removeprefix("Bearer ")
+    found = lookup(db, key) if key != header else None
+    if found:
+        return found
     raise Problem(401, "invalid_key", "A valid app API key is required")
 
 

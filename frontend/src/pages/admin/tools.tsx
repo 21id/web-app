@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AppWindow, Bot, Braces, CreditCard, Download, GraduationCap, History, LayoutGrid, ListChecks, Megaphone, MessageSquare, Search, Send, ShieldCheck, UserCog, Users } from 'lucide-react'
+import { AppWindow, Bot, Braces, CreditCard, Download, GraduationCap, History, LayoutGrid, ListChecks, Megaphone, MessageSquare, Search, Send, ShieldCheck, Sparkles, UserCog, Users } from 'lucide-react'
 import type { StudentFacets } from '../../api-admin'
 import { Button, ErrorMessage, Panel } from '../../components/ui'
 import { useT } from '../../i18n'
@@ -60,6 +60,7 @@ export const directory = [
     ['/admin/apps', 'All apps', 'Find an app, its permissions, messages, reports and history', AppWindow],
     ['/admin/apps/review', 'Waiting for review', 'New apps, changes, mini-apps, widgets, actions and notification texts', ListChecks],
     ['/admin/apps/catalogue', 'Catalogue', 'The order of mini-apps students see', LayoutGrid],
+    ['/admin/settings/ai', 'AI for mini-apps', 'Models, prices and limits', Sparkles],
   ]],
   ['Communities', [
     ['/admin/communities', 'Communities', 'Settings, moderation, announcements, join links and suggestions', Users],

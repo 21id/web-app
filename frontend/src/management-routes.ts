@@ -1,4 +1,4 @@
-type AdminPage = 'overview' | 'messages' | 'message' | 'sign-ins' | 'tools' | 'app-review' | 'catalogue' | 'students' | 'student' | 'cards' | 'card-registry' | 'card-series' | 'card-setup' | 'apps' | 'communities' | 'staff' | 'reports' | 'audit' | 'tribes' | 'deletions' | 'missing'
+type AdminPage = 'overview' | 'messages' | 'message' | 'sign-ins' | 'tools' | 'app-review' | 'catalogue' | 'students' | 'student' | 'cards' | 'card-registry' | 'card-series' | 'card-setup' | 'apps' | 'communities' | 'staff' | 'reports' | 'audit' | 'tribes' | 'deletions' | 'ai' | 'missing'
 
 /** `redirect` is set when an old address was used and should be replaced by the current one. */
 export type ManagementRoute =
@@ -23,6 +23,7 @@ const pages: Record<string, AdminPage> = {
   '/admin/settings/audit': 'audit',
   '/admin/settings/tribes': 'tribes',
   '/admin/settings/deletions': 'deletions',
+  '/admin/settings/ai': 'ai',
 }
 
 const moved: Record<string, string> = {

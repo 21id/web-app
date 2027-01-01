@@ -131,6 +131,15 @@ class PublicMiniApp(Shape):
     )
 
 
+class VisitorMiniApp(Shape):
+    id: str = Field(description="App id")
+    slug: str = Field(description="Short name")
+    name: str = Field(description="App name")
+    icon_url: str = Field(description="Icon path, empty without an icon")
+    description: str = Field(description="What the app does")
+    url: str = Field(description="Where the app is served")
+
+
 class PublicMiniApps(Shape):
     items: list[PublicMiniApp] = Field(description="Listed mini-apps")
 
@@ -529,6 +538,14 @@ EXAMPLES: dict[type[Shape], dict] = {
         "id": ROW_ID,
         "status": "accepted",
         "text": "Your room is ready at 12:00",
+    },
+    VisitorMiniApp: {
+        "id": "6f1c2b7e-3a4d-4c55-9f0a-2b8d1e7c9a01",
+        "slug": "planner",
+        "name": "Planner",
+        "icon_url": "",
+        "description": "Plans your week",
+        "url": "https://planner.21app.uz/",
     },
     PublicMiniApps: {
         "items": [

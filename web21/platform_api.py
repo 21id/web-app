@@ -17,6 +17,7 @@ from . import (
     app_actions,
     app_keys,
     app_notifications,
+    compatibility,
     delegated_messages,
     developers,
     directory,
@@ -714,7 +715,8 @@ async def cors(request: Request, call_next):
             headers={
                 **headers,
                 "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE",
-                "Access-Control-Allow-Headers": "Authorization, Content-Type",
+                "Access-Control-Allow-Headers": "Authorization, Content-Type, "
+                + compatibility.HEADER,
                 "Access-Control-Max-Age": "600",
             },
         )
