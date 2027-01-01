@@ -26,7 +26,7 @@ from .client_ip import address_scale, client_ip, ip_group
 from .geoip import place_of
 from .mini_state import end_mini
 from .onboarding import busy, digest, login_info, send_code, spend_budget, warn_of_link
-from .sessions import current, device_label, now, revoke_cli
+from .sessions import current, device_label, end_trust, now, revoke_cli
 
 router = APIRouter(prefix="/api/telegram-signin")
 COOKIE = "__Host-21tg"
@@ -257,6 +257,7 @@ def connect(payload: Attempt, request: Request):
         linked = 0
     if not linked:
         return refused
+    end_trust(db, uid, keep=device["_id"])
     warn_of_link(state, user)
     security_events.write(
         db,

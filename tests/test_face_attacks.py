@@ -11,6 +11,7 @@ from web21 import face_engine
 
 from .test_face_capture import Detector, landmarks, rejected, script
 from .test_face_capture import engine as engine
+from .test_face_engine_checks import face_row
 
 # The passive checks as they are before the ``engine`` fixture stubs them out.
 check_live = face_engine._check_live
@@ -43,9 +44,9 @@ def smooth(seed):
 
 
 def verdict(monkeypatch, images, live=1.0):
-    monkeypatch.setattr(face_engine, "_live_score", lambda *args: live)
+    monkeypatch.setattr(face_engine, "_model_scores", lambda *args: [live, live])
     try:
-        check_live([], [(image, BOX) for image in images])
+        check_live([], [(image, face_row()) for image in images])
     except face_engine.CaptureError as error:
         return error.code
     return "pass"

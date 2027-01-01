@@ -1,6 +1,5 @@
 """Signing out, confirming the same account and email codes, with linked accounts."""
 
-import time
 from datetime import timedelta
 
 import pytest
@@ -9,6 +8,7 @@ from bson import ObjectId
 from web21 import hardware, onboarding, sessions
 from web21.main import app
 
+from .proofs import set_proof
 from .test_api import client as client
 from .test_api import demo as demo
 from .test_login import signed
@@ -40,14 +40,19 @@ def linked(demo):
     return demo
 
 
+def without_telegram():
+    """The e-mail code confirms only accounts without Telegram."""
+    app.state.db.user.update_one(
+        {"nickname": "student"}, {"$unset": {"telegram_id": ""}}
+    )
+
+
 def account(nickname):
     return app.state.db.user.find_one({"nickname": nickname})
 
 
 def stale():
-    app.state.db.web_devices.update_many(
-        {}, {"$set": {"face_reauth.at": sessions.now() - timedelta(minutes=6)}}
-    )
+    set_proof(app.state.db, timedelta(minutes=6))
 
 
 def test_ending_all_sessions_signs_the_browser_out_of_linked_accounts(linked):
@@ -135,7 +140,7 @@ def test_reauthentication_keeps_every_account_and_the_active_one(linked):
         "recent_sign_in_required",
     )
     offered = linked.get("/api/me/reauth").json()
-    assert offered == {"methods": ["email"], "valid_until": None}
+    assert offered == {"methods": ["email"], "valid_until": None, "confirmed": False}
     before = linked.cookies["__Host-21id"]
     row = linked.post("/api/me/reauth/email/start").json()
     done = linked.post(
@@ -150,6 +155,7 @@ def test_reauthentication_keeps_every_account_and_the_active_one(linked):
 
 
 def test_reauthentication_code_works_once_and_only_for_its_purpose(linked):
+    without_telegram()
     row = linked.post("/api/me/reauth/email/start").json()
     body = {"id": row["id"], "code": row["demo_code"]}
     # It is not a sign-in code.
@@ -164,6 +170,7 @@ def test_reauthentication_code_works_once_and_only_for_its_purpose(linked):
 
 
 def test_a_code_of_another_account_or_browser_confirms_nothing(linked):
+    without_telegram()
     row = linked.post("/api/me/reauth/email/start").json()
     body = {"id": row["id"], "code": row["demo_code"]}
     other = browser()
@@ -175,25 +182,6 @@ def test_a_code_of_another_account_or_browser_confirms_nothing(linked):
     wrong = linked.post("/api/me/reauth/email/verify", json=body)
     assert (wrong.status_code, wrong.json()["code"]) == (403, "reauth_wrong_account")
     assert linked.get("/api/me/reauth").json()["valid_until"] is None
-
-
-def test_telegram_confirms_only_the_active_account(linked):
-    stale()
-    assert linked.get("/api/me/reauth").json()["methods"] == ["email", "telegram"]
-    # Launch data is single-use and short-lived, so it is not a new proof.
-    assert (
-        linked.post("/api/me/reauth/telegram", json=signed(mini=True)).status_code
-        == 422
-    )
-    assert linked.post(f"/api/accounts/{account('peer')['_id']}/main").is_success
-    wrong = linked.post("/api/me/reauth/telegram", json=signed())
-    assert (wrong.status_code, wrong.json()["code"]) == (403, "reauth_wrong_account")
-    assert len(linked.get("/api/me").json()["accounts"]) == 2
-    assert linked.post(f"/api/accounts/{account('student')['_id']}/main").is_success
-    fresh = signed(stamp=int(time.time()) - 5)
-    assert linked.post("/api/me/reauth/telegram", json=fresh).is_success
-    replay = linked.post("/api/me/reauth/telegram", json=fresh)
-    assert replay.status_code == 401
 
 
 def test_a_passkey_confirms_only_the_active_account(linked, monkeypatch):

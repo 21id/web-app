@@ -40,6 +40,11 @@ ANTISPOOF = (
         "ebab7f90c7833fbccd46d3a555410e78d969db5438e169b6524be444862b3676",
     ),
 )
+# The object ids OpenCV Zoo's own repositories publish for these two files.
+ZOO_SHA256 = {
+    DETECTOR[1]: "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+    RECOGNIZER[1]: "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
+}
 LFW = "https://huggingface.co/datasets/marcelohaps/lfw"
 LFW_API = "https://huggingface.co/api/datasets/marcelohaps/lfw/tree/main/train/images/"
 THRESHOLDS = (0.30, 0.363, 0.40, 0.45, 0.50, 0.55)
@@ -66,7 +71,7 @@ def fetch(url):
             time.sleep(2**failures)
 
 
-def lfw(count):
+def lfw(count, cache):
     """The first ``count`` images in alphabetical order, as ``(person, bytes)``."""
     paths = []
     shard = 0
@@ -75,8 +80,17 @@ def lfw(count):
         paths += sorted(e["path"] for e in listing if e["path"].endswith(".jpg"))
         shard += 1
     paths = paths[:count]
+    folder = cache / "lfw"
+    folder.mkdir(exist_ok=True)
+
+    def one(path):
+        kept = folder / Path(path).name
+        if not kept.exists():
+            kept.write_bytes(fetch(f"{LFW}/resolve/main/{path}"))
+        return kept.read_bytes()
+
     with ThreadPoolExecutor(12) as pool:
-        data = list(pool.map(lambda p: fetch(f"{LFW}/resolve/main/{p}"), paths))
+        data = list(pool.map(one, paths))
     return [
         (Path(p).stem.rsplit("_", 1)[0], d) for p, d in zip(paths, data, strict=True)
     ]
@@ -362,92 +376,226 @@ def clip(start, part):
     return steady([start] * 6 + part)
 
 
-def attacks(cfg, detector, images, count):
+def examine(cfg, frames, asked):
+    """One attempt: ``error`` before the passive checks, else what they measure."""
+    photos = browser(cfg, frames, asked)
+    seen_by = {}
+
+    def keep(nets, seen):
+        measured = [
+            (
+                face_engine._model_scores(nets, frame, found[:4]),
+                face_engine._moire(frame, found[:4]),
+                face_engine._framed(frame, found[:4]),
+                face_engine._face_grey(frame, found[:4], 64),
+            )
+            for frame, found in seen
+        ]
+        models, moire, framed, crops = zip(*measured, strict=True)
+        try:
+            face_engine._continuous([found for _, found in seen])
+            jumped = False
+        except face_engine.CaptureError:
+            jumped = True
+        seen_by.update(
+            models=np.array(models),
+            moire=np.array(moire),
+            framed=np.array(framed),
+            moved=face_engine._moved(crops),
+            jumped=jumped,
+        )
+
+    try:
+        with mock.patch.object(face_engine, "_check_live", keep):
+            face_engine.inspect(cfg, photos, asked)
+    except face_engine.CaptureError as error:
+        return {"error": error.code}
+    return seen_by
+
+
+def passes_before(m):
+    """The passive checks before the hardening: averages and majorities."""
+    return (
+        "error" not in m
+        and m["models"].mean() >= 0.6
+        and (m["moire"] > face_engine.MAX_MOIRE).sum() * 2 <= len(m["moire"])
+        and m["framed"].sum() * 2 <= len(m["framed"])
+        and m["moved"] >= face_engine.MIN_MOTION
+    )
+
+
+def passes_after(m, limits):
+    """``face_engine._continuous`` and ``_judge`` with the limits given."""
+    mean, frame, model = limits
+    return (
+        "error" not in m
+        and not m["jumped"]
+        and m["models"].mean(axis=1).min() >= frame
+        and m["models"].mean() >= mean
+        and m["models"].mean(axis=0).min() >= model
+        and not (m["moire"] > face_engine.MAX_MOIRE).any()
+        and not m["framed"].any()
+        and m["moved"] >= face_engine.MIN_MOTION
+    )
+
+
+# Every ordered pair of prompts the server can ask at sign-in.
+PAIRS = [(a, b) for a in face.DIRECTIONS for b in face.DIRECTIONS if a != b]
+GENUINE = "clean 3D head (genuine stand-in, mask)"
+HAIR = "same, hair over forehead"
+PRINT = "printed photo, tilted and rotated"
+REPLAY_SAME = "replay, recording matches what is asked"
+REPLAY_OTHER = "replay, recording of other prompts"
+ROWS = (
+    GENUINE,
+    HAIR,
+    "still photo",
+    PRINT,
+    REPLAY_SAME,
+    REPLAY_OTHER,
+    "other face takes over",
+    "two faces",
+)
+
+
+def attempts(cfg, detector, images, count):
+    """``(row, version) -> measures``: before one sideways turn, after two prompts."""
     subjects = [s for s in (Subject(detector, i) for i in images[: count * 2]) if s.ok]
     subjects = subjects[: count + 1]
     results = {}
     parts = [parts_for(cfg, detector, s.head, HEAD_MOVES) for s in subjects]
     for i, (subject, other) in enumerate(zip(subjects, subjects[1:], strict=False)):
-        side = face.DIRECTIONS[i % 2]
-        opposite = face.DIRECTIONS[(i + 1) % 2]
+        printed = parts_for(cfg, detector, subject.photo, PHOTO_MOVES)
 
-        def record(name, frames, asked=(side,)):
-            for passive in (False, True):
-                results.setdefault((name, passive), []).append(
-                    check(cfg, frames, list(asked), passive)
-                )
+        def go(render, part, prompts):
+            return steady([render()] * 6 + [f for name in prompts for f in part[name]])[
+                :40
+            ]
 
-        genuine = clip(subject.head(), parts[i][side])
-        record("control: rendered 3D head / mask", genuine)
-        record(
-            "control: same, hair over forehead",
-            [
+        side = ("left", "right")[i % 2]
+        pair = PAIRS[i % len(PAIRS)]
+        for version, asked, recorded in (
+            ("before", (side,), ("right" if side == "left" else "left",)),
+            ("after", pair, PAIRS[(i + 5) % len(PAIRS)]),
+        ):
+            genuine = go(subject.head, parts[i], asked)
+            stranger = go(other.head, parts[i + 1], asked)
+            hair = [
                 f if (g := main_face(detector, f)) is None else covered(f, g)
                 for f in genuine
-            ],
-        )
-        record("still photo", steady([subject.flat] * 20))
-        printed = parts_for(cfg, detector, subject.photo, PHOTO_MOVES)
-        record(
-            "printed photo, tilted and rotated", clip(subject.photo(), printed[side])
-        )
-        record("replayed recording, same side asked", genuine)
-        record("replayed recording, other side asked", genuine, (opposite,))
-        # One face looks straight ahead, another one does the turn.
-        taken = genuine[:6] + clip(other.head(), parts[i + 1][side])[6:]
-        record("other face takes over mid-session", taken)
-        both = [
-            np.hstack([a[:, 160:480], b[:, 160:480]])
-            for a, b in zip(
-                genuine, clip(other.head(), parts[i + 1][side]), strict=True
-            )
-        ]
-        record("two faces", both)
-    print(f"\nLIVENESS: {len(subjects) - 1} faces, one small turn")
-    for (name, passive), outcomes in sorted(results.items()):
-        rejected = {o: outcomes.count(o) for o in sorted(set(outcomes)) if o != "pass"}
-        label = "all checks" if passive else "turn and identity only"
-        print(
-            f"{name:<38} {label:<24} passed {outcomes.count('pass'):>3}/{len(outcomes)}  {rejected}"
-        )
+            ]
+            trials = {
+                GENUINE: genuine,
+                HAIR: hair,
+                "still photo": steady([subject.flat] * 20),
+                PRINT: go(subject.photo, printed, asked),
+                REPLAY_SAME: genuine,
+                REPLAY_OTHER: go(subject.head, parts[i], recorded),
+                "other face takes over": genuine[:6] + stranger[6:],
+                "two faces": [
+                    np.hstack([a[:, 160:480], b[:, 160:480]])
+                    for a, b in zip(genuine, stranger, strict=False)
+                ],
+            }
+            for name, frames in trials.items():
+                results.setdefault((name, version), []).append(
+                    examine(cfg, frames, list(asked))
+                )
+    return results
 
 
-def live_on_real(cfg, detector, images):
-    """How often the anti-spoof models accept ordinary photographs of people."""
+def rates(results, limits):
+    """Share of attempts that pass, by row, before and after."""
+    return {
+        name: (
+            sum(map(passes_before, results[name, "before"])),
+            sum(passes_after(m, limits) for m in results[name, "after"]),
+            len(results[name, "after"]),
+        )
+        for name in ROWS
+    }
+
+
+def choose(results):
+    """Liveness limits from the tuning half: meet the targets, else miss them least."""
+    default = (
+        face_engine.MIN_LIVE,
+        face_engine.MIN_LIVE_FRAME,
+        face_engine.MIN_LIVE_MODEL,
+    )
+
+    def cost(limits):
+        table = rates(results, limits)
+        share = lambda name: table[name][1] / table[name][2]  # noqa: E731
+        missed = (
+            max(0, share(PRINT) - 0.05)
+            + max(0, share(REPLAY_OTHER) - 0.05)
+            + max(0, 1 - share(GENUINE) - 0.05)
+        )
+        return missed, sum(abs(a - b) for a, b in zip(limits, default, strict=True))
+
+    grid = [
+        (mean, frame, model)
+        for mean in (0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
+        for frame in (0.05, 0.1, 0.2, 0.3, 0.45, 0.6)
+        for model in (0.2, 0.35, 0.5, 0.65)
+    ]
+    return min(grid, key=cost)
+
+
+def live_on_real(cfg, detector, images, limits):
+    """How often ordinary photographs of people are called live."""
     nets = face_engine._engine(cfg)[4]
-    scores = []
+    each = []
     for image in images:
         frame = portrait(image)
         found = main_face(detector, frame)
         if found is not None:
-            scores.append(face_engine._live_score(nets, frame, found[:4]))
-    scores = np.array(scores)
+            each.append(face_engine._model_scores(nets, frame, found[:4]))
+    each = np.array(each)
+    mean, frame_min, model = limits
+    old = (each.mean(axis=1) >= 0.6).mean()
+    new = (
+        (each.mean(axis=1) >= max(mean, frame_min)) & (each.min(axis=1) >= model)
+    ).mean()
     print(
-        f"\nANTI-SPOOF on {len(scores)} web photos: {(scores >= face_engine.MIN_LIVE).mean():.1%} "
-        "called live (press photos, not webcam captures)"
+        f"\nANTI-SPOOF on {len(each)} web photos called live: before {old:.1%}, "
+        f"after {new:.1%} (press photos, not webcam captures)"
     )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--images", type=int, default=3000, help="LFW images to stream")
-    parser.add_argument("--faces", type=int, default=40, help="faces per attack")
+    parser.add_argument(
+        "--faces", type=int, default=20, help="faces per attack and half"
+    )
+    parser.add_argument("--cache", type=Path, help="keep downloads here between runs")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory() as directory:
+    with tempfile.TemporaryDirectory() as temporary:
+        directory = args.cache or Path(temporary)
+        directory.mkdir(parents=True, exist_ok=True)
 
-        def save(name, data):
-            path = Path(directory) / name
-            path.write_bytes(data)
-            digest = hashlib.sha256(data).hexdigest()
+        def cached(name, url):
+            path = directory / name
+            if not path.exists():
+                path.write_bytes(fetch(url))
+            return path
+
+        def model(name, url, expected):
+            path = cached(name, url)
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
             print(f"{name} sha256 {digest}")
+            if expected and digest != expected:
+                raise SystemExit(f"{name}: pinned hash does not match")
             return str(path), digest
 
         (detector_path, a), (recognizer_path, b) = (
-            save(name, fetch(ZOO.format(repo, name)))
+            model(name, ZOO.format(repo, name), ZOO_SHA256[name])
             for repo, name in (DETECTOR, RECOGNIZER)
         )
         (small, c), (wide, d) = (
-            save(name, fetch(SPOOF.format(name))) for name, _ in ANTISPOOF
+            model(name, SPOOF.format(name), digest) for name, digest in ANTISPOOF
         )
         cfg = SimpleNamespace(
             face_enabled=True,
@@ -458,17 +606,47 @@ def main():
             face_recognizer=recognizer_path,
             face_recognizer_sha256=b,
             face_antispoof=small,
-            face_antispoof_sha256=ANTISPOOF[0][1],
+            face_antispoof_sha256=c,
             face_antispoof_wide=wide,
-            face_antispoof_wide_sha256=ANTISPOOF[1][1],
+            face_antispoof_wide_sha256=d,
         )
         face_engine.initialize(cfg)
         if not face_engine.available(cfg):
             raise SystemExit("Face engine did not start (model digest?)")
         _, detector, recognizer, _, _ = face_engine._engine(cfg)
-        images = matching(detector, recognizer, lfw(args.images))
-        live_on_real(cfg, detector, images[:200])
-        attacks(cfg, detector, images, args.faces)
+        # Two halves by person: limits are chosen on one and reported on the other.
+        halves = ([], [])
+        people = {}
+        for person, data in lfw(args.images, directory):
+            halves[people.setdefault(person, len(people) % 2)].append((person, data))
+        tuning = matching(detector, recognizer, halves[0])
+        limits = choose(attempts(cfg, detector, tuning, args.faces))
+        print(
+            f"\nchosen on half A: mean {limits[0]}, frame {limits[1]}, model {limits[2]}"
+        )
+        print("\nHALF B")
+        report = matching(detector, recognizer, halves[1])
+        results = attempts(cfg, detector, report, args.faces)
+        for label, used in (
+            ("chosen", limits),
+            (
+                "defaults",
+                (
+                    face_engine.MIN_LIVE,
+                    face_engine.MIN_LIVE_FRAME,
+                    face_engine.MIN_LIVE_MODEL,
+                ),
+            ),
+        ):
+            print(f"\npassed on half B, limits {label} {used}: before / after")
+            for name, (old, new, total) in rates(results, used).items():
+                print(f"{name:<42} {old:>3}/{total}  {new:>3}/{total}")
+        for name in ROWS:
+            for version in ("before", "after"):
+                errors = [m["error"] for m in results[name, version] if "error" in m]
+                if errors:
+                    print(name, version, {e: errors.count(e) for e in set(errors)})
+        live_on_real(cfg, detector, report[:200], limits)
 
 
 if __name__ == "__main__":

@@ -23,6 +23,7 @@ from .sessions import (
     attach,
     current,
     device_label,
+    end_trust,
     now,
     require_recent,
     revoke_cli,
@@ -481,7 +482,15 @@ def status(payload: Attempt, request: Request, response: Response):
     credential = (
         f"face:{row['generation']}" if row["method"] == "face" else row["method"]
     )
-    attach(request, response, user, credential, session(request))
+    # A face never confirms anything and gives no trust.
+    attach(
+        request,
+        response,
+        user,
+        credential,
+        session(request),
+        proof="trust" if row["method"] == "email" else None,
+    )
     answer = {"status": "ready"}
     if request.state.new_device and row["method"] == "email":
         notify_sign_in(request, user)
@@ -606,6 +615,8 @@ def link(request: Request):
     except httpx.HTTPError:
         raise HTTPException(502, "Cannot end CLI access. Try again.") from None
     end_mini(state.db, user_id=user["_id"])
+    # A new factor: other browsers must prove themselves again.
+    end_trust(state.db, user["_id"], keep=request.state.device_id)
     state.db.web_links.delete_many({"subject": user["_id"]})
     state.db.web_links.insert_one(
         {"_id": digest(token), "subject": user["_id"], "expires_at": expires}
@@ -662,7 +673,11 @@ def handoff(payload: Challenge, request: Request):
     )
     hardware = method in {"passkey", "id_card"}
     # When the student really signed in; omitted if this device cannot tell.
-    proof = device.get("face_reauth") or {}
+    signed = (device.get("signed_at") or {}).get(str(user["_id"]))
+    old = device.get("face_reauth") or {}
+    # Older sessions kept one time for every method; a face one proves nothing.
+    if not signed and method != "face" and old.get("subject") == user["_id"]:
+        signed = old["at"]
     if hardware and not browser:
         raise HTTPException(403, "Start sign-in again from your application")
     request.app.state.db.web_handoffs.insert_one(
@@ -671,11 +686,7 @@ def handoff(payload: Challenge, request: Request):
             "subject": user["_id"],
             "challenge": payload.challenge,
             "method": method,
-            **(
-                {"auth_time": proof["at"]}
-                if proof.get("subject") == user["_id"]
-                else {}
-            ),
+            **({"auth_time": signed} if signed else {}),
             **(
                 {"credential_id": credential_id} if hardware or method == "face" else {}
             ),

@@ -183,8 +183,17 @@ def callback(request: Request, code: str = "", state: str = "", error: str = "")
     if full(old, user):
         return failed(request, "account_limit")
     response = RedirectResponse("/", status_code=302)
+    # Only what the student approved in Telegram or typed from a code; never a terminal QR.
+    proved = (claims.get("amr") or []) in (["tg_push"], ["otp_tg"], ["otp_email"])
     try:
-        attach(request, response, user, credential, old)
+        attach(
+            request,
+            response,
+            user,
+            credential,
+            old,
+            proof="trust" if proved else None,
+        )
     except HTTPException:
         # The session changed in another tab at this moment.
         return failed(request, "failed")

@@ -43,6 +43,8 @@ def forget_everywhere(state, user):
     """After a device or a credential is removed: Hydra cannot tell which browser it was."""
     _end(state, subject=str(user["_id"]))
     end_sessions(state.db, user["_id"])
+    # Nor may a face alone sign in anywhere until a strong sign-in there.
+    sessions.forget_known(state.db, user["_id"])
 
 
 def forget_here(request, response):
