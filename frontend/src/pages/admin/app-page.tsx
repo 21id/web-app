@@ -7,6 +7,7 @@ import { apiPath } from '../../api-admin'
 import type { CursorPage } from '../../api-admin'
 import { appHref, appTabs, fieldNames, historyNames, queueTab, specialScopes } from '../../api-admin-apps'
 import type { AppHistoryRow, AppPermission, AppPermissions, AppReports, AppTab, AppUsage, SpecialScope } from '../../api-admin-apps'
+import { AppStatistics } from '../../components/app-statistics'
 import { ReviewState } from '../../components/review-state'
 import { Button, Empty, Panel, Switch } from '../../components/ui'
 import { useConfirm } from '../../components/use-confirm'
@@ -26,7 +27,7 @@ import './app-page.css'
 
 const tabNames: Record<AppTab, [string, LucideIcon]> = {
   overview: ['Overview', LayoutDashboard], permissions: ['Permissions', KeyRound], mini: ['Mini-app and widgets', AppWindow], device: ['Screens', AppWindow], messages: ['Messages', MessageSquareText],
-  ai: ['AI', Sparkles], files: ['Files', Folder], reports: ['Reports', BellOff], users: ['Users', Users], history: ['History', HistoryIcon],
+  ai: ['AI', Sparkles], files: ['Files', Folder], reports: ['Reports', BellOff], users: ['Users', Users], statistics: ['Statistics', BarChart3], history: ['History', HistoryIcon],
 }
 const specialTexts: Record<SpecialScope, [title: string, detail: string]> = {
   'school:students:read': ['Read School 21 data of every student', 'The app can look up any student, not only the one who opened it. Only for a mini-app.'],
@@ -72,6 +73,7 @@ export function AppPage({ id, tab, student, admin }: { id: string; tab: AppTab; 
       {admin && tab === 'files' && <AppFiles id={id} account={account} />}
       {admin && tab === 'reports' && <OpenReports {...props} name={app.name} />}
       {admin && tab === 'users' && <UserNumbers {...props} />}
+      {admin && tab === 'statistics' && <AppStatistics path={`/admin/apps/${encodeURIComponent(id)}/statistics`} account={account} />}
       {admin && tab === 'history' && <AppHistory {...props} />}
     </>}</Loaded>
   </>

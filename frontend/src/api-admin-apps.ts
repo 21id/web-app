@@ -51,7 +51,7 @@ export type AppCounts = Counts & Partial<Record<typeof queueCounts[QueueKind], n
 /** The one number for app reviews: tabs, overview and queue all show this. */
 export const waitingForReview = (counts: AppCounts) => queueKinds.reduce((total, kind) => total + (counts[queueCounts[kind]] ?? 0), 0)
 
-export const appTabs = ['overview', 'permissions', 'mini', 'device', 'messages', 'ai', 'files', 'reports', 'users', 'history'] as const
+export const appTabs = ['overview', 'permissions', 'mini', 'device', 'messages', 'ai', 'files', 'reports', 'users', 'statistics', 'history'] as const
 export type AppTab = typeof appTabs[number]
 export const appHref = (id: string, tab: AppTab = 'overview') => `/admin/apps/${encodeURIComponent(id)}${tab === 'overview' ? '' : `?tab=${tab}`}`
 

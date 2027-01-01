@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, ConfigDict
 from pymongo.errors import DuplicateKeyError
 
-from . import security_events
+from . import app_visits, security_events
 from .apps import (
     Application,
     active_domains,
@@ -589,6 +589,17 @@ def history(db, subject, *, hidden=""):
         key=lambda e: e["granted_at"] or datetime.min.replace(tzinfo=UTC), reverse=True
     )
     return entries
+
+
+@router.get("/apps/{key}/statistics", response_model=app_visits.Statistics)
+def statistics(
+    key: UUID,
+    request: Request,
+    days: app_visits.Period = app_visits.Period.month,
+):
+    """Visits for the owner and managers: totals, no small numbers of students."""
+    row = own(request, key)
+    return app_visits.statistics(request.app.state.db, row["_id"], days, exact=False)
 
 
 @router.get("/apps/{key}/overview")

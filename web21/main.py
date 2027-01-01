@@ -32,6 +32,7 @@ from . import (
     app_logins,
     app_mail,
     app_notifications,
+    app_visits,
     campuses_public,
     card_registry,
     communities,
@@ -192,6 +193,7 @@ async def lifespan(app: FastAPI):
         deletion = asyncio.create_task(account_deletion.deletion_loop(state, stopped))
         disowning = asyncio.create_task(disown.loop(state, stopped))
         mailing = asyncio.create_task(app_mail.loop(state, stopped))
+        sign_ins = asyncio.create_task(app_visits.sign_in_loop(state, stopped))
         try:
             yield
         finally:
@@ -201,6 +203,7 @@ async def lifespan(app: FastAPI):
             await deletion
             await disowning
             await mailing
+            await sign_ins
             await ai.close(state)
             if reconciliation is not None:
                 await reconciliation

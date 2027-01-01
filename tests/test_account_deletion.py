@@ -35,6 +35,7 @@ from web21 import (
     room_identity,
 )
 from web21.account_deletion import INVENTORY, run_job, subject_hash
+from web21.app_visits import pseudonym
 from web21.cards import indexes
 from web21.keys import derive
 from web21.main import app
@@ -557,6 +558,14 @@ def seed(state, uid, other):
         "moderated_quotas": [{"_id": f"a:2026-01-01:{uid}", "count": 1}],
         # Erased with the message of the student that carries it.
         "message_images": [{"_id": "mm-own", "app_id": "a", "data": b"jpeg"}],
+        "app_visit_days": [{"_id": "mine:2026-01-01", "app_id": "mine"}],
+        "app_visit_students": [
+            {
+                "_id": "theirs:me",
+                "app_id": "theirs",
+                "student": pseudonym(state.settings, uid),
+            }
+        ],
         "app_message_stats": [{"_id": "mine:2026-01-01", "app_id": "mine"}],
         "ai_totals": [{"_id": "app:mine:2026-01", "app_id": "mine", "spent": 1}],
         "invitation_requests": [
