@@ -28,6 +28,12 @@ const press = async (text: string) => {
   await act(async () => { target!.click() })
   await settle()
 }
+/** The slider over a running app. A mouse click or tap has a count, Enter and Space have none. */
+const knob = async (detail: number) => {
+  const target = sheet()!.querySelector<HTMLButtonElement>('button.knob')!
+  await act(async () => { target.dispatchEvent(new MouseEvent('click', { bubbles: true, detail })) })
+  await settle()
+}
 const send = async (data: unknown, from = origin) => {
   await act(async () => { window.dispatchEvent(new MessageEvent('message', { data, origin: from, source: frame().contentWindow })) })
   await settle()
@@ -96,10 +102,14 @@ describe('an app that opens without sign-in', () => {
     expect(sheet()?.textContent).toContain('Your nickname, campus and wave')
     expect(frame()).toBe(running)
     // A press meant for the app does nothing at first.
-    await press('Allow and sign in')
+    await knob(0)
     expect(calls.some(call => call.path.endsWith('/consent'))).toBe(false)
     await settle(650)
-    await press('Allow and sign in')
+    // No button agrees with one press, and a tap on the slider is not a slide.
+    expect([...sheet()!.querySelectorAll('button')].map(node => node.textContent)).toEqual(['', 'Cancel'])
+    await knob(1)
+    expect(calls.some(call => call.path.endsWith('/consent'))).toBe(false)
+    await knob(0)
     expect(calls.find(call => call.path.endsWith('/consent'))?.body).toEqual({ scopes: ['email'], asked: ['email'] })
     expect(post).toHaveBeenLastCalledWith({ type: '21id:signed-in', id: 's1', data: 'signed' }, origin)
     expect(sheet()).toBeNull()

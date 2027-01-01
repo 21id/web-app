@@ -146,7 +146,6 @@ const rows: [string, string, string, string][] = [
   ['This domain cannot be used.', 'Этот домен нельзя использовать.', 'Bu domendan foydalanib boʻlmaydi.', 'Ин доменро истифода бурдан мумкин нест.'],
   ['An app can hold 5 short names. Reuse one of them.', 'Приложение может занимать не больше 5 коротких имён. Используйте одно из прежних.', 'Ilova koʻpi bilan 5 ta qisqa nom ola oladi. Oldingilaridan birini ishlating.', 'Барнома на зиёда аз 5 номи кӯтоҳ дошта метавонад. Яке аз пештараро истифода баред.'],
   ['The app is waiting for review and cannot be changed.', 'Приложение на проверке, изменить его нельзя.', 'Ilova tekshiruvda, oʻzgartirib boʻlmaydi.', 'Барнома дар санҷиш аст, тағйир додан мумкин нест.'],
-  ['Allow and sign in', 'Разрешить и войти', 'Ruxsat berib kirish', 'Иҷозат диҳед ва ворид шавед'],
   ['{name} says:', 'Сообщение от {name}:', '{name} xabari:', 'Паём аз {name}:'],
   ['Every app you sign in to', 'Каждое приложение, в которое вы входите', 'Siz kirgan har bir ilova', 'Ҳар барномае, ки ба он ворид мешавед'],
   ['Your nickname, campus and wave', 'Ваш ник, кампус и волна', 'Nikingiz, kampusingiz va oqimingiz', 'Лақаб, кампус ва мавҷи шумо'],

@@ -9,7 +9,8 @@ import { AppGlyph, useAppColour } from './glyph'
 export interface ConsentAccount { nickname: string; name?: string; surname?: string; photo_url?: string }
 
 /** The portal's copy of the OAuth consent screen: nothing is granted until the student slides
-    or presses Allow, and optional permissions start unchecked. */
+    or presses Allow, and optional permissions start unchecked. Over a running app there is the
+    slider only, which an app cannot make a student tap by accident. */
 export function Consent({ app, account, host, scopes, busy, error, action, needed, signIn, held, agree, cancel }: {
   app: MiniApp; account: ConsentAccount; host: string; scopes: MiniScope[]; busy: boolean; error: string
   /** Text of the main button when something else than opening the app follows. */
@@ -92,11 +93,12 @@ export function Consent({ app, account, host, scopes, busy, error, action, neede
     {/* Stays at the bottom while the permissions scroll under it. */}
     <div className="consent-foot">
       <ErrorMessage>{t(error)}</ErrorMessage>
-      <SlideConfirm label={t('Authorize as {login}', { login: account.nickname })} disabled={busy || held} onConfirm={allow}>
+      <SlideConfirm label={t('Authorize as {login}', { login: account.nickname })} disabled={busy || held} slideOnly={Boolean(signIn)} onConfirm={allow}>
         {t('Slide to authorize as')} <b>{account.nickname}</b>
       </SlideConfirm>
       <div className="mini-consent-actions">
-        <Button variant="primary" disabled={busy || held} onClick={allow}>{busy ? t('Please wait…') : action ?? t('Allow and open')}</Button>
+        {signIn ? busy && <p role="status">{t('Please wait…')}</p>
+          : <Button variant="primary" disabled={busy || held} onClick={allow}>{busy ? t('Please wait…') : action ?? t('Allow and open')}</Button>}
         <Button variant="danger" onClick={cancel}>{t('Cancel')}</Button>
       </div>
     </div>

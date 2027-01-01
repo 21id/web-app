@@ -387,7 +387,7 @@ export function MiniWindow({ app, viewer, enter, close, from, closing, closed }:
       {asking && phase.kind === 'running' && <div className="mini-sheet" role="dialog" aria-modal aria-label={`${t('Sign in to')} ${app.name}`}>
         <div className="mini-sheet-body" ref={sheetBox} tabIndex={-1}>
           {viewer && asking.scopes ? <Consent key={`${asking.id} ${asking.scopes.map(scope => scope.id).join()}`} app={app} account={viewer.student} host={host} scopes={asking.scopes}
-            busy={busy} held={!armed} error={consentError} action={t('Allow and sign in')} signIn={asking} agree={chosen => { void signIn(chosen) }} cancel={decline} />
+            busy={busy} held={!armed} error={consentError} signIn={asking} agree={chosen => { void signIn(chosen) }} cancel={decline} />
             : <section className="mini-consent">
               <h2>{t('Sign in to')} <span className="accent">{app.name}</span></h2>
               {asking.reason && <p className="consent-words"><small>{t('{name} says:', { name: app.name })}</small><q>{asking.reason}</q></p>}
