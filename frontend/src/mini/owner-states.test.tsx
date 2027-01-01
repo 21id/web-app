@@ -123,3 +123,16 @@ describe('own domains of a hosted app', () => {
     expect(field('Domain').value).toBe('')
   })
 })
+
+it('shows a developer what AI used, only when the app asks for it', async () => {
+  routes['GET /apps/a1/ai'] = {
+    enabled: false, budget_usd: 5, student_day: 20, models: ['21id-fast'], available: true, declared: true, own: { budget_usd: null, student_day: null },
+    usage: { month: '2027-01', spent_usd: 1.25, requests: 40, input_tokens: 9, output_tokens: 8 }, days: [],
+  }
+  await open()
+  expect(sent('GET', '/apps/a1/ai')).toHaveLength(0)
+  await show(null)
+  await open(settings({ scopes: ['openid', 'ai:use'], scope_reasons: { 'ai:use': 'To explain errors' } }))
+  await shows('$1.25 of $5.00')
+  expect(page()).toContain('An administrator turned AI off for this app.')
+})

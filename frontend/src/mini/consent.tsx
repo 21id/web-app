@@ -10,12 +10,16 @@ export interface ConsentAccount { nickname: string; name?: string; surname?: str
 
 /** The portal's copy of the OAuth consent screen: nothing is granted until the student slides
     or presses Allow, and optional permissions start unchecked. */
-export function Consent({ app, account, host, scopes, busy, error, action, needed, agree, cancel }: {
+export function Consent({ app, account, host, scopes, busy, error, action, needed, signIn, held, agree, cancel }: {
   app: MiniApp; account: ConsentAccount; host: string; scopes: MiniScope[]; busy: boolean; error: string
   /** Text of the main button when something else than opening the app follows. */
   action?: string
   /** For a widget: the permissions it uses itself. They come first, apart from the rest of the app. */
   needed?: string[]
+  /** The app is open and asked for the student: what every app gets is listed too, and its own words. */
+  signIn?: { reason: string }
+  /** Not yet: nothing can be agreed to. */
+  held?: boolean
   agree: (chosen: string[]) => void; cancel: () => void
 }) {
   const t = useT()
@@ -59,6 +63,7 @@ export function Consent({ app, account, host, scopes, busy, error, action, neede
       ? <p className="consent-trust warn"><ShieldAlert size={16} aria-hidden />{t('Test app, not reviewed')}</p>
       : <p className="consent-trust"><ShieldCheck size={16} aria-hidden />{t('Reviewed by 21ID')}</p>}
     {app.description && <p className="consent-about">{app.description}</p>}
+    {signIn?.reason && <p className="consent-words"><small>{t('{name} says:', { name: app.name })}</small><q>{signIn.reason}</q></p>}
     <p className="consent-intro">{t('By continuing, 21ID will provide access to the data below to website')} <b>{host}</b></p>
     <div className="consent-box">
       <h3><UserRound size={18} aria-hidden />{t('21ID account data')}</h3>
@@ -70,6 +75,9 @@ export function Consent({ app, account, host, scopes, busy, error, action, neede
           t('Your answer also applies when you open the app.'),
         ].filter(Boolean).join(' '))}
       </> : <>
+      {signIn && <div className="consent-required" role="group" aria-label={t('Every app you sign in to')}>
+        <ul><li><Check size={16} strokeWidth={2.5} aria-hidden /><span><strong className="scope-title">{t('Your nickname, campus and wave')}</strong></span></li></ul>
+      </div>}
       {locked.length > 0 && <div className="consent-required" role="group" aria-label={t('Comes with the app')}>
         <h4>{t('Comes with the app')}</h4>
         <ul>{locked.map(scope => <li key={scope.id}><Check size={16} strokeWidth={2.5} aria-hidden />{detail(scope)}</li>)}</ul>
@@ -84,11 +92,11 @@ export function Consent({ app, account, host, scopes, busy, error, action, neede
     {/* Stays at the bottom while the permissions scroll under it. */}
     <div className="consent-foot">
       <ErrorMessage>{t(error)}</ErrorMessage>
-      <SlideConfirm label={t('Authorize as {login}', { login: account.nickname })} disabled={busy} onConfirm={allow}>
+      <SlideConfirm label={t('Authorize as {login}', { login: account.nickname })} disabled={busy || held} onConfirm={allow}>
         {t('Slide to authorize as')} <b>{account.nickname}</b>
       </SlideConfirm>
       <div className="mini-consent-actions">
-        <Button variant="primary" disabled={busy} onClick={allow}>{busy ? t('Please wait…') : action ?? t('Allow and open')}</Button>
+        <Button variant="primary" disabled={busy || held} onClick={allow}>{busy ? t('Please wait…') : action ?? t('Allow and open')}</Button>
         <Button variant="danger" onClick={cancel}>{t('Cancel')}</Button>
       </div>
     </div>

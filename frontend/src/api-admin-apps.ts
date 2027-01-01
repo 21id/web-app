@@ -51,7 +51,7 @@ export type AppCounts = Counts & Partial<Record<typeof queueCounts[QueueKind], n
 /** The one number for app reviews: tabs, overview and queue all show this. */
 export const waitingForReview = (counts: AppCounts) => queueKinds.reduce((total, kind) => total + (counts[queueCounts[kind]] ?? 0), 0)
 
-export const appTabs = ['overview', 'permissions', 'mini', 'messages', 'reports', 'users', 'history'] as const
+export const appTabs = ['overview', 'permissions', 'mini', 'messages', 'ai', 'reports', 'users', 'history'] as const
 export type AppTab = typeof appTabs[number]
 export const appHref = (id: string, tab: AppTab = 'overview') => `/admin/apps/${encodeURIComponent(id)}${tab === 'overview' ? '' : `?tab=${tab}`}`
 
@@ -131,6 +131,7 @@ export const fieldNames: Record<string, string> = {
   device_flow: 'Device sign-in', hosting: 'Hosting requested', subdomain: 'Subdomain', source: 'Where it runs', slug: 'Short name (slug)', optional_scopes: 'Permissions students can refuse',
   special_scopes: 'Special permissions', hidden: 'Hidden', hidden_reason: 'Why it is hidden', position: 'Place in the catalogue', directory_hidden: 'Hidden from the app directory', managers: 'Manager',
   text: 'Message text', fields: 'Fields', titles: 'Name in each language', descriptions: 'Description in each language', sensitive: 'Sensitive', title: 'Title', entry: 'Page file', sizes: 'Sizes',
+  enabled: 'AI allowed', budget_usd: 'US dollars a month', student_day: 'Requests per student a day', models: 'Models',
   refresh_seconds: 'Updates every, seconds', data: 'Data comes from', open: 'Opens the page', key: 'Short name (slug)',
 }
 
@@ -141,7 +142,7 @@ export const historyNames: Record<string, string> = {
   'app.reviewed': 'Marked as security reviewed', 'app.unreviewed': 'Security review mark removed', 'app.directory': 'Place in the app directory changed',
   'web_apps.add_manager': 'Manager added', 'web_apps.remove_manager': 'Manager removed',
   'mini_app.submit': 'Mini-app sent for review', 'mini_app.approve': 'Mini-app approved', 'mini_app.reject': 'Mini-app rejected', 'mini_app.change': 'Mini-app hidden, shown or moved',
-  'mini_app.special_scopes': 'Special permissions changed', 'mini_app.reports.resolve': 'Reports resolved',
+  'app.ai': 'AI limits changed', 'mini_app.special_scopes': 'Special permissions changed', 'mini_app.reports.resolve': 'Reports resolved',
   'app_action.submit': 'Action sent for review', 'app_action.approve': 'Action approved', 'app_action.reject': 'Action rejected or withdrawn',
   'widget.submit': 'Widget sent for review', 'widget.approve': 'Widget approved', 'widget.reject': 'Widget rejected', 'widget.hide': 'Widget hidden', 'widget.show': 'Widget shown again',
   'app_notice.submit': 'Message text sent for review', 'app_notice.create': 'Message text written by an administrator', 'app_notice.approve': 'Message text approved',

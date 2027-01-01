@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AppWindow, BarChart3, BellOff, History as HistoryIcon, KeyRound, LayoutDashboard, MessageSquareText, Users } from 'lucide-react'
+import { AppWindow, BarChart3, BellOff, History as HistoryIcon, KeyRound, LayoutDashboard, MessageSquareText, Sparkles, Users } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { api, type Method } from '../../api'
 import type { Student } from '../../api'
@@ -12,6 +12,7 @@ import { Button, Empty, Panel, Switch } from '../../components/ui'
 import { useConfirm } from '../../components/use-confirm'
 import { useLocale, useT } from '../../i18n'
 import { MiniReview } from '../../mini/admin'
+import { AppAi } from './ai'
 import { ActionReview, AppChanges, EditRequest, Permissions, readable, ReviewActions } from './apps'
 import type { ManagedApp } from './apps'
 import { Managers } from './managers'
@@ -22,7 +23,7 @@ import './app-page.css'
 
 const tabNames: Record<AppTab, [string, LucideIcon]> = {
   overview: ['Overview', LayoutDashboard], permissions: ['Permissions', KeyRound], mini: ['Mini-app and widgets', AppWindow], messages: ['Messages', MessageSquareText],
-  reports: ['Reports', BellOff], users: ['Users', Users], history: ['History', HistoryIcon],
+  ai: ['AI', Sparkles], reports: ['Reports', BellOff], users: ['Users', Users], history: ['History', HistoryIcon],
 }
 const specialTexts: Record<SpecialScope, [title: string, detail: string]> = {
   'school:students:read': ['Read School 21 data of every student', 'The app can look up any student, not only the one who opened it. Only for a mini-app.'],
@@ -53,6 +54,7 @@ export function AppPage({ id, tab, student, admin }: { id: string; tab: AppTab; 
       {admin && tab === 'permissions' && <><PermissionTable {...props} name={app.name} /><h3>{t('Actions this app offers to other apps')}</h3><ActionReview account={account} app={id} done={done} /></>}
       {admin && tab === 'mini' && <><MiniReview account={account} app={id} done={done} /><h3>{t('Widgets')}</h3><WidgetReview account={account} app={id} done={done} /></>}
       {admin && tab === 'messages' && <><MessageUse {...props} /><AppTemplates account={account} app={id} approved={app.status === 'approved'} done={done} /></>}
+      {admin && tab === 'ai' && <AppAi id={id} account={account} name={app.name} />}
       {admin && tab === 'reports' && <OpenReports {...props} name={app.name} />}
       {admin && tab === 'users' && <UserNumbers {...props} />}
       {admin && tab === 'history' && <AppHistory {...props} />}
