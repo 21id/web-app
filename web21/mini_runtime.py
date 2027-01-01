@@ -516,13 +516,12 @@ class Logtime(Strict):
 
 def me(ctx, params):
     claims = mini_apps.claims_of(ctx.state.db, ctx.user, ctx.scopes)
-    # Never at a shared screen: administration is not offered there.
+    if ctx.shared:
+        # A shared screen's token. The app refuses it without the screen's signature,
+        # and administration is not offered there.
+        claims["screen"] = True
     # Only an app an administrator marked learns it.
-    if (
-        not ctx.shared
-        and ctx.app.get("admin_role")
-        and global_role(ctx.state, ctx.user["_id"])
-    ):
+    elif ctx.app.get("admin_role") and global_role(ctx.state, ctx.user["_id"]):
         claims["global_admin"] = True
     return claims
 
