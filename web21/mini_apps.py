@@ -21,7 +21,7 @@ from pydantic import (
 from pymongo.errors import DuplicateKeyError
 
 from . import api_schemas as shape
-from . import compatibility, developers, mini_launch, sync_clients
+from . import app_visits, compatibility, developers, mini_launch, sync_clients
 from .administration import global_role, revision
 from .apps import Application, https_url, in_zone
 from .developers import Problem
@@ -896,6 +896,9 @@ def launch(key: UUID, request: Request, payload: Launch | None = None):
     grant = state.db.mini_consents.find_one(
         {"app_id": row["_id"], "user_id": user["_id"]}
     )
+    if (later and not asked) or agreed(row, grant):
+        if mode == "listed":
+            app_visits.record(state, row, user["_id"])
     if later and not asked:
         # Nothing about the student: the app learns nothing until they agree.
         known = agreed(row, grant)

@@ -30,7 +30,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from pymongo import MongoClient, ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
-from . import app_files, face, mini_apps, mini_hosting, onboarding, security_events
+from . import (
+    app_files,
+    app_visits,
+    face,
+    mini_apps,
+    mini_hosting,
+    onboarding,
+    security_events,
+)
 from .administration import audit, global_role, operator, problem
 from .issuance import DAILY_ORDERS, LATE_PAYMENT
 from .mini_state import end_mini
@@ -311,6 +319,11 @@ INVENTORY = {
     # No account id: erased with the message that carries it.
     "message_images": entry("delete", "Pictures of app messages; 30 days", "student"),
     "app_message_stats": entry("delete", "Daily message counts of owned apps"),
+    "app_visit_days": entry("delete", "Daily visit totals of owned apps, no student"),
+    # No account id: the row is found by the keyed hash, see `erase_records`.
+    "app_visit_students": entry(
+        "delete", "Last visit per app under a keyed hash; 35 days"
+    ),
     "invitation_requests": entry(
         "delete",
         "Invitations an administrator asked to resend",
@@ -1349,6 +1362,8 @@ APP_DATA = (
     "moderated_messages",
     "message_images",
     "app_message_stats",
+    "app_visit_days",
+    "app_visit_students",
     "ai_usage",
     "ai_totals",
     "ai_days",
@@ -1644,6 +1659,9 @@ def erase_records(state, job, target):
     db.web_devices.update_many({member: {"$exists": True}}, {"$unset": {member: ""}})
     db.web_devices.delete_many({"members": {}})
     forget_known(db, uid)
+    db.app_visit_students.delete_many(
+        {"student": app_visits.pseudonym(state.settings, uid)}
+    )
     # Last: it replaces the ids that the queries above search for.
     scrub_names(db, job, target)
 

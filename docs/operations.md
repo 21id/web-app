@@ -25,6 +25,7 @@ Give the portal rights on named collections, not on `web_*`. The bot and auth-ap
 | Read, write, and `createIndex` | `web_widgets`, `web_widget_data` (expires after 24 hours), `web_dashboards`, `web_welcomes` |
 | `find`, `insert`, `update`, `remove` | `web_community_groups` |
 | Read, write, and `createIndex` | `app_message_stats` (daily message counts per app, expires after 180 days) |
+| Read, write, and `createIndex` | `app_visit_days` (daily visit totals per app, kept 400 days), `app_visit_students` (a keyed hash and the last visit per app, 35 days) |
 | Read, write, and `createIndex` | `ai_usage` (expires after 90 days), `ai_days`, `ai_totals` |
 | `find`, `insert`, `update` | `ai_settings` |
 | `find`, `insert`, `update` | `web_school_tribe_memberships`, `community_suggestions` |
