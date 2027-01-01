@@ -10,6 +10,7 @@ import { ReviewState } from '../components/review-state'
 import { ImageUpload } from '../components/image-upload'
 import { AppNotificationSettings } from './app-notification-settings'
 import { appHref, appsRoute } from './apps-route'
+import { AppStatistics } from '../components/app-statistics'
 import { AppActions } from './developer-actions'
 import { ApplicationForm } from './developer-form'
 import { ApiKeys, ClientSecrets } from './developer-keys'
@@ -208,12 +209,13 @@ export function Applications({ apps, path, search = globalThis.location?.search 
     {back}
     <Heading title={app.name} subtitle={app.description} action={<Status status={app.status} />} />
     <nav className="section-nav" aria-label={app.name}>
-      {([['overview', 'Overview'], ['mini', 'Mini-app']] as const).map(([key, title]) =>
+      {([['overview', 'Overview'], ['mini', 'Mini-app'], ['statistics', 'Statistics']] as const).map(([key, title]) =>
         <a key={key} href={appHref(app.id, key)} aria-current={key === tab ? 'page' : undefined}>{t(title)}</a>)}
     </nav>
     <div className="settings-sections">
       <StatusNotice app={app} />
       {tab === 'overview' ? <AppOverview key={app.id} app={app} {...props} />
+        : tab === 'statistics' ? <AppStatistics key={app.id} path={`/apps/${encodeURIComponent(app.id)}/statistics`} account={props.account} />
         : inactive(app) && !app.mini ? <Panel><Empty icon={AppWindow} title={t('This app has no mini-app')}>{t('One can be added only to an active app.')}</Empty></Panel>
           : <MiniOwner key={app.id} id={app.id} account={props.account} />}
     </div>
