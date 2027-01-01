@@ -74,6 +74,13 @@ _ROWS = {
         "Telefonda Face ID bilan roʻyxatdan oʻting. Keyin shu kod sizni bu yerda kiritadi.",
         "Дар телефон бо Face ID ба қайд гиред. Баъд ҳамин код шуморо дар ин ҷо ворид мекунад.",
     ),
+    "guest_code": (
+        "Guest code: {code}",
+        "Код для гостя: {code}",
+        "Mehmon kodi: {code}",
+        "Mehmon kodi: {code}",
+        "Рамзи меҳмон: {code}",
+    ),
     "claimed": (
         "Finish on your phone.",
         "Закончите на телефоне.",

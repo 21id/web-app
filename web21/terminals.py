@@ -18,7 +18,6 @@ import time
 from datetime import timedelta
 from typing import Literal
 from uuid import uuid4
-from zoneinfo import ZoneInfo
 
 import cv2
 import numpy as np
@@ -30,15 +29,16 @@ from pymongo import ReturnDocument
 from redis.exceptions import RedisError
 
 from . import (
-    campuses_public,
     device_apps,
     device_views,
     face,
     mini_apps,
     mini_runtime,
+    presence,
     security_events,
 )
 from .administration import global_role, operator
+from .campus_time import campus_zone
 from .client_ip import client_ip
 from .developers import Problem
 from .device_text import LANGS, text
@@ -73,53 +73,14 @@ MAX_IMAGE = 2 * 1024 * 1024
 MAX_IMAGES = 8
 MAX_PIXELS = 4096 * 4096
 BACKGROUNDS = {"dark": (22, 22, 22), "light": (245, 246, 245)}
-CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ"
 # What an app may learn about somebody signed in at a shared screen: reading, no more.
 SHARED_SCOPES = frozenset({"openid", "profile", "s21:campus"})
-
-# Zones of the campuses by slug; a campus of Russia not listed here is on Moscow time.
-ZONES = {
-    "tashkent": "Asia/Tashkent",
-    "samarkand": "Asia/Samarkand",
-    "anadyr": "Asia/Anadyr",
-    "chelyabinsk": "Asia/Yekaterinburg",
-    "izhevsk": "Europe/Samara",
-    "kemerovo": "Asia/Novokuznetsk",
-    "khabarovsk": "Asia/Vladivostok",
-    "magadan": "Asia/Magadan",
-    "novosibirsk": "Asia/Novosibirsk",
-    "novy-urengoy": "Asia/Yekaterinburg",
-    "omsk": "Asia/Omsk",
-    "perm": "Asia/Yekaterinburg",
-    "petropavlovsk-kamchatsky": "Asia/Kamchatka",
-    "saratov": "Europe/Saratov",
-    "surgut": "Asia/Yekaterinburg",
-    "ufa": "Asia/Yekaterinburg",
-    "ulan-ude": "Asia/Irkutsk",
-    "vladivostok": "Asia/Vladivostok",
-    "yakutsk": "Asia/Yakutsk",
-    "yekaterinburg-urfu": "Asia/Yekaterinburg",
-    "yuzhno-sakhalinsk": "Asia/Sakhalin",
-    "minsk": "Europe/Minsk",
-    "bishkek": "Asia/Bishkek",
-    "dushanbe": "Asia/Dushanbe",
-    "beijing-tsinghua": "Asia/Shanghai",
-}
 
 
 def campus_offset(campus):
     """Seconds from UTC at the campus now; None for a campus we do not know."""
-    wanted = (campus or "").strip().casefold()
-    for row in campuses_public.STATIC:
-        names = (row["slug"], row["code"], row["school21_name"], row["city"]["en"])
-        if wanted and any(name and name.casefold() == wanted for name in names):
-            zone = ZONES.get(row["slug"])
-            if not zone and row["country"] in ("Russia", None):
-                zone = "Europe/Moscow"
-            if not zone:
-                return None
-            return int(now().astimezone(ZoneInfo(zone)).utcoffset().total_seconds())
-    return None
+    zone = campus_zone(campus)
+    return int(now().astimezone(zone).utcoffset().total_seconds()) if zone else None
 
 
 async def indexes(db):
@@ -198,7 +159,7 @@ def pair(payload: Pair, request: Request):
     state = request.app.state
     limited_address(state, "terminal-pair", client_ip(request), 3)
     secret = secrets.token_urlsafe(32)
-    code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(8))
+    code = "".join(secrets.choice(presence.ALPHABET) for _ in range(8))
     state.db.terminal_pairings.insert_one(
         {
             "_id": digest(secret),
@@ -551,7 +512,7 @@ def qr_view(db, terminal, screen, lang):
     record = db.terminal_logins.find_one(
         {"_id": screen.get("login"), "expires_at": {"$gt": now()}}
     )
-    if not record:
+    if not record or "link" not in screen:
         return card(
             [centred(text(lang, "code_expired"))], [back_button(lang)], centre=True
         )
@@ -562,6 +523,10 @@ def qr_view(db, terminal, screen, lang):
             [back_button(lang)],
             centre=True,
         )
+    if not presence.is_live(record, screen.get("guest", "")):
+        # Used or nearly over: a fresh one, and a QR with it.
+        screen["guest"] = presence.mint(db, record["_id"])
+        screen["qr"] = qr_image(db, terminal, f"{screen['link']}.{screen['guest']}")
     return card(
         [
             centred(text(lang, "scan_title"), size="medium", weight="bolder"),
@@ -576,6 +541,12 @@ def qr_view(db, terminal, screen, lang):
                 text(lang, "register_text" if register else "scan_text"),
                 size="small",
                 isSubtle=True,
+            ),
+            centred(
+                text(lang, "guest_code", code=presence.spoken(screen["guest"])),
+                size="small",
+                weight="bolder",
+                spacing="small",
             ),
         ],
         [back_button(lang)],
@@ -722,8 +693,9 @@ def start_login(state, terminal, screen, method, intent="signin"):
     }
     screen.update(name=method, login=record["_id"])
     if method == "qr":
-        url = f"{state.settings.portal_origin}/terminal-login#{code}"
-        screen["qr"] = qr_image(db, terminal, url)
+        # Kept to draw the QR again with the next guest code; no secret beyond the
+        # picture itself, and forgotten when the screen leaves this page.
+        screen["link"] = f"{state.settings.portal_origin}/terminal-login#{code}"
     else:
         result = face.check_terminal_face(state, terminal, [])
         record["prompt"] = result["next_prompt"]
@@ -1330,6 +1302,8 @@ def view(
     if name not in ("qr", "face") and screen.pop("login", None):
         db.terminal_logins.delete_many({"terminal": terminal["_id"]})
         forget_frames(state, terminal)
+        for key in ("link", "guest", "qr"):
+            screen.pop(key, None)
     if (screen["name"], screen.get("app"), screen.get("view")) != before or not (
         screen.get("id")
     ):
@@ -1361,14 +1335,16 @@ def view(
 
 
 class Code(Strict):
-    code: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+    """The part of the QR after `#`; what follows the dot is for guests, not for us."""
+
+    code: str = Field(pattern=r"^[A-Za-z0-9_-]{43}(?:\.[2-9A-Z]{8})?$")
 
 
 def claim(request, payload):
     """The first account that opens a code keeps it: nobody else can use it."""
     db = request.app.state.db
     user = current(request)[2]
-    key = digest(payload.code)
+    key = digest(payload.code.partition(".")[0])
     record = db.terminal_logins.find_one({"_id": key, "expires_at": {"$gt": now()}})
     if not record:
         raise problem(410, "qr_expired", "This sign-in code has expired.")

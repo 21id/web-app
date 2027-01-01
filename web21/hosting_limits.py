@@ -1,5 +1,6 @@
 """What an administrator gives one app on the app host: database size, containers, a
-reserved place, and whether it learns who administers 21ID."""
+reserved place, whether it learns who administers 21ID, and whether it may send
+invitations by mail."""
 
 from uuid import UUID
 
@@ -22,6 +23,7 @@ class Limits(BaseModel):
     containers: int | None = Field(None, ge=1, le=5)
     reserved: bool = False
     global_admin: bool = False
+    mail: bool = False
 
 
 def view(row):
@@ -32,6 +34,7 @@ def view(row):
         "containers": stored.get("containers"),
         "reserved": stored.get("reserved", False),
         "global_admin": row.get("admin_role", False),
+        "mail": row.get("mail_allowed", False),
     }
 
 
@@ -54,8 +57,9 @@ def save(key: UUID, payload: Limits, request: Request):
     require_recent(request)
     row = app_row(state.db, key)
     changes = {
-        "hosting_limits": payload.model_dump(exclude={"global_admin"}),
+        "hosting_limits": payload.model_dump(exclude={"global_admin", "mail"}),
         "admin_role": payload.global_admin,
+        "mail_allowed": payload.mail,
     }
     state.db.web_apps.update_one({"_id": row["_id"]}, {"$set": changes})
     audit(

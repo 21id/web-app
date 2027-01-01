@@ -24,6 +24,7 @@ import pytest
 from bson import ObjectId
 from fastapi.testclient import TestClient
 from pymongo import MongoClient
+from pymongo.errors import OperationFailure
 from redis import Redis
 
 from web21 import (
@@ -407,6 +408,15 @@ def seed(state, uid, other):
         "app_file_apps": [{"_id": "theirs", "bytes": 2, "count": 2}],
         "app_file_retired": [{"_id": "gone", "delete_at": t}],
         "ai_usage": [{"app_id": "theirs", "user_id": uid, "model": "21id-fast"}],
+        "app_mail_invites": [
+            {"_id": "m1", "app_id": "theirs", "inviter_id": uid, "email": "x@y.zz"},
+            {"_id": "m2", "app_id": "theirs", "recipient_id": uid},
+        ],
+        "app_mail_queue": [
+            {"_id": "m1:1", "app_id": "theirs", "inviter_id": uid, "title": "T"},
+            {"_id": "m2:1", "app_id": "theirs", "recipient_id": uid},
+        ],
+        "app_mail_blocks": [{"_id": "00ff"}],
         "ai_days": [{"_id": f"theirs:{uid}:2026-01-01", "user_id": uid, "count": 1}],
         "ai_settings": [{"_id": "ai", "cap_usd": 50}],
         "security_settings": [{"_id": "security", "screen_face_alone": False}],
@@ -1139,3 +1149,63 @@ def test_a_suspension_never_erases_the_app(state, student, host):
     due(state)
     assert not state.db.retired_apps.count_documents({})
     assert not [c for c in host.calls if c[0] == "DELETE"]
+
+
+class NoMailRights:
+    """The database while the role lacks the collections of app mail."""
+
+    def __init__(self, db):
+        self.db = db
+
+    def __getitem__(self, name):
+        if not name.startswith("app_mail"):
+            return self.db[name]
+
+        class Denied:
+            def __getattr__(self, _):
+                def refuse(*args, **kwargs):
+                    raise OperationFailure("not authorized", 13)
+
+                return refuse
+
+        return Denied()
+
+    def __getattr__(self, name):
+        if name.startswith("app_mail"):
+            return self[name]
+        return getattr(self.db, name)
+
+
+def test_a_deletion_ends_without_rights_on_mail_and_returns_to_it(
+    state, student, caplog
+):
+    uid, db = student.id, state.db
+    db.web_apps.insert_one({"_id": "own", "owner": uid, "name": "A", "status": "draft"})
+    db.app_mail_invites.insert_many(
+        [
+            {"_id": "1", "app_id": "theirs", "inviter_id": uid, "email": "x@y.zz"},
+            {"_id": "2", "app_id": "own", "inviter_id": ObjectId(), "email": "x@y.zz"},
+            {"_id": "3", "app_id": "theirs", "inviter_id": ObjectId()},
+        ]
+    )
+    db.app_mail_queue.insert_one(
+        {"_id": "1:1", "app_id": "theirs", "recipient_id": uid}
+    )
+    assert ask(student.browser).status_code == 201
+    job = db.account_deletions.find_one()["_id"]
+    state.db = NoMailRights(db)
+    finish(state, job)
+    bot_done(state, job)
+    row = db.account_deletions.find_one({"_id": job})
+    assert row["status"] == "done" and not db.web_apps.count_documents({})
+    assert row["mail_pending"] == uid and "mail" in caplog.text
+    # Still refused: kept for the next time.
+    account_deletion.run_due(state)
+    assert db.account_deletions.find_one({"_id": job})["mail_pending"] == uid
+
+    state.db = db
+    account_deletion.run_due(state)
+    assert [r["_id"] for r in db.app_mail_invites.find()] == ["3"]
+    assert not db.app_mail_queue.count_documents({})
+    assert "mail_pending" not in db.account_deletions.find_one({"_id": job})
+    assert str(uid) not in everything(state)

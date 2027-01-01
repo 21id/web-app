@@ -14,6 +14,7 @@ Rotate at once after a suspected leak or when someone with access leaves.
 | `AUTH_CHANNEL_SECRET` | auth-api and bot | Messages signed with the old key are rejected; pending approvals are lost. | Push sign-in. |
 | `SESSION_SECRET` | auth-api | Open sign-in forms and codes fail. Sandbox subject identifiers change. | Sign in to a test app. |
 | `OTP_KEY` | web-api | Email codes already sent stop working. | Email sign-in. |
+| `APP_MAIL_KEY` | web-api | Do not rotate: the list of people who stopped app mails is lost, and links in sent mails stop working. | Open a stop link. |
 | `FACE_ENCRYPTION_KEY` | web-api | Stored references become unreadable: every student enrols again. See below. | Enrol and sign in with Face ID. |
 | `HARDWARE_PORTAL_TOKEN` | web-api and auth-api | Passkeys and ID cards fail while they differ. | Passkey sign-in. |
 | `HARDWARE_READER_TOKEN` | auth-api and card readers | Readers fail until updated. | Tap a test card. |

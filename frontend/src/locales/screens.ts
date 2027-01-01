@@ -3,6 +3,8 @@ import type { LocaleRow } from '../locale-rows'
 
 const rows: LocaleRow[] = [
   ['Scan the code on the screen again.', 'Отсканируйте код на экране ещё раз.', 'Ekrandagi kodni qayta skanerlang.', 'Коди рӯи экранро аз нав скан кунед.'],
+  ['Guest?', 'Вы гость?', 'Mehmonmisiz?', 'Меҳмонед?'],
+  ['Open the link from your invitation and scan there.', 'Откройте ссылку из приглашения и отсканируйте код там.', 'Taklifdagi havolani oching va kodni oʻsha yerda skanerlang.', 'Пайванди даъватномаро кушоед ва кодро дар он ҷо скан кунед.'],
   ['Camera', 'Камера', 'Kamera', 'Камера'],
   ['Screen', 'Экран', 'Ekran', 'Экран'],
   ['Screens', 'Экраны', 'Ekranlar', 'Экранҳо'],

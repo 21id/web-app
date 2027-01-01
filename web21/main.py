@@ -30,6 +30,7 @@ from . import (
     app_files,
     app_keys,
     app_logins,
+    app_mail,
     app_notifications,
     app_visits,
     campuses_public,
@@ -140,6 +141,7 @@ async def lifespan(app: FastAPI):
             widgets,
             account_deletion,
             app_files,
+            app_mail,
             telegram_signin,
             disown,
             staff,
@@ -190,6 +192,7 @@ async def lifespan(app: FastAPI):
         client_sync = asyncio.create_task(sync_clients.sync_loop(state, stopped))
         deletion = asyncio.create_task(account_deletion.deletion_loop(state, stopped))
         disowning = asyncio.create_task(disown.loop(state, stopped))
+        mailing = asyncio.create_task(app_mail.loop(state, stopped))
         sign_ins = asyncio.create_task(app_visits.sign_in_loop(state, stopped))
         try:
             yield
@@ -199,6 +202,7 @@ async def lifespan(app: FastAPI):
             await client_sync
             await deletion
             await disowning
+            await mailing
             await sign_ins
             await ai.close(state)
             if reconciliation is not None:
@@ -269,6 +273,7 @@ for module in (
     telegram_signin,
     account_deletion,
     app_files,
+    app_mail,
     data_export,
     ai,
 ):
@@ -291,8 +296,9 @@ async def guard(request: Request, call_next):
         # A terminal, by its service token. This method only; the route checks the token.
         and (request.method, request.url.path) != ("POST", "/api/room-identity/resolve")
         # Bearer-only APIs: no portal cookie, so no CSRF header either.
+        # The signed stop link of a mail is its own proof; mail programs post to it.
         and not request.url.path.startswith(
-            ("/api/v1/", "/api/internal/", "/api/terminal/")
+            ("/api/v1/", "/api/internal/", "/api/terminal/", app_mail.STOP_PATH)
         )
         and request.method != "GET"
         and request.headers.get("X-21ID") != "1"

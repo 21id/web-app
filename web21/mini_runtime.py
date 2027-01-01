@@ -26,6 +26,7 @@ from redis.exceptions import RedisError
 
 from . import (
     app_files,
+    app_mail,
     app_visits,
     compatibility,
     delegated_messages,
@@ -35,6 +36,7 @@ from . import (
     mini_launch,
     moderated_messages,
     platform_api,
+    presence,
     school,
     security_events,
     students,
@@ -698,7 +700,7 @@ def school_budget(state, app_id, daily, listed):
 class Call(Strict):
     app_id: UUID
     session: str | None = Field(None, max_length=200)
-    api: Literal["21id", "school21", "files"]
+    api: Literal["21id", "school21", "files", "mail", "screens"]
     method: str = Field(max_length=64)
     params: dict[str, Any] = Field(default_factory=dict, max_length=32)
 
@@ -826,6 +828,19 @@ def files(ctx, method, params):
     return handler(ctx.state, ctx.app["_id"], parsed(model, params))
 
 
+# What an app's server does for itself; each handler checks the app's right and, where
+# it needs one, the student.
+SERVER_METHODS: dict[str, dict[str, tuple]] = {
+    "mail": {"invite": (app_mail.Invite, app_mail.invite)},
+    "screens": {"redeem": (presence.Redeem, presence.redeem)},
+}
+
+
+def server_call(ctx, api, method, params):
+    model, handler = SERVER_METHODS[api][method]
+    return handler(ctx, parsed(model, params))
+
+
 @router.post("/call")
 def call(payload: Call, request: Request):
     state = request.app.state
@@ -835,9 +850,12 @@ def call(payload: Call, request: Request):
     if not spend(state.redis, "call:" + row["_id"], CALLS_PER_MINUTE):
         raise too_many(60)
     # Refused before anything is logged: made-up names cost no storage.
-    methods = {"21id": ID_METHODS, "school21": OWN | ALL, "files": app_files.METHODS}[
-        payload.api
-    ]
+    methods = {
+        "21id": ID_METHODS,
+        "school21": OWN | ALL,
+        "files": app_files.METHODS,
+        **SERVER_METHODS,
+    }[payload.api]
     if payload.method not in methods:
         raise Problem(404, "unknown_method", "Unknown method")
     with app_slot(row["_id"]):
@@ -860,8 +878,13 @@ def run_call(request: Request, row, payload: Call):
                     {"_id": digest(payload.session), "via": "terminal"}, {"_id": 1}
                 )
             )
-        handler = {"school21": school21, "21id": identity, "files": files}[payload.api]
-        result = handler(ctx, payload.method, payload.params)
+        if payload.api in SERVER_METHODS:
+            result = server_call(ctx, payload.api, payload.method, payload.params)
+        else:
+            handler = {"school21": school21, "21id": identity, "files": files}[
+                payload.api
+            ]
+            result = handler(ctx, payload.method, payload.params)
         status = 200
         return result
     except HTTPException as error:

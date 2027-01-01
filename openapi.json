@@ -24907,7 +24907,9 @@
             "enum": [
               "21id",
               "school21",
-              "files"
+              "files",
+              "mail",
+              "screens"
             ],
             "title": "Api"
           },
@@ -33918,6 +33920,11 @@
             "type": "boolean",
             "title": "Global Admin",
             "default": false
+          },
+          "mail": {
+            "type": "boolean",
+            "title": "Mail",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -34722,7 +34729,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "pattern": "^[A-Za-z0-9_-]{43}(?:\\.[2-9A-Z]{8})?$",
             "title": "Code"
           }
         },
@@ -34731,7 +34738,8 @@
         "required": [
           "code"
         ],
-        "title": "Code"
+        "title": "Code",
+        "description": "The part of the QR after `#`; what follows the dot is for guests, not for us."
       },
       "web21__terminals__Place": {
         "properties": {

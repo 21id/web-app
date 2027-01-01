@@ -47,6 +47,13 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     smtp_sender: str = ""
     otp_key: str = ""
+    # Invitations that apps send by mail. The key makes the hashes of addresses in the
+    # block list: 32+ characters, never rotated. Empty keeps app mail closed.
+    app_mail_key: str = Field(default="", repr=False)
+    # A day: new addresses of one student, mails to one address, mails of one app.
+    app_mail_student_daily: int = Field(default=20, ge=0)
+    app_mail_address_daily: int = Field(default=5, ge=0)
+    app_mail_app_daily: int = Field(default=500, ge=0)
     face_enabled: bool = False
     face_detector: str = ""
     face_detector_sha256: str = ""

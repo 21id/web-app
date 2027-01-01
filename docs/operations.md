@@ -27,6 +27,8 @@ Give the portal rights on named collections, not on `web_*`. The bot and auth-ap
 | Read, write, and `createIndex` | `app_message_stats` (daily message counts per app, expires after 180 days) |
 | Read, write, and `createIndex` | `app_visit_days` (daily visit totals per app, kept 400 days), `app_visit_students` (a keyed hash and the last visit per app, 35 days). Visits of ordinary sign-ins are read from `audit` |
 | Read, write, and `createIndex` | `ai_usage` (expires after 90 days), `ai_days`, `ai_totals` |
+| Read, write, and `createIndex` | `app_mail_invites`, `app_mail_queue` (both expire 30 days after the event). Missing rights close app mail and the data export; an account or app deletion still ends, and its mail is erased every 30 s again until the rights are there |
+| `find`, `insert`, `update` | `app_mail_blocks` |
 | `find`, `insert`, `update` | `ai_settings` |
 | `find`, `insert`, `update` | `web_school_tribe_memberships`, `community_suggestions` |
 | `find`, `insert`, `remove`, and `createIndex` | `user_blocks` |
