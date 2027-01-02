@@ -161,7 +161,7 @@ STOP_TEXT: dict[str, dict[str, Any]] = {
     "en": {
         "ask": (
             "Stop these mails?",
-            "21ID will send no more invitations of apps to your address.",
+            "21ID will send no more invitations to your address.",
         ),
         "button": "Stop",
         "done": "Done",
@@ -170,7 +170,7 @@ STOP_TEXT: dict[str, dict[str, Any]] = {
     "ru": {
         "ask": (
             "Больше не присылать?",
-            "21ID больше не будет отправлять на ваш адрес приглашения из приложений.",
+            "21ID больше не будет отправлять приглашения на ваш адрес.",
         ),
         "button": "Не присылать",
         "done": "Готово",
@@ -179,7 +179,7 @@ STOP_TEXT: dict[str, dict[str, Any]] = {
     "uz": {
         "ask": (
             "Xatlar to‘xtatilsinmi?",
-            "21ID manzilingizga ilovalardan taklif yubormaydi.",
+            "21ID manzilingizga boshqa taklif yubormaydi.",
         ),
         "button": "To‘xtatish",
         "done": "Tayyor",
@@ -188,7 +188,7 @@ STOP_TEXT: dict[str, dict[str, Any]] = {
     "uz_new": {
         "ask": (
             "Xatlar töxtatilsinmi?",
-            "21ID manzilingizga ilovalardan taklif yubormaydi.",
+            "21ID manzilingizga boşqa taklif yubormaydi.",
         ),
         "button": "Töxtatiş",
         "done": "Tayyor",
@@ -197,7 +197,7 @@ STOP_TEXT: dict[str, dict[str, Any]] = {
     "tg": {
         "ask": (
             "Номаҳо қатъ шаванд?",
-            "21ID дигар ба суроғаи шумо даъватномаҳои барномаҳоро намефиристад.",
+            "21ID дигар ба суроғаи шумо даъватнома намефиристад.",
         ),
         "button": "Қатъ кардан",
         "done": "Тайёр",

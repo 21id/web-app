@@ -22,6 +22,7 @@ import { Terminals } from './admin/terminals'
 import { Deletions } from './admin/deletions'
 import { CountsContext, Tabs, useResource } from './admin/shared'
 import { StudentPage, Students } from './admin/students'
+import { ImportStudents, NotJoined } from './admin/bulk'
 import { SearchButton } from '../components/admin-search'
 import { MessageEditor } from './admin/message-editor'
 import { Messages } from './admin/messages'
@@ -42,14 +43,14 @@ const sections = [
 ] as const
 
 const subsections: Record<'students' | 'apps' | 'cards' | 'settings', [ManagementRoute['page'], string, string][]> = {
-  students: [['students', '/admin/students', 'Students'], ['sign-ins', '/admin/sign-ins', 'Sign-in log']],
+  students: [['students', '/admin/students', 'Students'], ['not-joined', '/admin/students/not-joined', 'Not joined yet'], ['student-import', '/admin/students/import', 'Add from CSV'], ['sign-ins', '/admin/sign-ins', 'Sign-in log']],
   apps: [['apps', '/admin/apps', 'All apps'], ['app-review', '/admin/apps/review', 'Waiting for review'], ['catalogue', '/admin/apps/catalogue', 'Catalogue']],
   cards: [['cards', '/admin/cards', 'Review'], ['card-registry', '/admin/cards/registry', 'Registry'], ['card-series', '/admin/cards/series', 'Series'], ['card-setup', '/admin/cards/setup', 'Setup']],
   settings: [['reports', '/admin/settings/reports', 'Reports'], ['audit', '/admin/settings/audit', 'Audit'], ['staff', '/admin/settings/staff', 'Staff accounts'], ['tribes', '/admin/settings/tribes', 'Tribes'], ['deletions', '/admin/settings/deletions', 'Deletion requests'], ['ai', '/admin/settings/ai', 'AI'], ['files', '/admin/settings/files', 'Files'], ['terminals', '/admin/settings/terminals', 'Screens'], ['tools', '/admin/settings/tools', 'All tools']],
 }
 
 function sectionOf(page: ManagementRoute['page']) {
-  if (page === 'student' || page === 'sign-ins') return 'students'
+  if (page === 'student' || page === 'sign-ins' || page === 'student-import' || page === 'not-joined') return 'students'
   if (page === 'message') return 'messages'
   if (page === 'app-review' || page === 'catalogue') return 'apps'
   if (page.startsWith('card-')) return 'cards'
@@ -90,6 +91,8 @@ export function Management({ student, route }: { student: Student; route: Manage
     'app-review': t('Applications'),
     catalogue: t('Applications'),
     students: t('Students'),
+    'student-import': t('Add from CSV'),
+    'not-joined': t('Not joined yet'),
     student: t('Student'),
     cards: t('Cards'),
     'card-registry': t('Cards'),
@@ -137,6 +140,8 @@ export function Management({ student, route }: { student: Student; route: Manage
         {page === 'app-review' && <ReviewQueue account={account} counts={pending} />}
         {page === 'catalogue' && <MiniCatalogue account={account} />}
         {page === 'students' && <Students account={account} />}
+        {page === 'student-import' && <ImportStudents account={account} />}
+        {page === 'not-joined' && <NotJoined account={account} />}
         {page === 'student' && id && <StudentPage key={id} account={account} id={id} />}
         {page === 'cards' && <CardReview account={account} />}
         {page === 'card-registry' && <CardRegistry account={account} />}

@@ -28,7 +28,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from pymongo import MongoClient, ReturnDocument
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import DuplicateKeyError, OperationFailure
 
 from . import (
     app_files,
@@ -85,6 +85,10 @@ ALLOWED_WHILE_LOCKED = (
 )
 
 Action = Literal["delete", "anonymise", "replace", "keep"]
+
+
+# Collections the API must work without until their rights are granted.
+ROSTER = ("web_roster", "web_roster_imports", "web_invite_batches", "web_invites")
 
 
 def entry(
@@ -286,6 +290,27 @@ INVENTORY = {
     ),
     "app_mail_blocks": entry(
         "keep", "Keyed hashes of addresses that want no app mail; no identity"
+    ),
+    "web_roster": entry(
+        "delete",
+        "Students an administrator listed before they signed in: nickname, campus, name",
+        "School 21, an administrator",
+        nickname=("_id",),
+        refs=("added_by", "vouched_by"),
+    ),
+    "web_roster_imports": entry(
+        "delete",
+        "Rows of a CSV import, the student's own among them; 30 days",
+        "an administrator",
+        refs=("created_by",),
+    ),
+    "web_invite_batches": entry(
+        "keep", "Invitation batches: note and state, no student", refs=("created_by",)
+    ),
+    "web_invites": entry(
+        "delete",
+        "Invitations to 21ID: nickname, status, when sent",
+        nickname=("nickname",),
     ),
     "ai_usage": entry(
         "delete",
@@ -1668,17 +1693,31 @@ def erase_records(state, job, target):
     for name, spec in INVENTORY.items():
         if name in ("app_mail_invites", "app_mail_queue"):
             continue
-        if match := [{f: {"$in": v}} for f, v in target.values(spec)]:
-            db[name].delete_many({"$or": match})
-        if spec["parts"]:
-            db[name].delete_many(target.part())
-        for field in spec["refs"]:
-            values = target.telegram if field == "telegram_id" else target.ids
-            if values:
+        try:
+            if name == "web_roster_imports":
                 db[name].update_many(
-                    {field: {"$in": values}},
-                    {"$set": {field: None if field == "telegram_id" else anonymous}},
+                    {}, {"$pull": {"rows": {"nickname": target.nickname}}}
                 )
+            if match := [{f: {"$in": v}} for f, v in target.values(spec)]:
+                db[name].delete_many({"$or": match})
+            if spec["parts"]:
+                db[name].delete_many(target.part())
+            for field in spec["refs"]:
+                values = target.telegram if field == "telegram_id" else target.ids
+                if values:
+                    db[name].update_many(
+                        {field: {"$in": values}},
+                        {
+                            "$set": {
+                                field: None if field == "telegram_id" else anonymous
+                            }
+                        },
+                    )
+        except OperationFailure as error:
+            # Without the right nothing could have been written there either.
+            if name not in ROSTER or error.code != app_mail.UNAUTHORIZED:
+                raise
+            log.error("No right on %s; nothing of the student was erased there", name)
 
     staff = ("manager_ids", "telegram_manager_ids", "telegram_restrict_ids")
     for field in staff:

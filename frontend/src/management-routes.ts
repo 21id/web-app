@@ -1,4 +1,4 @@
-type AdminPage = 'overview' | 'messages' | 'message' | 'sign-ins' | 'tools' | 'app-review' | 'catalogue' | 'students' | 'student' | 'cards' | 'card-registry' | 'card-series' | 'card-setup' | 'apps' | 'communities' | 'staff' | 'reports' | 'audit' | 'tribes' | 'deletions' | 'ai' | 'files' | 'terminals' | 'missing'
+type AdminPage = 'overview' | 'messages' | 'message' | 'sign-ins' | 'tools' | 'app-review' | 'catalogue' | 'students' | 'student' | 'student-import' | 'not-joined' | 'cards' | 'card-registry' | 'card-series' | 'card-setup' | 'apps' | 'communities' | 'staff' | 'reports' | 'audit' | 'tribes' | 'deletions' | 'ai' | 'files' | 'terminals' | 'missing'
 
 /** `redirect` is set when an old address was used and should be replaced by the current one. */
 export type ManagementRoute =
@@ -81,6 +81,8 @@ export function managementRoute(path: string, params: URLSearchParams, globalAdm
   const resource = /^\/admin\/(communities|apps|students)(?:\/([^/]+))?$/.exec(path)
   if (resource) {
     const [, kind, id] = resource
+    if (kind === 'students' && id === 'import') return { area: 'admin', page: 'student-import' }
+    if (kind === 'students' && id === 'not-joined') return { area: 'admin', page: 'not-joined' }
     if (kind === 'students') return { area: 'admin', page: id ? 'student' : 'students', id }
     return { area: 'admin', page: kind === 'apps' ? 'apps' : 'communities', id }
   }

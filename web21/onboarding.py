@@ -6,6 +6,7 @@ import re
 import secrets
 import smtplib
 import ssl
+from contextlib import suppress
 from datetime import timedelta
 from email.message import EmailMessage
 from uuid import uuid4
@@ -15,7 +16,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
 
-from . import face_engine, geoip, security_events
+from . import face_engine, geoip, roster_join, security_events
 from .cards import is_staff
 from .client_ip import address_scale, client_ip, ip_group
 from .mini_state import end_mini
@@ -44,6 +45,8 @@ SENDS_PER_LINKED_TELEGRAM = 10
 # How long "Connect Telegram?" stays open after signing in.
 OFFER = timedelta(minutes=5)
 SCHOOL_DOMAIN = "student.21-school.ru"
+# Set while a sign-in code is on its way; bulk mail waits for its turn meanwhile.
+CODE_SENT_KEY = "mail:code-sent"
 # Start the expiry together with the counter, so it can never be left without one.
 SPEND = (
     "local used = redis.call('INCR', KEYS[1]) "
@@ -348,6 +351,8 @@ def send_code(
     )
     if demo:
         return {"id": row["_id"], "demo_code": code}
+    with suppress(RedisError):
+        state.redis.set(CODE_SENT_KEY, "1", ex=5)
     try:
         send_email(
             cfg,
@@ -381,7 +386,9 @@ def complete(request, response, row):
                 },
                 upsert=True,
             )
-        else:
+        elif not (
+            row["method"] == "email" and roster_join.claim(db, row["nickname"], request)
+        ):
             db.web_onboarding.insert_one(
                 {
                     "_id": row["_id"],

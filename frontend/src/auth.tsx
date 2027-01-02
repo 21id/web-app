@@ -11,6 +11,7 @@ import { FaceCapture } from './components/face'
 import { Brand, Button, ErrorMessage, useTitle } from './components/ui'
 import { useT } from './i18n'
 import { applyTheme, effectiveTheme } from './theme'
+import { startSignIn } from './signin-return'
 import './signin.css'
 
 declare global {
@@ -114,6 +115,18 @@ function EmailSignIn({ nickname, complete }: { nickname: string; complete: () =>
   return <EmailCode editable nickname={nickname} complete={complete}
     start={value => api('/email/start', 'POST', { nickname: value })}
     verify={async (id, code, signal) => waitForSignIn(id, await api<AuthStatus>('/email/verify', 'POST', { id, code }), signal)} />
+}
+
+/** The personal link of an invitation: the nickname is filled in, the emailed code is still asked for. */
+export function JoinPage({ complete }: { complete: () => Promise<void> }) {
+  const t = useT()
+  const [nickname] = useState(() => carriedNickname(location.hash))
+  useTitle(t('Join 21ID'))
+  return <SignInPage>
+    <div><h1>{t('Join 21ID')}</h1><p>{t('Confirm your school email to create your account.')}</p></div>
+    <EmailSignIn nickname={nickname} complete={complete} />
+    <a className="button secondary signin-back" href={startSignIn}><ArrowLeft size={17} aria-hidden />{t('Other ways to sign in')}</a>
+  </SignInPage>
 }
 
 function ThemeToggle() {

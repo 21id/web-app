@@ -1,0 +1,19 @@
+.bulk-switch { display: flex; gap: 12px; align-items: flex-start; }
+.bulk-switch > button { flex: none; }
+.bulk-switch p { margin: 4px 0 0; }
+.bulk-counts { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px; }
+.bulk-counts button { cursor: pointer; font: inherit; font-size: .8rem; min-height: 36px; color: inherit; }
+.bulk-counts button[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.chip.wrong, .chip.failed { color: var(--danger); background: var(--danger-bg); border-color: var(--danger-line); }
+.chip.new, .chip.verify, .chip.joined { color: var(--accent-text); background: var(--accent-soft); border-color: var(--accent-line); }
+.data-table td small { display: block; color: var(--muted); }
+.bulk-scope { display: grid; gap: 4px; }
+.form .bulk-scope label.bulk-radio { display: flex; align-items: center; gap: 10px; min-height: 40px; font-weight: 500; }
+.form .bulk-scope .bulk-radio input { width: 18px; min-height: 0; height: 18px; padding: 0; flex: none; accent-color: var(--accent); }
+.bulk-preview { margin-top: 16px; }
+.bulk-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: .86rem; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.bulk-preview summary { cursor: pointer; min-height: 40px; display: flex; align-items: center; }
+.bulk-batches, .bulk-people { list-style: none; margin: 0; padding: 0; }
+.bulk-batches > li { border-top: 1px solid var(--line); padding-block: 14px; }
+.bulk-batch-head, .bulk-people li { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.bulk-people li { padding-block: 8px; border-top: 1px solid var(--line); }

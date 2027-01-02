@@ -69,6 +69,8 @@ from . import (
     public_profile,
     reauth,
     room_identity,
+    roster,
+    roster_mail,
     school,
     security_events,
     signin,
@@ -142,6 +144,8 @@ async def lifespan(app: FastAPI):
             account_deletion,
             app_files,
             app_mail,
+            roster,
+            roster_mail,
             telegram_signin,
             disown,
             staff,
@@ -193,6 +197,7 @@ async def lifespan(app: FastAPI):
         deletion = asyncio.create_task(account_deletion.deletion_loop(state, stopped))
         disowning = asyncio.create_task(disown.loop(state, stopped))
         mailing = asyncio.create_task(app_mail.loop(state, stopped))
+        inviting = asyncio.create_task(roster_mail.loop(state, stopped))
         sign_ins = asyncio.create_task(app_visits.sign_in_loop(state, stopped))
         try:
             yield
@@ -203,6 +208,7 @@ async def lifespan(app: FastAPI):
             await deletion
             await disowning
             await mailing
+            await inviting
             await sign_ins
             await ai.close(state)
             if reconciliation is not None:
@@ -274,6 +280,8 @@ for module in (
     account_deletion,
     app_files,
     app_mail,
+    roster,
+    roster_mail,
     data_export,
     ai,
 ):

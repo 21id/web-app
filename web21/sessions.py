@@ -58,6 +58,9 @@ CRITICAL = {
     ("POST", "/api/hardware/{kind}/options"): "security_key",
     ("PUT", "/api/admin/mini-apps/{key}/special-scopes"): "special_access",
     ("PUT", "/api/admin/security"): "special_access",
+    # The administrator vouches for the listed people.
+    ("POST", "/api/admin/roster/import-verified"): "special_access",
+    ("POST", "/api/admin/invitations"): "broadcast",
     ("POST", "/api/admin/staff"): "special_access",
     ("PATCH", "/api/admin/staff/{key}"): "special_access",
     ("POST", "/api/admin/staff/{key}/invite"): "special_access",
