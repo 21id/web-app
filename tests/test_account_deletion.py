@@ -587,6 +587,16 @@ def seed(state, uid, other):
     redis.set("21id:auth:device:abc", json.dumps({"subject": key}))
     redis.xadd("auth:requests", {"payload": json.dumps({"user_id": key})})
     redis.xadd("auth:requests", {"payload": json.dumps({"user_id": str(other)})})
+    for name, rows in {
+        "web_roster": [{"_id": NICK, "name": CONTACTS[2], "added_by": uid}],
+        "web_roster_imports": [
+            {"_id": "import", "created_by": uid, "rows": [{"nickname": NICK}]}
+        ],
+        "web_invite_batches": [{"_id": "batch", "created_by": uid, "note": ""}],
+        "web_invites": [{"_id": f"{NICK}:1", "nickname": NICK}],
+    }.items():
+        records[name] = rows
+        db[name].insert_many(rows)
     records["erased_apps"] = [{"_id": "gone"}]
     db.erased_apps.insert_one({"_id": "gone"})
     records["retired_apps"] = [{"_id": "gone"}]

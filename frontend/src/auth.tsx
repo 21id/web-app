@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Moon, Send, Sun } from 'lucide-react'
-import { api, nicknamePattern, waitForSignIn } from './api'
+import { api, nicknamePattern, RequestError, waitForSignIn } from './api'
 import type { AuthStatus, Student, WebConfig } from './api'
 import { loadTelegramLogin, openTelegramLogin } from './telegram-login'
 import type { TelegramLoginApi, TelegramUser } from './telegram-login'
@@ -11,6 +11,7 @@ import { FaceCapture } from './components/face'
 import { Brand, Button, ErrorMessage, useTitle } from './components/ui'
 import { useT } from './i18n'
 import { applyTheme, effectiveTheme } from './theme'
+import { startSignIn } from './signin-return'
 import './signin.css'
 
 declare global {
@@ -114,6 +115,49 @@ function EmailSignIn({ nickname, complete }: { nickname: string; complete: () =>
   return <EmailCode editable nickname={nickname} complete={complete}
     start={value => api('/email/start', 'POST', { nickname: value })}
     verify={async (id, code, signal) => waitForSignIn(id, await api<AuthStatus>('/email/verify', 'POST', { id, code }), signal)} />
+}
+
+/** The personal link of an invitation: the nickname is filled in, the emailed code is still asked for. */
+export function JoinPage({ complete }: { complete: () => Promise<void> }) {
+  const t = useT()
+  const [nickname] = useState(() => carriedNickname(location.hash))
+  const [token] = useState(() => new URLSearchParams(location.hash.slice(1)).get('k') ?? '')
+  // The secret leaves the address bar and the history at once.
+  useEffect(() => { if (token) history.replaceState(history.state, '', location.pathname) }, [token])
+  const [link, setLink] = useState<{ nickname?: string; error?: string; retry?: boolean }>({})
+  // The secret stays in memory only, so asking again needs no new click on the mail.
+  const [attempt, setAttempt] = useState(0)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (!token) return
+    setLink({})
+    void api<{ nickname: string }>('/join/info', 'POST', { token })
+      .then(setLink, (error: Error) => setLink({ error: error.message, retry: !(error instanceof RequestError) || error.status === 429 || error.status === 503 }))
+  }, [token, attempt])
+  const join = async () => {
+    setBusy(true)
+    try {
+      await api('/join', 'POST', { token })
+      await complete()
+    } catch (error) {
+      setLink(value => ({ ...value, error: (error as Error).message }))
+      setBusy(false)
+    }
+  }
+  useTitle(t('Join 21ID'))
+  if (token) return <SignInPage>
+    <div><h1>{t('Join 21ID')}</h1>{link.nickname && <p>{t('Create the account of {name}.', { name: link.nickname })}</p>}</div>
+    <ErrorMessage>{link.error ? t(link.error) : ''}</ErrorMessage>
+    {link.nickname ? <Button variant="primary" icon={ArrowRight} disabled={busy} onClick={() => { void join() }}>{t('Join')}</Button>
+      : link.retry ? <Button variant="primary" onClick={() => setAttempt(value => value + 1)}>{t('Try again')}</Button>
+      : !link.error && <p role="status">{t('Loading…')}</p>}
+    <a className="button secondary signin-back" href={startSignIn}><ArrowLeft size={17} aria-hidden />{t('Other ways to sign in')}</a>
+  </SignInPage>
+  return <SignInPage>
+    <div><h1>{t('Join 21ID')}</h1><p>{t('Confirm your school email to create your account.')}</p></div>
+    <EmailSignIn nickname={nickname} complete={complete} />
+    <a className="button secondary signin-back" href={startSignIn}><ArrowLeft size={17} aria-hidden />{t('Other ways to sign in')}</a>
+  </SignInPage>
 }
 
 function ThemeToggle() {

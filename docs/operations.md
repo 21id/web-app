@@ -29,6 +29,8 @@ Give the portal rights on named collections, not on `web_*`. The bot and auth-ap
 | Read, write, and `createIndex` | `ai_usage` (expires after 90 days), `ai_days`, `ai_totals` |
 | Read, write, and `createIndex` | `app_mail_invites`, `app_mail_queue` (both expire 30 days after the event). Missing rights close app mail and the data export; an account or app deletion still ends, and its mail is erased every 30 s again until the rights are there |
 | `find`, `insert`, `update` | `app_mail_blocks` |
+| Read, write, and `createIndex` | `web_roster` (students listed by CSV, 180 days unless they join), `web_invites`, `web_roster_imports` (rows of an import, 30 days) |
+| Read, write, and `createIndex` | `web_invite_batches` (30 days after the last mail) |
 | `find`, `insert`, `update` | `ai_settings` |
 | `find`, `insert`, `update` | `web_school_tribe_memberships`, `community_suggestions` |
 | `find`, `insert`, `remove`, and `createIndex` | `user_blocks` |
@@ -37,7 +39,7 @@ Give the portal rights on named collections, not on `web_*`. The bot and auth-ap
 | `find`, `update` | `web_community_join_links` |
 | `find`, `insert` | `web_community_join_link_jobs` |
 | Read, insert, and `createIndex` | `admin_audit`, `community_drafts` |
-| Read, insert, update, and `createIndex` | `user` (inserts only create staff accounts and keep the School 21 record after a deletion) |
+| Read, insert, update, and `createIndex` | `user` (inserts only create staff accounts, keep the School 21 record after a deletion and create the account of a person joining by a personal link) |
 | Read and update | `chat`, `auth_attempt`, `auth_qr`, `community_membership` |
 | Read, insert, and remove | `community_attach` |
 | Read and insert | `community_announcement`, `community_moderation`, `student_events` |
@@ -62,6 +64,14 @@ python -m web21.manage approve REQUEST_UUID
 python -m web21.manage reject REQUEST_UUID
 python -m web21.manage security-review CLIENT_UUID passed   # or revoke
 ```
+
+## Adding students by CSV and inviting them
+
+Administrators open Students, Add from CSV. The people of a file are stored in `web_roster`, never in `user`: no service can sign them in, find or message them. The API asks School 21 about each of them in the background (needs `S21API_LOGIN` and `S21API_PASSWORD`): confirmed, not found, blocked or not active, campus differs, or waiting while School 21 does not answer. Only confirmed people can be invited. A person not joined after 180 days is deleted.
+
+With "No email code needed" (a confirmation is asked) the invitation carries a one-time link of 14 days that proves the mailbox; School 21 is asked again at joining when the last answer is older than a day. Without it, and for anybody without the link, the emailed code is asked as usual.
+
+Invitations need SMTP and `APP_MAIL_KEY`. `INVITE_MAIL_PER_MINUTE` (5), `INVITE_MAIL_PER_HOUR` (100) and `INVITE_MAIL_PER_DAY` (400) cap them; the hour and day counts include the invitation mails of apps, never sign-in codes. `INVITE_SMTP_HOST`, `_PORT`, `_LOGIN`, `_PASSWORD` and `_SENDER` set a separate mail account. A refusal that is not about one recipient stops the whole queue for a growing time, shown in administration. A mail whose answer was lost counts as probably sent and is not sent again. Without rights on the four collections the API starts and sign-in works; these pages fail.
 
 ## Sign-in addresses of apps
 

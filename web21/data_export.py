@@ -15,6 +15,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
+from pymongo.errors import OperationFailure
 
 from . import app_files
 from .account_deletion import record
@@ -276,6 +277,22 @@ def attempts(db, key):
     return found
 
 
+def listing(db, user):
+    """What the administrators' list and invitations hold about the student."""
+    nickname = user["nickname"]
+    fields = ("campus", "name", "surname", "wave", "added_at", "joined_at", "check")
+    try:
+        return {
+            "student_list": one(db, "web_roster", nickname, *fields),
+            "invitations": rows(
+                db, "web_invites", {"nickname": nickname}, "status", "sent_at"
+            ),
+        }
+    except OperationFailure:
+        # Without the right nothing could have been written there.
+        return {}
+
+
 def collect(state, user):
     db = state.db
     uid = user["_id"]
@@ -283,6 +300,7 @@ def collect(state, user):
     profile = db.web_profiles.find_one({"_id": uid}) or {}
     cards = list(db.physical_cards.find({"subject": uid}))
     return {
+        **listing(db, user),
         "account": {
             k: user.get(k)
             for k in (

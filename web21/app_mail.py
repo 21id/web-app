@@ -38,7 +38,7 @@ from pydantic import (
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError, OperationFailure, PyMongoError
 
-from . import delegated_messages, mini_apps, security_events
+from . import delegated_messages, mail_budget, mini_apps, security_events
 from .app_mail_text import LANGUAGES, MAIL, STOP_PAGE, STOP_TEXT
 from .app_notifications import accepts_messages
 from .campus_time import campus_zone
@@ -712,13 +712,18 @@ def run_one(state):
     """Handle the next mail that is due: "sent", "done" without a mail server's yes, or
     None when there is none. Raises `ServerAway` when trying others is no use."""
     db = state.db
-    if not ready(state.settings) or not (mail := claim(db)):
+    if (
+        not ready(state.settings)
+        or not mail_budget.room(state)
+        or not (mail := claim(db))
+    ):
         return None
     try:
         message = letter(state, mail)
         if message is None:
             finish(db, mail, "skipped")
             return "done"
+        mail_budget.spend(state)
         transmit(state.settings, message)
     except PyMongoError:
         raise

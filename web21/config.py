@@ -54,6 +54,17 @@ class Settings(BaseSettings):
     app_mail_student_daily: int = Field(default=20, ge=0)
     app_mail_address_daily: int = Field(default=5, ge=0)
     app_mail_app_daily: int = Field(default=500, ge=0)
+    # Invitations to 21ID leave evenly at this pace; the same account sends sign-in codes.
+    invite_mail_per_minute: int = Field(default=5, ge=1, le=600)
+    # With the apps' invitation mails; sign-in codes are never held by these.
+    invite_mail_per_hour: int = Field(default=100, ge=1)
+    invite_mail_per_day: int = Field(default=400, ge=1)
+    # A mail account of invitations; without a host the sign-in one is used.
+    invite_smtp_host: str = ""
+    invite_smtp_port: int = 587
+    invite_smtp_login: str = ""
+    invite_smtp_password: str = Field(default="", repr=False)
+    invite_smtp_sender: str = ""
     face_enabled: bool = False
     face_detector: str = ""
     face_detector_sha256: str = ""

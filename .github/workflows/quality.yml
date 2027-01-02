@@ -74,6 +74,7 @@ jobs:
           # operations and the reviewed cookie writes, and only while their exact
           # implementation is unchanged.
           # hardware, sessions, signin and telegram_signin: moved, re-reviewed 2027-01-01.
+          # sessions: two critical routes added, both cookie writes unchanged, 2027-01-02.
           digest=$(sha256sum web21/keys.py | cut -d ' ' -f 1)
           hardware=$(sha256sum web21/hardware.py | cut -d ' ' -f 1)
           sessions=$(sha256sum web21/sessions.py | cut -d ' ' -f 1)
@@ -93,10 +94,10 @@ jobs:
                  .locations[0].physicalLocation.region.startLine == 298 or
                  .locations[0].physicalLocation.region.startLine == 355)) or
                 (.ruleId == "py/clear-text-storage-sensitive-data" and
-                $sessions == "c01edff545d5ceee859ff386752958584021a8e14fa0e54778f9ef73346e7a0d" and
+                $sessions == "41b9f0587fba91a901bf21415ffe253f7efd1c6894ac7428ff831301bc74b188" and
                 .locations[0].physicalLocation.artifactLocation.uri == "web21/sessions.py" and
-                (.locations[0].physicalLocation.region.startLine == 559 or
-                 .locations[0].physicalLocation.region.startLine == 776)) or
+                (.locations[0].physicalLocation.region.startLine == 562 or
+                 .locations[0].physicalLocation.region.startLine == 779)) or
                 (.ruleId == "py/cookie-injection" and
                 $signin == "38528f26967d1d27d9d1e965f6a67e71c20de2d3f1e35272184499dfafed6a11" and
                 .locations[0].physicalLocation.artifactLocation.uri == "web21/signin.py" and

@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { api, RequestError, sessionEnded } from './api'
 import type { Save, Student, WebConfig } from './api'
-import { hostedSignIn, SignIn, SignInHandoff, SignInPage, signInMethods } from './auth'
+import { hostedSignIn, JoinPage, SignIn, SignInHandoff, SignInPage, signInMethods } from './auth'
 import { arrivedAt, clearPage, leaveSignedOut, pendingPage, rememberPage, signedInAs, signedInPath, startSignIn } from './signin-return'
 import { AccountNavigation } from './components/navigation'
 import { ConfirmIdentity } from './components/confirm-identity'
@@ -232,7 +232,7 @@ function AccountApp() {
   // Where to go without a click: the hosted sign-in, or back to the page that needed it.
   // The shared link of a card series is readable without signing in.
   const sharedSeries = route === '/physical' && params.has('series')
-  const nobody = appReady && !student && !sharedSeries && !challenge && !miniApp && !signInFailed && !error
+  const nobody = appReady && !student && route !== '/join' && !sharedSeries && !challenge && !miniApp && !signInFailed && !error
   // Some apps open without sign-in; the address of any other leads to the sign-in page.
   const visited = miniSlug(route)
   const [visiting, setVisiting] = useState<MiniApp | 'asking' | 'none'>(visited ? 'asking' : 'none')
@@ -255,6 +255,7 @@ function AccountApp() {
       signedInAs(account)
       arrivedAt(openedAt)
       // A failed attempt to add an account stays here with its message.
+      if (route === '/join') return location.replace('/')
       const wanted = route === '/' && !signInFailed ? pendingPage(account) : undefined
       if (wanted) location.replace(wanted)
     }
@@ -269,6 +270,7 @@ function AccountApp() {
   const toProfile = welcomeOver || (studentsOnly && !welcome)
   useEffect(() => { if (toProfile) location.replace(settingsHref('profile')) }, [toProfile])
 
+  if (route === '/join' && !student && !starting && config && !miniApp) return <JoinPage complete={completeLogin} />
   if (nobody && typeof visiting === 'object') return <Suspense fallback={<Skeleton label={t('Loading…')} />}><VisitorApp app={visiting} /></Suspense>
   if (atScreen) return <Suspense fallback={<Skeleton label={t('Loading…')} />}><ScreenVisitor /></Suspense>
   if (nobody || methodList || ownSignIn || starting || !config || (challenge && !app && !loginInfoError)) return challenge || route === '/signin' || signedOut

@@ -6,6 +6,7 @@ import re
 import secrets
 import smtplib
 import ssl
+from contextlib import suppress
 from datetime import timedelta
 from email.message import EmailMessage
 from uuid import uuid4
@@ -44,6 +45,8 @@ SENDS_PER_LINKED_TELEGRAM = 10
 # How long "Connect Telegram?" stays open after signing in.
 OFFER = timedelta(minutes=5)
 SCHOOL_DOMAIN = "student.21-school.ru"
+# Set while a sign-in code is on its way; bulk mail waits for its turn meanwhile.
+CODE_SENT_KEY = "mail:code-sent"
 # Start the expiry together with the counter, so it can never be left without one.
 SPEND = (
     "local used = redis.call('INCR', KEYS[1]) "
@@ -245,12 +248,24 @@ def require_school_email(nickname):
         )
 
 
-def transmit(settings, message):
-    """Hand one message to the mail server; raises OSError or SMTPException."""
-    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=8) as smtp:
-        smtp.starttls(context=ssl.create_default_context())
-        smtp.login(settings.smtp_login, settings.smtp_password)
-        smtp.send_message(message)
+def transmit(settings, message, on_data=None):
+    """Hand one message to the mail server; raises OSError or SMTPException.
+
+    `on_data` is called when the message itself starts to leave."""
+    accepted = False
+    try:
+        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=8) as smtp:
+            smtp.starttls(context=ssl.create_default_context())
+            smtp.login(settings.smtp_login, settings.smtp_password)
+            if on_data:
+                data = smtp.data
+                smtp.data = lambda msg: (on_data(), data(msg))[1]
+            smtp.send_message(message)
+            accepted = True
+    except OSError, smtplib.SMTPException:
+        # The server has taken the mail: a botched goodbye must not send it again.
+        if not accepted:
+            raise
 
 
 def deliver(settings, nickname, subject, body):
@@ -348,6 +363,8 @@ def send_code(
     )
     if demo:
         return {"id": row["_id"], "demo_code": code}
+    with suppress(RedisError):
+        state.redis.set(CODE_SENT_KEY, "1", ex=5)
     try:
         send_email(
             cfg,
