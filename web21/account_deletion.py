@@ -1219,6 +1219,21 @@ class Target:
         return {"_id": {"$regex": f"(^|:){uid}(:|$)|:r:{nickname}$"}}
 
 
+def scrub_roster(db, target):
+    """The student's own name in the list of students and in what was written about it."""
+    nickname = target.nickname
+    imports = db.web_roster_imports.distinct("_id", {"rows.nickname": nickname})
+    db.web_roster_imports.update_many({}, {"$pull": {"rows": {"nickname": nickname}}})
+    db.admin_audit.update_many(
+        {"$or": [{"nickname": nickname}, {"target": {"$in": imports}}]},
+        {"$unset": {"nickname": "", "reason": ""}},
+    )
+    db.security_events.update_many(
+        {"$or": [{"meta.nickname": nickname}, {"meta.target": {"$in": imports}}]},
+        {"$unset": {"meta.nickname": "", "meta.reason": ""}},
+    )
+
+
 def owned_apps(db, target):
     return list(db.web_apps.find({"owner": target.uid}))
 
@@ -1695,9 +1710,7 @@ def erase_records(state, job, target):
             continue
         try:
             if name == "web_roster_imports":
-                db[name].update_many(
-                    {}, {"$pull": {"rows": {"nickname": target.nickname}}}
-                )
+                scrub_roster(db, target)
             if match := [{f: {"$in": v}} for f, v in target.values(spec)]:
                 db[name].delete_many({"$or": match})
             if spec["parts"]:

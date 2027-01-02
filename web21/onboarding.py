@@ -252,13 +252,20 @@ def transmit(settings, message, on_data=None):
     """Hand one message to the mail server; raises OSError or SMTPException.
 
     `on_data` is called when the message itself starts to leave."""
-    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=8) as smtp:
-        smtp.starttls(context=ssl.create_default_context())
-        smtp.login(settings.smtp_login, settings.smtp_password)
-        if on_data:
-            data = smtp.data
-            smtp.data = lambda msg: (on_data(), data(msg))[1]
-        smtp.send_message(message)
+    accepted = False
+    try:
+        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=8) as smtp:
+            smtp.starttls(context=ssl.create_default_context())
+            smtp.login(settings.smtp_login, settings.smtp_password)
+            if on_data:
+                data = smtp.data
+                smtp.data = lambda msg: (on_data(), data(msg))[1]
+            smtp.send_message(message)
+            accepted = True
+    except OSError, smtplib.SMTPException:
+        # The server has taken the mail: a botched goodbye must not send it again.
+        if not accepted:
+            raise
 
 
 def deliver(settings, nickname, subject, body):

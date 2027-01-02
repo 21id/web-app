@@ -303,16 +303,29 @@ def preview(payload: InvitePreview, request: Request):
         raise unavailable()
     note = check_note(payload.note)
     new, again, skipped = plan(state, payload.selection)
-    message = compose(
-        account(state.settings), "preview", "nickname", note, False, now()
+    chosen = [n for n, _ in new] + [key.rpartition(":")[0] for key in again]
+    without = state.db.web_roster.count_documents(
+        {"_id": {"$in": chosen}, "no_code": True}
     )
+    # Both wordings when the chosen get both; the link shown opens nothing.
+    tokens = (["sample"] if without else []) + (
+        [None] if without < len(chosen) or not chosen else []
+    )
+    messages = [
+        compose(
+            account(state.settings), "preview", "nickname", note, False, now(), token
+        )
+        for token in tokens
+    ]
     return {
         "recipients": len(new) + len(again),
         "reminders": sum(n == 2 for _, n in new)
         + sum(key.endswith(":2") for key in again),
         "skipped": skipped,
-        "subject": message["Subject"],
-        "text": message.get_body(("plain",)).get_content(),
+        "subject": messages[0]["Subject"],
+        "text": "\n— — —\n\n".join(
+            m.get_body(("plain",)).get_content() for m in messages
+        ),
         "per_minute": state.settings.invite_mail_per_minute,
         "per_hour": state.settings.invite_mail_per_hour,
         "per_day": state.settings.invite_mail_per_day,
@@ -605,6 +618,11 @@ def run_one(state):
         return True
     batch = db.web_invite_batches.find_one({"_id": row["batch"]}) or {}
     sender = account(settings)
+    previous = entry.get("link")
+    # Cancelled since it was taken: no link is made and nothing leaves.
+    if db.web_invite_batches.find_one({"_id": row["batch"], "state": "cancelled"}):
+        finish(db, row, "cancelled")
+        return True
     # Hashed and stored before the mail leaves.
     token = (
         roster_join.new_link(db, nickname, row["batch"])
@@ -632,6 +650,9 @@ def run_one(state):
             sent(db, row, unsure=True)
             mail_budget.hold(state, type(error).__name__)
             return True
+        # It did not go: the link of the mail before it keeps working.
+        if token:
+            roster_join.restore_link(db, nickname, token, previous)
         codes = app_mail.answers(error)
         if not about_us(error) and min(codes) >= 500:
             finish(db, row, "failed", refused=True)

@@ -164,6 +164,18 @@ describe('the personal link', () => {
     expect(complete).toHaveBeenCalled()
   })
 
+  it('offers to ask again after a busy answer, keeping the secret', async () => {
+    history.replaceState(null, '', '/join#k=' + token)
+    routes['POST /join/info'] = refusal(429, 'Please wait before trying again.')
+    await show(<JoinPage complete={async () => undefined} />)
+    await shows('Please wait')
+    routes['POST /join/info'] = { nickname: 'neo' }
+    await click('Try again')
+    await shows('Create the account of neo.')
+    expect(sent('POST', '/join/info').at(-1)!.body).toEqual({ token })
+    expect(location.hash).toBe('')
+  })
+
   it('says when the link is dead, and asks for a code without one', async () => {
     history.replaceState(null, '', '/join#k=' + token)
     routes['POST /join/info'] = refusal(410, 'This link no longer works. Sign in with your school email.')

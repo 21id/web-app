@@ -40,6 +40,14 @@ def new_link(db, nickname, batch):
     return token
 
 
+def restore_link(db, nickname, token, previous):
+    """Take back the link of a mail that never left."""
+    db.web_roster.update_one(
+        {"_id": nickname, "link.hash": hashed(token)},
+        {"$set": {"link": previous}} if previous else {"$unset": {"link": ""}},
+    )
+
+
 class Link(BaseModel):
     token: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
 
@@ -87,7 +95,7 @@ def join(payload: Link, request: Request, response: Response):
     state, db, nickname = request.app.state, request.app.state.db, entry["_id"]
     if now() - entry["checked_at"] > STALE:
         entry = roster.check_entry(state, entry)
-        if entry["check"] == "waiting":
+        if entry["outage"] or entry["check"] == "waiting":
             raise problem(
                 503,
                 "school_unavailable",

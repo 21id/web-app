@@ -478,6 +478,11 @@ def check_entry(state, entry):
     """Ask the platform about one listed person and keep the answer."""
     outcome, found = verdict(state, entry["_id"], entry["campus"])
     stamp = now()
+    if outcome == "waiting" and entry.get("check") == "confirmed":
+        # An outage takes nothing back: the last answer stands with its own time.
+        retry = {"next_check_at": stamp + RETRY}
+        state.db.web_roster.update_one({"_id": entry["_id"]}, {"$set": retry})
+        return {**entry, **retry, "outage": True}
     values = {
         "check": outcome,
         "checked_at": stamp,
@@ -485,11 +490,14 @@ def check_entry(state, entry):
     }
     if found:
         values["school"] = found
+    if outcome == "waiting":
+        values["outage"] = True
     # An entry corrected meanwhile is checked again.
+    outage = values.pop("outage", False)
     state.db.web_roster.update_one(
         {"_id": entry["_id"], "campus": entry["campus"]}, {"$set": values}
     )
-    return {**entry, **values}
+    return {**entry, **values, "outage": outage}
 
 
 def check_one(state):
@@ -510,7 +518,7 @@ async def loop(state, stopped):
             entry = await asyncio.to_thread(check_one, state)
             if not entry:
                 pause = 5
-            elif entry["check"] == "waiting":
+            elif entry["outage"]:
                 pause = OUTAGE_PAUSE
         except Exception as error:
             log.warning("The School 21 check failed: %s", type(error).__name__)
@@ -594,7 +602,8 @@ def changed(state, actor, action, query, change, reason):
             db.web_invites.delete_many({"nickname": nickname})
         else:
             db.web_roster.update_one({"_id": nickname, "joined_at": None}, change)
-        audit(state, actor, action, nickname, reason=reason)
+        # The name in a field of its own, which account deletion erases.
+        audit(state, actor, action, "students", nickname=nickname, reason=reason)
     return {"changed": len(nicknames)}
 
 
@@ -623,7 +632,8 @@ def require_code(payload: People, request: Request):
 def recheck(payload: People, request: Request):
     state, actor = operator(request)
     query = unjoined(payload.nicknames)
-    change = {"$set": unchecked(now())}
+    # The answer it has stands until the next one.
+    change = {"$set": {"next_check_at": now()}}
     return changed(state, actor, "students.recheck", query, change, payload.reason)
 
 

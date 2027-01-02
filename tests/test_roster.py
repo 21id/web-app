@@ -12,10 +12,19 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
+from bson import ObjectId
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from web21 import app_mail, mail_budget, onboarding, roster, roster_mail, school
+from web21 import (
+    account_deletion,
+    app_mail,
+    mail_budget,
+    onboarding,
+    roster,
+    roster_mail,
+    school,
+)
 from web21.main import app
 from web21.sessions import now
 
@@ -891,3 +900,95 @@ def test_workers_of_two_replicas_send_each_mail_once(world):
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(work, range(2)))
     assert sorted(mail.to()) == sorted({*mail.to()}) and len(mail.sent) == 3
+
+
+def test_deleting_an_account_leaves_no_name_or_reason_in_the_audit(world):
+    c, db, *_ = world
+    load(c, HEAD + row("neo") + row("trinity"))
+    for path in ("recheck", "remove"):
+        body = {"nicknames": ["neo"], "reason": "neo asked at the desk"}
+        assert c.post(f"{ROSTER}/{path}", json=body).status_code == 200
+    gone = account_deletion.Target(
+        {"subject": ObjectId(), "nickname": "neo", "tombstone": ObjectId()}
+    )
+    account_deletion.scrub_roster(db, gone)
+    for collection in (db.admin_audit, db.security_events):
+        left = str(list(collection.find()))
+        assert "neo" not in left and "asked at the desk" not in left
+
+
+def test_an_outage_at_joining_keeps_a_good_link(world):
+    c, db, _, mail = world
+    token = invited(c, mail)
+    old = now() - timedelta(days=2)
+    db.web_roster.update_one({}, {"$set": {"checked_at": old}})
+    School.down = True
+    for _ in range(2):
+        assert join(token)[1].status_code == 503
+    assert db.web_roster.find_one()["check"] == "confirmed"
+    School.down = False
+    assert join(token)[1].status_code == 200
+
+
+def test_a_goodbye_the_server_botches_does_not_send_again(world, monkeypatch):
+    c, _, _, mail = world
+    load(c, HEAD + row("neo"))
+    send(c, ALL)
+
+    def botched(smtp, *_):
+        smtp.close()
+        raise smtplib.SMTPResponseException(421, b"closing")
+
+    monkeypatch.setattr(onboarding.smtplib.SMTP, "__exit__", botched)
+    drain()
+    app.state.redis.clock += 10**5
+    drain()
+    assert len(mail.sent) == 1
+
+
+def test_a_cancel_just_before_the_link_mails_nothing(world, monkeypatch):
+    c, db, _, mail = world
+    load(c, HEAD + row("neo"), no_code=True)
+    key = send(c, ALL).json()["id"]
+    claim = roster_mail.claim
+
+    def late(db_, query):
+        taken = claim(db_, query)
+        assert c.post(f"{MAIL}/{key}/cancel").status_code == 200
+        return taken
+
+    monkeypatch.setattr(roster_mail, "claim", late)
+    drain()
+    assert mail.sent == [] and "link" not in db.web_roster.find_one()
+
+
+def test_a_refused_reminder_leaves_the_first_link(world):
+    c, db, _, mail = world
+    token = invited(c, mail)
+    db.web_roster.update_one({}, {"$set": {"mailed_at": now() - timedelta(days=4)}})
+    send(c, ALL)
+    mail.failures = [smtplib.SMTPRecipientsRefused({"x": (550, b"mailbox full")})]
+    drain()
+    assert join(token)[1].status_code == 200
+
+
+def test_checking_again_does_not_drop_queued_mails(world):
+    c, _, _, mail = world
+    load(c, HEAD + row("neo"))
+    send(c, ALL)
+    body = {"nicknames": ["neo"], "reason": "look again"}
+    assert c.post(ROSTER + "/recheck", json=body).status_code == 200
+    drain()
+    assert mail.to() == [f"neo@{SCHOOL}"]
+
+
+def test_the_preview_shows_the_words_that_will_be_sent(world):
+    c, *_ = world
+
+    def text():
+        return c.post(MAIL + "/preview", json={"selection": ALL}).json()["text"]
+
+    load(c, HEAD + row("neo"), no_code=True)
+    assert "/join#k=sample" in text() and "no emailed code" in text()
+    load(c, HEAD + row("trinity"))
+    assert "/join#k=sample" in text() and "/join#nickname=" in text()
