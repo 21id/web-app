@@ -16,7 +16,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
 
-from . import face_engine, geoip, roster_join, security_events
+from . import face_engine, geoip, security_events
 from .cards import is_staff
 from .client_ip import address_scale, client_ip, ip_group
 from .mini_state import end_mini
@@ -248,11 +248,16 @@ def require_school_email(nickname):
         )
 
 
-def transmit(settings, message):
-    """Hand one message to the mail server; raises OSError or SMTPException."""
+def transmit(settings, message, on_data=None):
+    """Hand one message to the mail server; raises OSError or SMTPException.
+
+    `on_data` is called when the message itself starts to leave."""
     with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=8) as smtp:
         smtp.starttls(context=ssl.create_default_context())
         smtp.login(settings.smtp_login, settings.smtp_password)
+        if on_data:
+            data = smtp.data
+            smtp.data = lambda msg: (on_data(), data(msg))[1]
         smtp.send_message(message)
 
 
@@ -386,9 +391,7 @@ def complete(request, response, row):
                 },
                 upsert=True,
             )
-        elif not (
-            row["method"] == "email" and roster_join.claim(db, row["nickname"], request)
-        ):
+        else:
             db.web_onboarding.insert_one(
                 {
                     "_id": row["_id"],

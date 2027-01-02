@@ -293,10 +293,10 @@ INVENTORY = {
     ),
     "web_roster": entry(
         "delete",
-        "Students an administrator listed before they signed in: nickname, campus, name",
+        "Students listed before they signed in: name, School 21 check; 180 days",
         "School 21, an administrator",
         nickname=("_id",),
-        refs=("added_by", "vouched_by"),
+        refs=("added_by", "no_code_by"),
     ),
     "web_roster_imports": entry(
         "delete",

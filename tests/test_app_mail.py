@@ -78,6 +78,7 @@ class Mail:
         settings.app_mail_student_daily = 20
         settings.app_mail_address_daily = 5
         settings.app_mail_app_daily = 500
+        settings.invite_mail_per_hour = settings.invite_mail_per_day = 10_000
         world.redis = app.state.redis = Redis()
         self.key = world.app(mail_allowed=True)
         self.slug = world.db.web_apps.find_one({"_id": self.key})["mini"]["slug"]

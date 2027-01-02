@@ -17,3 +17,9 @@
 .bulk-batches > li { border-top: 1px solid var(--line); padding-block: 14px; }
 .bulk-batch-head, .bulk-people li { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .bulk-people li { padding-block: 8px; border-top: 1px solid var(--line); }
+.data-table td .check-row { min-height: 0; padding: 0; border: 0; background: none; }
+.bulk-search { display: flex; gap: 8px; margin-block: 12px; }
+.bulk-search input { flex: 1; min-width: 0; min-height: 44px; padding: 10px 12px; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 9px; font: inherit; }
+.chip.confirmed { color: var(--accent-text); background: var(--accent-soft); border-color: var(--accent-line); }
+.chip.blocked, .chip.not_found, .chip.campus_differs { color: var(--danger); background: var(--danger-bg); border-color: var(--danger-line); }
+.bulk-switch + .button, .panel > .manage-actions + .form { margin-top: 14px; }

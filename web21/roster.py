@@ -1,11 +1,12 @@
 """Students an administrator lists by CSV before they have signed in.
 
 A listed person is not a student of 21ID: they are kept in `web_roster`, never in `user`,
-so no service can sign them in, find them or message them. The record is used only when
-they prove their school email. The administrator may vouch for them; the account is then
-created as verified at that proof, without asking the School 21 platform first.
+so no service can sign them in, find them or message them. The School 21 platform is
+asked about every one of them in the background. `no_code` lets the personal link of
+their invitation stand for the emailed code; see `roster_join`.
 """
 
+import asyncio
 import csv
 import io
 import logging
@@ -14,11 +15,21 @@ from datetime import timedelta
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile
+from fastapi import (
+    APIRouter,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
+from pydantic import Field
 from pymongo.errors import BulkWriteError, PyMongoError
 
-from . import spreadsheet
-from .administration import audit, operator, problem
+from . import school, spreadsheet
+from .administration import Reason, audit, operator, problem, reason_required
 from .app_mail import one_line
 from .onboarding import SCHOOL_DOMAIN
 from .sessions import now, require_recent
@@ -31,6 +42,14 @@ MAX_ROWS = 5000
 BATCH = 500
 # How long the rows of an import are kept.
 KEEP = timedelta(days=30)
+# A listed person who never joins is forgotten.
+UNJOINED = timedelta(days=180)
+RETRY = timedelta(minutes=10)
+CHECK_LEASE = timedelta(minutes=5)
+# The platform allows few requests a second.
+CHECK_EVERY = 0.5
+OUTAGE_PAUSE = 60
+EDITABLE = ("campus", "name", "surname", "wave")
 NICKNAME = re.compile(r"[a-z]{1,8}")
 COLUMNS = {
     "nickname": "nickname",
@@ -51,6 +70,8 @@ async def indexes(db):
     """The API starts without these: a missing right only stops the import."""
     try:
         db.web_roster.create_index([("joined_at", 1), ("_id", 1)])
+        db.web_roster.create_index("next_check_at")
+        db.web_roster.create_index("link.hash", sparse=True)
         db.web_roster_imports.create_index("delete_at", expireAfterSeconds=0)
     except PyMongoError:
         log.exception("Indexes of the roster were not created; check the Mongo rights")
@@ -123,17 +144,16 @@ def known(db, nicknames):
     listed: dict[str, dict] = {}
     for chunk in chunks(sorted(nicknames)):
         accounts.update(db.user.distinct("nickname", {"nickname": {"$in": chunk}}))
-        for row in db.web_roster.find(
-            {"_id": {"$in": chunk}}, {"joined_at": 1, "vouched": 1, "import_id": 1}
-        ):
+        for row in db.web_roster.find({"_id": {"$in": chunk}}):
             listed[row["_id"]] = row
     return accounts, listed
 
 
-def classify(db, rows, vouch, import_id=None):
-    """Give every row a `status`: new, exists, verify (a listed person gets the mark) or
-    wrong with its `reason`. Rows already added by `import_id` count as new again, so a
-    repeated request answers as the first one would have."""
+def classify(db, rows, no_code, import_id=None):
+    """Give every row a `status`: new, exists, differs (a listed person whose data is
+    not the file's), enable (the same data, the code is no longer needed) or wrong with
+    its `reason`. What `import_id` already did counts again, so a repeated request
+    answers as the first one would have."""
     offered = campuses(db)
     addresses = []
     for row in rows:
@@ -174,18 +194,31 @@ def classify(db, rows, vouch, import_id=None):
         else:
             seen.add(nick)
             row["campus"] = offered[row["campus"].casefold()]
-            entry = listed.get(nick)
-            if entry and import_id and entry.get("import_id") == import_id:
-                row["status"] = "new"
-            elif nick in accounts:
-                row["status"] = "exists"
-            elif not entry:
-                row["status"] = "new"
-            elif vouch and not entry.get("vouched") and not entry.get("joined_at"):
-                row["status"] = "verify"
-            else:
-                row["status"] = "exists"
+            row["status"] = status_of(
+                row, listed.get(nick), nick in accounts, no_code, import_id
+            )
     return rows
+
+
+def status_of(row, entry, has_account, no_code, import_id):
+    ours = entry and import_id
+    if ours and entry.get("import_id") == import_id:
+        return "new"
+    if ours and entry.get("replaced_by") == import_id:
+        return "differs"
+    if ours and entry.get("enabled_by") == import_id:
+        return "enable"
+    if has_account:
+        return "exists"
+    if not entry:
+        return "new"
+    if entry.get("joined_at"):
+        return "exists"
+    stored = {f: entry.get(f, "") for f in EDITABLE}
+    if any(row[f] != stored[f] for f in EDITABLE):
+        row["stored"] = stored
+        return "differs"
+    return "enable" if no_code and not entry.get("no_code") else "exists"
 
 
 def clean(row, field):
@@ -197,7 +230,7 @@ def clean(row, field):
 
 
 def counts(rows):
-    found = dict.fromkeys(("new", "exists", "verify", "wrong"), 0)
+    found = dict.fromkeys(("new", "exists", "differs", "enable", "wrong"), 0)
     for row in rows:
         found[row["status"]] += 1
     return found
@@ -211,10 +244,10 @@ Upload = Annotated[UploadFile, File()]
 
 
 @router.post("/check")
-def check(request: Request, file: Upload, verified: Annotated[bool, Form()] = False):
+def check(request: Request, file: Upload, no_code: Annotated[bool, Form()] = False):
     """What an import of this file would do. Nothing is written."""
     state, _ = operator(request)
-    rows = classify(state.db, read(file), verified)
+    rows = classify(state.db, read(file), no_code)
     return {
         "counts": counts(rows),
         "rows": rows,
@@ -222,14 +255,20 @@ def check(request: Request, file: Upload, verified: Annotated[bool, Form()] = Fa
     }
 
 
-def add(db, rows, import_id, actor, vouch):
+def unchecked(stamp):
+    return {"check": "waiting", "next_check_at": stamp}
+
+
+def add(db, rows, import_id, actor, no_code, replace):
     stamp = now()
+    by = {"no_code": True, "no_code_by": actor} if no_code else {"no_code": False}
     for chunk in chunks([r for r in rows if r["status"] == "new"]):
         documents = [
             {
                 "_id": r["nickname"],
-                **{f: r[f] for f in ("campus", "name", "surname", "wave")},
-                "vouched": vouch,
+                **{f: r[f] for f in EDITABLE},
+                **by,
+                **unchecked(stamp),
                 "import_id": import_id,
                 "added_at": stamp,
                 "added_by": actor,
@@ -253,22 +292,39 @@ def add(db, rows, import_id, actor, vouch):
             for row in chunk:
                 if row["nickname"] in taken and row["nickname"] not in ours:
                     row["status"] = "exists"
-    for chunk in chunks([r["nickname"] for r in rows if r["status"] == "verify"]):
+    for row in rows:
+        if replace and row["status"] == "differs":
+            # New data: checked again, and no older vouch or link holds for it.
+            db.web_roster.update_one(
+                {"_id": row["nickname"], "joined_at": None},
+                {
+                    "$set": {
+                        **{f: row[f] for f in EDITABLE},
+                        **by,
+                        **unchecked(stamp),
+                        "replaced_by": import_id,
+                    },
+                    "$unset": {"link": ""},
+                },
+            )
+    for chunk in chunks([r["nickname"] for r in rows if r["status"] == "enable"]):
         db.web_roster.update_many(
-            {"_id": {"$in": chunk}, "joined_at": None, "vouched": {"$ne": True}},
-            {"$set": {"vouched": True, "vouched_by": actor}},
+            {"_id": {"$in": chunk}, "joined_at": None, "no_code": {"$ne": True}},
+            {"$set": {**by, "enabled_by": import_id}},
         )
 
 
-def perform(request, request_id: UUID, file: UploadFile, vouch: bool):
+def perform(request, request_id: UUID, file: UploadFile, no_code, replace, reason):
     state, actor = operator(request)
     db, key = state.db, str(request_id)
+    if replace and len(reason.strip()) < 4:
+        raise reason_required()
     done = db.web_roster_imports.find_one({"_id": key})
-    if done and (done["created_by"] != actor or done["verified"] != vouch):
+    if done and (done["created_by"] != actor or done["no_code"] != no_code):
         raise problem(409, "import_changed", "Check the file again.")
     if done and done["state"] == "done":
         return result(done)
-    rows = classify(db, read(file), vouch, key)
+    rows = classify(db, read(file), no_code, key)
     stamp = now()
     db.web_roster_imports.update_one(
         {"_id": key},
@@ -277,14 +333,19 @@ def perform(request, request_id: UUID, file: UploadFile, vouch: bool):
                 "created_by": actor,
                 "created_at": stamp,
                 "delete_at": stamp + KEEP,
-                "verified": vouch,
+                "no_code": no_code,
                 "state": "running",
             }
         },
         upsert=True,
     )
-    add(db, rows, key, actor, vouch)
-    finished = {"state": "done", "counts": counts(rows), "rows": rows}
+    add(db, rows, key, actor, no_code, replace)
+    finished = {
+        "state": "done",
+        "replaced": replace,
+        "counts": counts(rows),
+        "rows": rows,
+    }
     first = db.web_roster_imports.update_one(
         {"_id": key, "state": "running"}, {"$set": finished}
     ).modified_count
@@ -294,31 +355,45 @@ def perform(request, request_id: UUID, file: UploadFile, vouch: bool):
             actor,
             "students.import",
             key,
-            verified=vouch,
+            no_code=no_code,
+            replaced=replace,
+            **({"reason": reason} if replace else {}),
             **finished["counts"],
         )
     return result(db.web_roster_imports.find_one({"_id": key}))
 
 
 def result(row):
-    return {"id": row["_id"], **{k: row[k] for k in ("verified", "counts", "rows")}}
+    kept = ("no_code", "replaced", "counts", "rows")
+    return {"id": row["_id"], **{k: row[k] for k in kept}}
+
+
+Reasoned = Annotated[str, Form(max_length=240)]
 
 
 @router.post("/import")
 def import_students(
-    request: Request, file: Upload, request_id: Annotated[UUID, Form()]
+    request: Request,
+    file: Upload,
+    request_id: Annotated[UUID, Form()],
+    replace: Annotated[bool, Form()] = False,
+    reason: Reasoned = "",
 ):
-    return perform(request, request_id, file, False)
+    return perform(request, request_id, file, False, replace, reason)
 
 
-@router.post("/import-verified")
-def import_verified(
-    request: Request, file: Upload, request_id: Annotated[UUID, Form()]
+@router.post("/import-no-code")
+def import_no_code(
+    request: Request,
+    file: Upload,
+    request_id: Annotated[UUID, Form()],
+    replace: Annotated[bool, Form()] = False,
+    reason: Reasoned = "",
 ):
-    """The administrator vouches for these people; a critical action."""
+    """The invitation link will stand for the emailed code; a critical action."""
     operator(request)
     require_recent(request)
-    return perform(request, request_id, file, True)
+    return perform(request, request_id, file, True, replace, reason)
 
 
 @router.post("/imports/{key}/csv")
@@ -330,12 +405,14 @@ def download(key: UUID, request: Request):
     output = io.StringIO()
     writer = csv.writer(output)
     header = ["line", "nickname", "school_email", "campus", "name", "surname", "wave"]
-    writer.writerow([*header, "status", "reason"])
+    writer.writerow([*header, "status", "reason", "school_check"])
+    listed = known(state.db, {r["nickname"] for r in row["rows"]})[1]
     for item in row["rows"]:
         writer.writerow(
             [item["line"]]
             + [spreadsheet.cell(item[f]) for f in FIELDS]
             + [item["status"], item.get("reason", "")]
+            + [listed.get(item["nickname"], {}).get("check", "")]
         )
     audit(state, actor, "students.import_download", str(key))
     return Response(
@@ -355,8 +432,96 @@ def reconcile(db):
         if joined:
             db.web_roster.update_many(
                 {"_id": {"$in": joined}, "joined_at": None},
-                {"$set": {"joined_at": now(), "vouched": False}},
+                {
+                    "$set": {"joined_at": now(), "no_code": False},
+                    "$unset": {"link": "", "name": "", "surname": ""},
+                },
             )
+
+
+def expire(db):
+    """Forget who was listed half a year ago and never joined."""
+    old = {"joined_at": None, "added_at": {"$lte": now() - UNJOINED}}
+    if gone_ := db.web_roster.distinct("_id", old):
+        db.web_invites.delete_many({"nickname": {"$in": gone_}})
+        db.web_roster.delete_many({"_id": {"$in": gone_}, "joined_at": None})
+
+
+# The School 21 check
+
+
+def verdict(state, nickname, campus):
+    """(outcome, the platform's data of a confirmed student). An outage is "waiting"."""
+    try:
+        data = school.fetch(state, f"/v1/participants/{nickname}")
+    except HTTPException as error:
+        return ("not_found" if error.status_code == 404 else "waiting"), None
+    try:
+        if data["login"].lower() != nickname:
+            return "not_found", None
+        if data["status"] != "ACTIVE":
+            return "blocked", None
+        there = data["campus"]
+        found = {
+            "campus": {"uuid": there["id"], "short_name": there["shortName"]},
+            "wave_name": data.get("className"),
+            "parallel": data.get("parallelName"),
+        }
+    except KeyError, TypeError, AttributeError:
+        return "waiting", None
+    if found["campus"]["short_name"].casefold() != campus.casefold():
+        return "campus_differs", None
+    return "confirmed", found
+
+
+def check_entry(state, entry):
+    """Ask the platform about one listed person and keep the answer."""
+    outcome, found = verdict(state, entry["_id"], entry["campus"])
+    stamp = now()
+    values = {
+        "check": outcome,
+        "checked_at": stamp,
+        "next_check_at": stamp + RETRY if outcome == "waiting" else None,
+    }
+    if found:
+        values["school"] = found
+    # An entry corrected meanwhile is checked again.
+    state.db.web_roster.update_one(
+        {"_id": entry["_id"], "campus": entry["campus"]}, {"$set": values}
+    )
+    return {**entry, **values}
+
+
+def check_one(state):
+    """Check the next person who is due; None when nobody is."""
+    stamp = now()
+    entry = state.db.web_roster.find_one_and_update(
+        {"joined_at": None, "next_check_at": {"$lte": stamp}},
+        {"$set": {"next_check_at": stamp + CHECK_LEASE}},
+        sort=[("next_check_at", 1)],
+    )
+    return entry and check_entry(state, entry)
+
+
+async def loop(state, stopped):
+    while not stopped.is_set():
+        pause = CHECK_EVERY
+        try:
+            entry = await asyncio.to_thread(check_one, state)
+            if not entry:
+                pause = 5
+            elif entry["check"] == "waiting":
+                pause = OUTAGE_PAUSE
+        except Exception as error:
+            log.warning("The School 21 check failed: %s", type(error).__name__)
+            pause = OUTAGE_PAUSE
+        try:
+            await asyncio.wait_for(stopped.wait(), timeout=pause)
+        except TimeoutError:
+            pass
+
+
+# The list
 
 
 @router.get("")
@@ -374,16 +539,14 @@ def not_joined(
         search = {"$regex": re.escape(term), "$options": "i"}
         query["$or"] = [{k: search} for k in ("_id", "name", "surname", "campus")]
     total = db.web_roster.count_documents(query)
-    page = {**query, "_id": {"$gt": after}} if after else query
-    if after and "$or" in query:
-        page = {"$and": [query, {"_id": {"$gt": after}}]}
+    page = {"$and": [query, {"_id": {"$gt": after}}]} if after else query
     rows = list(db.web_roster.find(page).sort("_id", 1).limit(limit + 1))
     more = len(rows) > limit
     rows = rows[:limit]
     invites: dict[str, list] = {}
     for row in db.web_invites.find(
         {"nickname": {"$in": [r["_id"] for r in rows]}},
-        {"nickname": 1, "status": 1, "sent_at": 1},
+        {"nickname": 1, "status": 1, "unsure": 1},
     ).sort("_id", 1):
         invites.setdefault(row["nickname"], []).append(row)
     audit(state, actor, "students.not_joined", "students")
@@ -392,8 +555,9 @@ def not_joined(
             {
                 "nickname": r["_id"],
                 "email": f"{r['_id']}@{SCHOOL_DOMAIN}",
-                **{f: r.get(f, "") for f in ("campus", "name", "surname", "wave")},
-                "verified": bool(r.get("vouched")),
+                **{f: r.get(f, "") for f in EDITABLE},
+                "no_code": bool(r.get("no_code")),
+                "check": r.get("check", "waiting"),
                 "added_at": r["added_at"],
                 "invite": invites[r["_id"]][-1]["status"]
                 if r["_id"] in invites
@@ -404,3 +568,81 @@ def not_joined(
         "next": rows[-1]["_id"] if more else None,
         "total": total,
     }
+
+
+# Corrections, only of people who have not joined
+
+
+class People(Reason):
+    nicknames: list[str] = Field(min_length=1, max_length=500)
+
+
+class Correction(Reason):
+    campus: str = Field(min_length=1, max_length=80)
+    name: str = Field("", max_length=60)
+    surname: str = Field("", max_length=60)
+    wave: str = Field("", max_length=40)
+
+
+def changed(state, actor, action, query, change, reason):
+    """Apply `change` to the entries of `query`, each with its audit entry."""
+    db = state.db
+    nicknames = db.web_roster.distinct("_id", query)
+    for nickname in nicknames:
+        if change is None:
+            db.web_roster.delete_one({"_id": nickname, "joined_at": None})
+            db.web_invites.delete_many({"nickname": nickname})
+        else:
+            db.web_roster.update_one({"_id": nickname, "joined_at": None}, change)
+        audit(state, actor, action, nickname, reason=reason)
+    return {"changed": len(nicknames)}
+
+
+def unjoined(nicknames):
+    return {"_id": {"$in": nicknames}, "joined_at": None}
+
+
+@router.post("/remove")
+def remove(payload: People, request: Request):
+    state, actor = operator(request)
+    reconcile(state.db)
+    query = unjoined(payload.nicknames)
+    return changed(state, actor, "students.remove", query, None, payload.reason)
+
+
+@router.post("/require-code")
+def require_code(payload: People, request: Request):
+    """Take back that the link is enough; the link of a mail already sent dies."""
+    state, actor = operator(request)
+    query = {**unjoined(payload.nicknames), "no_code": True}
+    change = {"$set": {"no_code": False}, "$unset": {"link": ""}}
+    return changed(state, actor, "students.require_code", query, change, payload.reason)
+
+
+@router.post("/recheck")
+def recheck(payload: People, request: Request):
+    state, actor = operator(request)
+    query = unjoined(payload.nicknames)
+    change = {"$set": unchecked(now())}
+    return changed(state, actor, "students.recheck", query, change, payload.reason)
+
+
+@router.patch("/{nickname}")
+def correct(nickname: str, payload: Correction, request: Request):
+    state, actor = operator(request)
+    offered = campuses(state.db)
+    values = payload.model_dump(include=set(EDITABLE))
+    if payload.campus.casefold() not in offered:
+        raise problem(422, "unknown_campus", "Unknown campus")
+    values["campus"] = offered[payload.campus.casefold()]
+    if not all(clean(values, field) for field in LENGTHS):
+        raise problem(422, "bad_text", "Unreadable characters")
+    query = unjoined([nickname])
+    change = {
+        "$set": {**values, **unchecked(now()), "no_code": False},
+        "$unset": {"link": ""},
+    }
+    done = changed(state, actor, "students.correct", query, change, payload.reason)
+    if not done["changed"]:
+        raise problem(404, "not_listed", "This person is not waiting to join.")
+    return done

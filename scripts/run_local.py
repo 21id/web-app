@@ -43,7 +43,7 @@ LOCAL = {
     "mini_public_origin": "http://localhost:8103",
 }
 # Settings that are a bare host name, not a URL.
-HOST_NAMES = ("smtp_host", "mini_hosting_domain")
+HOST_NAMES = ("smtp_host", "invite_smtp_host", "mini_hosting_domain")
 
 
 def local_settings(environ, model=Settings):

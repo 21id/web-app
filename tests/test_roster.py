@@ -12,9 +12,10 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from web21 import app_mail, onboarding, roster, roster_mail
+from web21 import app_mail, mail_budget, onboarding, roster, roster_mail, school
 from web21.main import app
 from web21.sessions import now
 
@@ -56,6 +57,36 @@ class Redis:
 
     def delete(self, key):
         self.values.pop(key, None)
+
+
+class School:
+    """The platform: everybody is an active student of TAS unless a test says otherwise."""
+
+    students: dict = {}
+    down = False
+
+    @classmethod
+    def fetch(cls, state, path, params=None, **_):
+        if cls.down:
+            raise HTTPException(502, "School 21 API unavailable")
+        login = path.rsplit("/", 1)[1]
+        changed = cls.students.get(login, {})
+        if changed is None:
+            raise HTTPException(404, "School 21 data not found")
+        return {
+            "login": login,
+            "className": "24_03_TAS",
+            "parallelName": "Core program",
+            "status": "ACTIVE",
+            "campus": {"id": "u-tas", "shortName": "TAS"},
+            **changed,
+        }
+
+
+def checked():
+    """Let the background checker see everybody who is due."""
+    while roster.check_one(app.state):
+        pass
 
 
 class Mail:
@@ -105,11 +136,16 @@ def world(client, monkeypatch):
     settings.app_mail_key = "k" * 32
     settings.portal_origin = "https://app.21id.uz"
     settings.invite_mail_per_minute = 30
+    settings.invite_mail_per_hour = 1000
+    settings.invite_mail_per_day = 5000
+    settings.invite_smtp_host = ""
     settings.campus_networks = ""
     settings.geoip_database_path = ""
     settings.trusted_proxies = ""
     settings.campus_ip_multiplier = 10
     app.state.redis = Redis()
+    School.students, School.down = {}, False
+    monkeypatch.setattr(school, "fetch", School.fetch)
     monkeypatch.setattr(app.state, "otp_secret", b"x" * 32, raising=False)
     monkeypatch.setattr(app.state, "synthetic_demo", False, raising=False)
     recent(db, me)
@@ -120,23 +156,25 @@ def upload(text, encoding="utf-8"):
     return {"file": ("students.csv", text.encode(encoding), "text/csv")}
 
 
-def check(c, text, verified=False, encoding="utf-8"):
+def check(c, text, no_code=False, encoding="utf-8"):
     response = c.post(
         ROSTER + "/check",
         files=upload(text, encoding),
-        data={"verified": str(verified).lower()},
+        data={"no_code": str(no_code).lower()},
     )
     assert response.status_code == 200, response.text
     return response.json()
 
 
-def load(c, text, verified=False, request_id=None):
+def load(c, text, no_code=False, request_id=None, check=True, **form):
     response = c.post(
-        ROSTER + ("/import-verified" if verified else "/import"),
+        ROSTER + ("/import-no-code" if no_code else "/import"),
         files=upload(text),
-        data={"request_id": request_id or str(uuid4())},
+        data={"request_id": request_id or str(uuid4()), **form},
     )
     assert response.status_code == 200, response.text
+    if check:
+        checked()
     return response.json()
 
 
@@ -207,7 +245,13 @@ def test_check_names_what_is_wrong_and_writes_nothing(world):
         ("dozer", "wrong", "missing_campus"),
         ("bad_nick", "wrong", "bad_nickname"),
     ]
-    assert answer["counts"] == {"new": 1, "exists": 1, "verify": 0, "wrong": 7}
+    assert answer["counts"] == {
+        "new": 1,
+        "exists": 1,
+        "differs": 0,
+        "enable": 0,
+        "wrong": 7,
+    }
     assert db.web_roster.count_documents({}) == 0
     assert db.web_roster_imports.count_documents({}) == 0
 
@@ -264,13 +308,14 @@ def test_two_administrators_at_once(world):
     assert db.web_roster.count_documents({}) == 1200
 
 
-def test_marking_verified_needs_the_right_and_a_confirmation(world):
+def test_links_instead_of_codes_need_the_right_and_a_confirmation(world):
     c, db, me, _ = world
-    form = {"request_id": str(uuid4())}
 
     def ask():
         return c.post(
-            ROSTER + "/import-verified", files=upload(HEAD + row("neo")), data=form
+            ROSTER + "/import-no-code",
+            files=upload(HEAD + row("neo")),
+            data={"request_id": str(uuid4())},
         )
 
     recent(db, me, minutes=6)
@@ -282,22 +327,364 @@ def test_marking_verified_needs_the_right_and_a_confirmation(world):
     assert db.web_roster.count_documents({}) == 0
 
 
-def test_the_mark_is_only_added_to_a_listed_person(world):
-    c, db, *_ = world
-    text = HEAD + row("neo")
-    load(c, text)
-    assert statuses(load(c, text, verified=True))["neo"][0] == "verify"
-    assert db.web_roster.find_one()["vouched"] is True
-    assert statuses(load(c, text))["neo"][0] == "exists"
-    assert db.web_roster.find_one()["vouched"] is True
+def listed(c):
+    return {r["nickname"]: r for r in c.get(ROSTER).json()["items"]}
 
 
-def sign_in(mail, nickname, browser=None, code=None):
-    """The portal's email sign-in with the code from the mail; returns the last answer."""
-    browser = browser or TestClient(
-        app, base_url="https://test", headers={"X-21ID": "1"}
+def test_the_platform_is_asked_about_everybody(world):
+    c, db, _, mail = world
+    School.students.update(
+        {
+            "ghost": None,
+            "banned": {"status": "BLOCKED"},
+            "gone": {"status": "EXPELLED"},
+            "moved": {"campus": {"id": "u-skd", "shortName": "SKD"}},
+        }
     )
+    names = ["neo", "ghost", "banned", "gone", "moved"]
+    load(c, HEAD + "".join(row(n) for n in names), check=False)
+    assert {r["check"] for r in listed(c).values()} == {"waiting"}
+    checked()
+    assert {n: r["check"] for n, r in listed(c).items()} == {
+        "neo": "confirmed",
+        "ghost": "not_found",
+        "banned": "blocked",
+        "gone": "blocked",
+        "moved": "campus_differs",
+    }
+    # Only the confirmed are invited.
+    send(c, ALL)
+    drain()
+    assert mail.to() == [f"neo@{SCHOOL}"]
+
+
+def test_an_outage_is_waiting_never_confirmed(world):
+    c, db, *_ = world
+    School.down = True
+    load(c, HEAD + row("neo"), no_code=True)
+    assert listed(c)["neo"]["check"] == "waiting"
+    assert send(c, ALL).json()["code"] == "nobody_to_invite"
+    School.down = False
+    db.web_roster.update_many({}, {"$set": {"next_check_at": now()}})
+    checked()
+    assert listed(c)["neo"]["check"] == "confirmed"
+
+
+def invited(c, mail, nick="neo", no_code=True):
+    """List, confirm and mail one person; the secret of the link in the mail."""
+    load(c, HEAD + row(nick, name="Csv", wave="99_99_TAS"), no_code=no_code)
+    assert send(c, ALL).status_code == 200
+    drain()
+    body = mail.sent[-1].get_body(("plain",)).get_content()
+    found = re.search(r"/join#k=([A-Za-z0-9_-]{43})", body)
+    return found and found[1]
+
+
+def visitor():
     app.state.redis.clock += 120
+    return TestClient(app, base_url="https://test", headers={"X-21ID": "1"})
+
+
+def join(token, browser=None, path="/api/join"):
+    app.state.redis.clock += 120
+    browser = browser or visitor()
+    return browser, browser.post(path, json={"token": token})
+
+
+def test_the_personal_link_creates_the_account_once(world):
+    c, db, me, mail = world
+    token = invited(c, mail)
+    assert token and token not in str(list(db.web_roster.find()))
+    assert token not in str(list(db.web_invites.find()))
+    # A scanner opens links: looking changes nothing.
+    scanner = visitor()
+    assert scanner.get("/join").status_code in (200, 404)
+    for _ in range(2):
+        _, seen = join(token, path="/api/join/info")
+        assert seen.json() == {"nickname": "neo"}
+    assert db.user.find_one({"nickname": "neo"}) is None
+    # Without the header of our own page nothing is done.
+    assert (
+        TestClient(app, base_url="https://test")
+        .post("/api/join", json={"token": token})
+        .status_code
+        == 403
+    )
+    browser, answer = join(token)
+    assert answer.status_code == 200, answer.text
+    assert browser.get("/api/me").json()["nickname"] == "neo"
+    user = db.user.find_one({"nickname": "neo"})
+    # Name and wave are the platform's, never the file's.
+    assert user["wave_name"] == "24_03_TAS" and "name" not in user
+    assert user["is_verified"] and user["campus"]["uuid"] == "u-tas"
+    assert "name" not in db.web_roster.find_one()
+    # Not a fresh confirmation.
+    assert browser.post("/api/me/export").status_code == 428
+    assert join(token)[1].status_code == 410
+    assert token not in str(list(db.security_events.find()))
+    assert token not in c.get(ROSTER).text
+
+
+@pytest.mark.parametrize(
+    "end", ["removed", "corrected", "cancel", "code", "newer", "old"]
+)
+def test_a_link_dies(world, end):
+    c, db, me, mail = world
+    token = invited(c, mail)
+    batch = db.web_invite_batches.find_one()["_id"]
+    why = {"nicknames": ["neo"], "reason": "wrong person"}
+    if end == "removed":
+        assert c.post(ROSTER + "/remove", json=why).status_code == 200
+    elif end == "corrected":
+        load(c, HEAD + row("neo", name="Other"), replace="true", reason="typo in it")
+    elif end == "cancel":
+        db.web_invite_batches.update_one({}, {"$set": {"state": "active"}})
+        db.web_invites.insert_one(
+            {"_id": "x:1", "nickname": "x", "batch": batch, "status": "queued"}
+        )
+        assert c.post(f"{MAIL}/{batch}/cancel").status_code == 200
+    elif end == "code":
+        assert c.post(ROSTER + "/require-code", json=why).status_code == 200
+    elif end == "newer":
+        db.web_roster.update_one({}, {"$set": {"mailed_at": now() - timedelta(4)}})
+        assert send(c, ALL).status_code == 200
+        drain()
+    else:
+        db.web_roster.update_one({}, {"$set": {"link.expires_at": now()}})
+    assert join(token)[1].status_code == 410
+    assert db.user.find_one({"nickname": "neo"}) is None
+
+
+def test_a_link_never_reaches_an_existing_account(world):
+    c, db, _, mail = world
+    token = invited(c, mail)
+    db.user.insert_one({"nickname": "neo", "is_verified": False})
+    before = db.user.find_one({"nickname": "neo"})
+    browser, answer = join(token)
+    assert answer.status_code == 410
+    assert browser.get("/api/me").status_code == 401
+    assert db.user.find_one({"nickname": "neo"}) == before
+
+
+def test_joining_asks_the_platform_again_after_a_day(world):
+    c, db, _, mail = world
+    token = invited(c, mail)
+    old = {"$set": {"checked_at": now() - timedelta(days=2)}}
+    db.web_roster.update_one({}, old)
+    School.down = True
+    assert join(token)[1].status_code == 503
+    School.down, School.students["neo"] = False, {"status": "BLOCKED"}
+    assert join(token)[1].status_code == 410
+    assert db.user.find_one({"nickname": "neo"}) is None
+
+
+def test_without_the_switch_the_mail_has_no_secret_and_the_code_is_asked(world):
+    c, db, _, mail = world
+    assert invited(c, mail, no_code=False) is None
+    assert "/join#nickname=neo" in mail.sent[-1].get_body(("plain",)).get_content()
+    assert "link" not in db.web_roster.find_one()
+
+
+def test_the_link_of_the_test_mail_and_preview_is_dead(world):
+    c, db, _, mail = world
+    invited(c, mail)
+    assert c.post(MAIL + "/test", json={"no_code": True}).status_code == 204
+    text = mail.sent[-1].get_body(("plain",)).get_content()
+    assert "/join#k=sample" in text
+
+
+def test_typed_nickname_and_telegram_still_need_the_code(world):
+    c, db, _, mail = world
+    invited(c, mail)
+    # A Telegram account that no account is linked to.
+    db.user.update_one({"nickname": "student"}, {"$set": {"telegram_id": 5}})
+    assert visitor().post("/api/login", json=signed(True)).status_code != 200
+    browser, answer = sign_in(mail, "neo", code="000000")
+    assert answer.status_code == 400
+    _, answer = sign_in(mail, "neo")
+    # The usual way: the bot's check of the platform.
+    assert answer.json() == {"status": "pending"}
+    assert db.user.find_one({"nickname": "neo"}) is None
+
+
+def test_a_corrected_file_shows_the_difference_and_may_replace_it(world):
+    c, db, me, _ = world
+    load(c, HEAD + row("neo", name="Wrong"), no_code=True)
+    [item] = check(c, HEAD + row("neo", name="Right"), no_code=True)["rows"]
+    assert (item["status"], item["stored"]["name"]) == ("differs", "Wrong")
+    load(c, HEAD + row("neo", name="Right"))
+    assert db.web_roster.find_one()["name"] == "Wrong"
+    again = {"files": upload(HEAD + row("neo", name="Right"))}
+    refused = c.post(
+        ROSTER + "/import",
+        data={"request_id": str(uuid4()), "replace": "true"},
+        **again,
+    )
+    assert refused.json()["code"] == "reason_required"
+    load(c, HEAD + row("neo", name="Right"), replace="true", reason="typo in it")
+    entry = db.web_roster.find_one()
+    # Vouched for other data: the code is asked again.
+    assert (entry["name"], entry["no_code"]) == ("Right", False)
+    load(c, HEAD + row("neo", name="Right"), no_code=True)
+    assert db.web_roster.find_one()["no_code_by"] == me
+
+
+def test_remove_and_correct_need_a_reason_and_are_audited(world):
+    c, db, *_ = world
+    load(c, HEAD + row("neo") + row("trinity"))
+    body = {"nicknames": ["neo"], "reason": ""}
+    assert c.post(ROSTER + "/remove", json=body).status_code == 422
+    body["reason"] = "not a student of ours"
+    assert c.post(ROSTER + "/remove", json=body).json() == {"changed": 1}
+    change = {"campus": "TAS", "name": "T", "surname": "", "wave": "", "reason": "fix"}
+    assert c.patch(ROSTER + "/trinity", json=change).status_code == 422
+    change["reason"] = "the name was wrong"
+    assert c.patch(ROSTER + "/trinity", json=change).status_code == 200
+    assert list(listed(c)) == ["trinity"]
+    actions = {e["action"] for e in db.security_events.find()}
+    assert {"admin.students.remove", "admin.students.correct"} <= actions
+
+
+def test_old_entries_and_batches_expire(world):
+    c, db, _, mail = world
+    invited(c, mail)
+    load(c, HEAD + row("old"), no_code=False)
+    db.web_roster.update_one(
+        {"_id": "old"}, {"$set": {"added_at": now() - timedelta(days=181)}}
+    )
+    roster_mail.cleanup(db)
+    assert [r["_id"] for r in db.web_roster.find()] == ["neo"]
+    assert db.web_invites.count_documents({}) == 1
+    db.web_invite_batches.update_one(
+        {}, {"$set": {"ended_at": now() - timedelta(days=31)}}
+    )
+    roster_mail.cleanup(db)
+    assert db.web_invites.count_documents({}) == 0
+    assert db.web_invite_batches.count_documents({}) == 0
+    assert db.web_roster.find_one()["mails"] == 1
+
+
+def test_hour_and_day_caps_count_app_mails_too(world):
+    c, _, _, mail = world
+    app.state.settings.invite_mail_per_hour = 2
+    load(c, HEAD + row("neo") + row("trinity") + row("morph"))
+    send(c, ALL)
+    mail_budget.spend(app.state)  # an app's invitation
+    drain()
+    assert len(mail.sent) == 1
+    app.state.redis.clock += 3600
+    app.state.settings.invite_mail_per_day = 3
+    drain()
+    assert len(mail.sent) == 2
+    # Sign-in codes are never capped.
+    assert sign_in(mail, "smith")[1].is_success
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        smtplib.SMTPDataError(554, b"blocked"),
+        smtplib.SMTPDataError(451, b"try later"),
+        smtplib.SMTPSenderRefused(550, b"daily limit", "x"),
+        smtplib.SMTPRecipientsRefused({"x": (451, b"ratelimit")}),
+        smtplib.SMTPRecipientsRefused({"x": (550, b"5.7.1 sending limit")}),
+    ],
+)
+def test_the_server_refusing_us_stops_the_whole_queue(world, error):
+    c, db, _, mail = world
+    load(c, HEAD + row("neo") + row("trinity"))
+    send(c, ALL)
+    mail.failures = [error]
+    drain()
+    assert mail.sent == []
+    assert db.web_invites.count_documents({"status": "queued"}) == 2
+    held = c.get(MAIL).json()["held"]
+    assert held["reason"] == type(error).__name__
+    first = held["seconds"]
+    app.state.redis.clock += first + 1
+    mail.failures = [error]
+    drain()
+    assert c.get(MAIL).json()["held"]["seconds"] > first
+    app.state.redis.clock += 10**5
+    drain()
+    assert len(mail.sent) == 2
+
+
+def test_a_lost_answer_after_data_is_probably_sent(world, monkeypatch):
+    c, db, _, mail = world
+    load(c, HEAD + row("neo"))
+    key = send(c, ALL).json()["id"]
+    tries = []
+
+    def lost(smtp, message):
+        tries.append(1)
+        smtp.data(b"x")
+
+    def gone(smtp, data):
+        raise smtplib.SMTPServerDisconnected("timed out")
+
+    wire = onboarding.smtplib.SMTP
+    monkeypatch.setattr(wire, "send_message", lost)
+    monkeypatch.setattr(wire, "data", gone)
+    drain()
+    assert len(tries) == 1
+    assert c.get(f"{MAIL}/{key}").json()["items"][0]["status"] == "probably_sent"
+
+
+def test_a_separate_sender_for_invitations(world):
+    c, _, _, mail = world
+    settings = app.state.settings
+    settings.invite_smtp_host, settings.invite_smtp_port = "bulk.test", 587
+    settings.invite_smtp_login = settings.invite_smtp_password = "y"
+    settings.invite_smtp_sender = "invite@21id.uz"
+    invited(c, mail, no_code=False)
+    assert str(mail.sent[-1]["From"]) == "invite@21id.uz"
+
+
+def test_a_skipped_person_can_be_previewed_and_invited_again(world):
+    c, db, _, mail = world
+    load(c, HEAD + row("neo"))
+    send(c, ALL)
+    db.user.insert_one({"nickname": "neo", "is_verified": True})
+    drain()
+    db.user.delete_one({"nickname": "neo"})
+    preview = c.post(MAIL + "/preview", json={"selection": ALL})
+    assert preview.json()["recipients"] == 1
+
+
+def test_a_cancelled_batch_takes_nobody(world):
+    c, db, _, mail = world
+    load(c, HEAD + row("neo"))
+    key = send(c, ALL).json()["id"]
+    c.post(f"{MAIL}/{key}/cancel")
+    assert send(c, ALL, request_id=key).json()["code"] == "batch_changed"
+    assert db.web_invites.count_documents({"status": "queued"}) == 0
+
+
+def test_a_repeated_broken_upgrade_reports_the_same(world):
+    c, db, *_ = world
+    text, key = HEAD + row("neo"), str(uuid4())
+    load(c, text)
+    assert statuses(load(c, text, no_code=True, request_id=key))["neo"][0] == "enable"
+    db.web_roster_imports.update_one({"_id": key}, {"$set": {"state": "running"}})
+    assert statuses(load(c, text, no_code=True, request_id=key))["neo"][0] == "enable"
+
+
+def test_the_export_has_the_roster_and_invitations(world):
+    from web21 import data_export
+
+    c, db, _, mail = world
+    invited(c, mail)
+    user = {"_id": 1, "nickname": "neo"}
+    found = data_export.listing(db, user)
+    assert found["student_list"]["campus"] == "TAS"
+    assert found["invitations"][0]["status"] == "sent"
+    assert "link" not in str(found)
+
+
+def sign_in(mail, nickname, code=None):
+    """The portal's email sign-in with the code from the mail; returns the last answer."""
+    browser = visitor()
     start = browser.post("/api/email/start", json={"nickname": nickname})
     assert start.status_code == 200, start.text
     assert str(mail.sent[-1]["To"]) == f"{nickname}@{SCHOOL}"
@@ -305,67 +692,6 @@ def sign_in(mail, nickname, browser=None, code=None):
     return browser, browser.post(
         "/api/email/verify", json={"id": start.json()["id"], "code": code or sent}
     )
-
-
-def test_an_imported_record_cannot_be_taken_over(world):
-    c, db, _, mail = world
-    load(c, HEAD + row("neo"), verified=True)
-    anyone = TestClient(app, base_url="https://test", headers={"X-21ID": "1"})
-    # Telegram alone.
-    assert anyone.post("/api/login", json=signed(777)).status_code != 200
-    # A face: nothing is enrolled, and no face method starts an account.
-    face = anyone.post("/api/face/start", json={"nickname": "neo", "consent": True})
-    assert face.status_code != 200
-    # The nickname typed, without the code of its mailbox.
-    browser, answer = sign_in(mail, "neo", code="000000")
-    assert answer.status_code == 400
-    assert browser.get("/api/me").status_code == 401
-    # Somebody else's mailbox gives somebody else's account.
-    other, answer = sign_in(mail, "smith")
-    assert answer.json() == {"status": "pending"}
-    assert db.user.count_documents({}) == 1
-    assert db.web_roster.find_one({"_id": "neo"})["joined_at"] is None
-
-
-def test_the_school_email_gives_a_vouched_person_a_verified_account(world):
-    c, db, me, mail = world
-    db.user.update_one(
-        {"_id": me}, {"$set": {"campus": {"short_name": "TAS", "uuid": "u-1"}}}
-    )
-    load(c, HEAD + row("neo", name="Thomas", wave="24_03_TAS"), verified=True)
-    browser, answer = sign_in(mail, "neo")
-    assert answer.json()["status"] == "ready", answer.text
-    assert browser.get("/api/me").json()["nickname"] == "neo"
-    user = db.user.find_one({"nickname": "neo"})
-    assert user["is_verified"] and "telegram_id" not in user
-    assert user["campus"] == {"short_name": "TAS", "uuid": "u-1"}
-    assert (user["name"], user["wave_name"]) == ("Thomas", "24_03_TAS")
-    assert db.web_onboarding.count_documents({}) == 0
-    assert db.web_roster.find_one()["joined_at"]
-    assert c.get(ROSTER).json()["total"] == 0
-
-
-def test_without_the_mark_joining_is_the_usual_check_by_the_platform(world):
-    c, db, _, mail = world
-    load(c, HEAD + row("neo"))
-    _, answer = sign_in(mail, "neo")
-    assert answer.json() == {"status": "pending"}
-    assert db.user.find_one({"nickname": "neo"}) is None
-    assert db.web_onboarding.find_one()["nickname"] == "neo"
-
-
-def test_who_has_not_joined(world):
-    c, db, *_ = world
-    load(c, HEAD + row("neo") + row("trinity"))
-    assert [r["nickname"] for r in c.get(ROSTER).json()["items"]] == [
-        "neo",
-        "trinity",
-    ]
-    # The bot registered one of them.
-    db.user.insert_one({"nickname": "neo", "is_verified": True})
-    answer = c.get(ROSTER, params={"q": "tri"}).json()
-    assert [r["nickname"] for r in answer["items"]] == ["trinity"]
-    assert c.get(ROSTER).json()["total"] == 1
 
 
 def send(c, selection, note="", request_id=None):
@@ -391,13 +717,13 @@ def drain(times=20):
 
 def test_invitations_are_previewed_confirmed_and_sent_once(world):
     c, db, me, mail = world
-    load(c, HEAD + row("neo") + row("trinity") + row("morph"))
+    load(c, HEAD + row("neo") + row("trinity") + row("morph") + row("student"))
     stop = app_mail.address_key(app.state.settings, f"morph@{SCHOOL}")
     db.app_mail_blocks.insert_one({"_id": stop})
     selection = {
         "scope": "emails",
         "emails": f"neo@{SCHOOL}; trinity@{SCHOOL}\nmorph@{SCHOOL}, "
-        f"student@{SCHOOL} x@gmail.com",
+        f"student@{SCHOOL} x@gmail.com stranger@{SCHOOL}",
     }
     preview = c.post(MAIL + "/preview", json={"selection": selection}).json()
     assert preview["recipients"] == 2
@@ -405,6 +731,7 @@ def test_invitations_are_previewed_confirmed_and_sent_once(world):
         "joined": 1,
         "stopped": 1,
         "invalid": 1,
+        "not_confirmed": 1,
     }
     for bad in ("see http://x.uz", "www.evil", "go to evil.com", "a@b"):
         assert send(c, selection, bad).json()["code"] == "bad_note"
@@ -459,13 +786,13 @@ def test_one_reminder_not_before_three_days_and_none_to_the_joined(world):
     drain()
     preview = c.post(MAIL + "/preview", json={"selection": ALL}).json()
     assert (preview["recipients"], preview["skipped"]["too_soon"]) == (0, 2)
-    db.web_invites.update_many({}, {"$set": {"sent_at": now() - timedelta(days=4)}})
+    db.web_roster.update_many({}, {"$set": {"mailed_at": now() - timedelta(days=4)}})
     db.user.insert_one({"nickname": "trinity", "is_verified": True})
     assert send(c, ALL).status_code == 200
     drain()
     assert mail.to()[2:] == [f"neo@{SCHOOL}"]
     assert mail.sent[2]["Subject"] == roster_mail.REMINDER
-    db.web_invites.update_many({}, {"$set": {"sent_at": now() - timedelta(days=9)}})
+    db.web_roster.update_many({}, {"$set": {"mailed_at": now() - timedelta(days=9)}})
     assert send(c, ALL).json()["code"] == "nobody_to_invite"
     items = c.get(MAIL).json()
     assert (items["invited"], items["joined"]) == (2, 1)
@@ -487,14 +814,10 @@ def test_failures_and_a_restart_never_send_twice(world):
     c, db, _, mail = world
     load(c, HEAD + row("neo") + row("trinity"))
     send(c, ALL)
-    mail.failures = [smtplib.SMTPAuthenticationError(535, b"no")]
-    with pytest.raises(app_mail.ServerAway):
-        roster_mail.run_one(app.state)
-    assert db.web_invites.count_documents({"status": "queued"}) == 2
-    mail.failures = [smtplib.SMTPRecipientsRefused({"x": (550, b"unknown")})]
+    mail.failures = [smtplib.SMTPRecipientsRefused({"x": (550, b"unknown user")})]
     app.state.redis.clock += 60
     assert roster_mail.run_one(app.state)
-    # The process died after the server took the mail.
+    # The process died while sending.
     roster_mail.claim(db, roster_mail.due(db))
     db.web_invites.update_many(
         {"status": "sending"}, {"$set": {"claimed_at": now() - timedelta(hours=1)}}
@@ -502,7 +825,8 @@ def test_failures_and_a_restart_never_send_twice(world):
     roster_mail.cleanup(db)
     drain()
     assert mail.sent == []
-    assert db.web_invites.count_documents({"status": "failed", "refused": True}) == 2
+    assert db.web_invites.count_documents({"status": "failed", "refused": True}) == 1
+    assert db.web_invites.count_documents({"status": "sent", "unsure": True}) == 1
     assert send(c, ALL).json()["code"] == "nobody_to_invite"
 
 

@@ -16373,7 +16373,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/People"
+                "$ref": "#/components/schemas/web21__mini_runtime__People"
               }
             }
           },
@@ -21611,16 +21611,16 @@
         }
       }
     },
-    "/api/admin/roster/import-verified": {
+    "/api/admin/roster/import-no-code": {
       "post": {
-        "summary": "Import Verified",
-        "description": "The administrator vouches for these people; a critical action.",
-        "operationId": "import_verified_api_admin_roster_import_verified_post",
+        "summary": "Import No Code",
+        "description": "The invitation link will stand for the emailed code; a critical action.",
+        "operationId": "import_no_code_api_admin_roster_import_no_code_post",
         "requestBody": {
           "content": {
             "multipart/form-data": {
               "schema": {
-                "$ref": "#/components/schemas/Body_import_verified_api_admin_roster_import_verified_post"
+                "$ref": "#/components/schemas/Body_import_no_code_api_admin_roster_import_no_code_post"
               }
             }
           },
@@ -21748,6 +21748,234 @@
         }
       }
     },
+    "/api/admin/roster/remove": {
+      "post": {
+        "summary": "Remove",
+        "operationId": "remove_api_admin_roster_remove_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/web21__roster__People"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/roster/require-code": {
+      "post": {
+        "summary": "Require Code",
+        "description": "Take back that the link is enough; the link of a mail already sent dies.",
+        "operationId": "require_code_api_admin_roster_require_code_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/web21__roster__People"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/roster/recheck": {
+      "post": {
+        "summary": "Recheck",
+        "operationId": "recheck_api_admin_roster_recheck_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/web21__roster__People"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/roster/{nickname}": {
+      "patch": {
+        "summary": "Correct",
+        "operationId": "correct_api_admin_roster__nickname__patch",
+        "parameters": [
+          {
+            "name": "nickname",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Nickname"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Correction"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/join/info": {
+      "post": {
+        "summary": "Info",
+        "operationId": "info_api_join_info_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/web21__roster_join__Link"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/join": {
+      "post": {
+        "summary": "Join",
+        "operationId": "join_api_join_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/web21__roster_join__Link"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/invitations/preview": {
       "post": {
         "summary": "Preview",
@@ -21792,7 +22020,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/InviteNote"
+                "$ref": "#/components/schemas/InviteTest"
               }
             }
           },
@@ -25012,9 +25240,9 @@
             "contentMediaType": "application/octet-stream",
             "title": "File"
           },
-          "verified": {
+          "no_code": {
             "type": "boolean",
-            "title": "Verified",
+            "title": "No Code",
             "default": false
           }
         },
@@ -25095,6 +25323,38 @@
         ],
         "title": "Body_icon_api_apps__key__icon_post"
       },
+      "Body_import_no_code_api_admin_roster_import_no_code_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Request Id"
+          },
+          "replace": {
+            "type": "boolean",
+            "title": "Replace",
+            "default": false
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 240,
+            "title": "Reason",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "request_id"
+        ],
+        "title": "Body_import_no_code_api_admin_roster_import_no_code_post"
+      },
       "Body_import_students_api_admin_roster_import_post": {
         "properties": {
           "file": {
@@ -25107,6 +25367,17 @@
             "type": "string",
             "format": "uuid",
             "title": "Request Id"
+          },
+          "replace": {
+            "type": "boolean",
+            "title": "Replace",
+            "default": false
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 240,
+            "title": "Reason",
+            "default": ""
           }
         },
         "type": "object",
@@ -25115,27 +25386,6 @@
           "request_id"
         ],
         "title": "Body_import_students_api_admin_roster_import_post"
-      },
-      "Body_import_verified_api_admin_roster_import_verified_post": {
-        "properties": {
-          "file": {
-            "type": "string",
-            "format": "binary",
-            "contentMediaType": "application/octet-stream",
-            "title": "File"
-          },
-          "request_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Request Id"
-          }
-        },
-        "type": "object",
-        "required": [
-          "file",
-          "request_id"
-        ],
-        "title": "Body_import_verified_api_admin_roster_import_verified_post"
       },
       "Body_photo_api_photo_post": {
         "properties": {
@@ -26244,6 +26494,47 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ContactsChange"
+      },
+      "Correction": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 240,
+            "minLength": 4,
+            "title": "Reason"
+          },
+          "campus": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Campus"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 60,
+            "title": "Name",
+            "default": ""
+          },
+          "surname": {
+            "type": "string",
+            "maxLength": 60,
+            "title": "Surname",
+            "default": ""
+          },
+          "wave": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Wave",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason",
+          "campus"
+        ],
+        "title": "Correction"
       },
       "CountRequest": {
         "properties": {
@@ -27410,19 +27701,6 @@
         ],
         "title": "Invite"
       },
-      "InviteNote": {
-        "properties": {
-          "note": {
-            "type": "string",
-            "maxLength": 500,
-            "title": "Note",
-            "default": ""
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "title": "InviteNote"
-      },
       "InvitePreview": {
         "properties": {
           "note": {
@@ -27499,6 +27777,24 @@
           "request_id"
         ],
         "title": "InviteSend"
+      },
+      "InviteTest": {
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Note",
+            "default": ""
+          },
+          "no_code": {
+            "type": "boolean",
+            "title": "No Code",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "InviteTest"
       },
       "Issue": {
         "properties": {
@@ -29662,30 +29958,6 @@
           "until"
         ],
         "title": "Pause"
-      },
-      "People": {
-        "properties": {
-          "app_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "App Id"
-          },
-          "user_ids": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "maxItems": 100,
-            "title": "User Ids"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "app_id",
-          "user_ids"
-        ],
-        "title": "People"
       },
       "Period": {
         "type": "integer",
@@ -34861,6 +35133,30 @@
         ],
         "title": "Decision"
       },
+      "web21__mini_runtime__People": {
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "App Id"
+          },
+          "user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "User Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "app_id",
+          "user_ids"
+        ],
+        "title": "People"
+      },
       "web21__onboarding__Attempt": {
         "properties": {
           "id": {
@@ -35016,6 +35312,46 @@
         "additionalProperties": false,
         "type": "object",
         "title": "Send"
+      },
+      "web21__roster__People": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 240,
+            "minLength": 4,
+            "title": "Reason"
+          },
+          "nicknames": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Nicknames"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason",
+          "nicknames"
+        ],
+        "title": "People"
+      },
+      "web21__roster_join__Link": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "title": "Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "Link"
       },
       "web21__staff__Change": {
         "properties": {

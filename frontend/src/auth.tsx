@@ -121,7 +121,34 @@ function EmailSignIn({ nickname, complete }: { nickname: string; complete: () =>
 export function JoinPage({ complete }: { complete: () => Promise<void> }) {
   const t = useT()
   const [nickname] = useState(() => carriedNickname(location.hash))
+  const [token] = useState(() => new URLSearchParams(location.hash.slice(1)).get('k') ?? '')
+  // The secret leaves the address bar and the history at once.
+  useEffect(() => { if (token) history.replaceState(history.state, '', location.pathname) }, [token])
+  const [link, setLink] = useState<{ nickname?: string; error?: string }>({})
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (!token) return
+    void api<{ nickname: string }>('/join/info', 'POST', { token })
+      .then(setLink, (error: Error) => setLink({ error: error.message }))
+  }, [token])
+  const join = async () => {
+    setBusy(true)
+    try {
+      await api('/join', 'POST', { token })
+      await complete()
+    } catch (error) {
+      setLink(value => ({ ...value, error: (error as Error).message }))
+      setBusy(false)
+    }
+  }
   useTitle(t('Join 21ID'))
+  if (token) return <SignInPage>
+    <div><h1>{t('Join 21ID')}</h1>{link.nickname && <p>{t('Create the account of {name}.', { name: link.nickname })}</p>}</div>
+    <ErrorMessage>{link.error ? t(link.error) : ''}</ErrorMessage>
+    {link.nickname ? <Button variant="primary" icon={ArrowRight} disabled={busy} onClick={() => { void join() }}>{t('Join')}</Button>
+      : !link.error && <p role="status">{t('Loading…')}</p>}
+    <a className="button secondary signin-back" href={startSignIn}><ArrowLeft size={17} aria-hidden />{t('Other ways to sign in')}</a>
+  </SignInPage>
   return <SignInPage>
     <div><h1>{t('Join 21ID')}</h1><p>{t('Confirm your school email to create your account.')}</p></div>
     <EmailSignIn nickname={nickname} complete={complete} />
